@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: Vans Coding Router — Chat Completions, Responses, Image Generation, and Decisions
+  title: Vans Coding Router — Chat Completions, Responses, Image Generation, Decisions, and Web Fetch
   version: "1.2.0"
   description: |
     OpenAI-compatible subset for third-party clients, plus Image Generation and Decision.
@@ -61,6 +61,10 @@ tags:
       Image Generation. A Classroom API Key may call this when the sitting has
       at least one Image Generation Model checked. A Personal API Key uses its
       holder's Router Model Template. `vcr-auto` walks the image shelf.
+  - name: Web
+    description: |
+      Web Fetch. A Classroom API Key may call this while the sitting's Web
+      Search switch (Portal: 網路搜尋與讀取) is on. A Personal API Key may always call it.
   - name: Decisions
     description: |
       Decision Requests. A Classroom API Key may call this when the sitting has
@@ -874,6 +878,133 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
 
+  /v1/fetch:
+    post:
+      tags: [Web]
+      operationId: createWebFetch
+      summary: Read named public web pages (Web Fetch)
+      description: |
+        Web Fetch reads one to three public web pages that the caller names.
+        The search provider (Tavily Extract) opens each page and returns its
+        readable text as Markdown. The router itself never connects to a named
+        address. Each page is opened at basic depth.
+
+        Without `query`, each page holds its whole readable text. The router cuts
+        a page at 20,000 characters and sets `truncated: true` on that page.
+        With `query`, each page holds only the three chunks most relevant to it
+        (about 800 characters each), joined by the provider.
+
+        A page that the provider cannot open is answered for that page, with
+        `ok: false` and its reason in `error`. The other pages still answer, and
+        the call is a success. `results` has one entry for each address, in the
+        order of `urls`, under the caller's spelling of the address.
+
+        A Classroom API Key may fetch only while the sitting's Web Search switch
+        (Portal: 網路搜尋與讀取) is on. A Personal API Key may always fetch.
+        Web Fetch has no per-minute limit. An answered fetch adds one Token Usage
+        record with no tokens and, when prompt logging is on, one Prompt Log
+        under model `web-fetch` with the addresses and each page's outcome and
+        length. The page text is not stored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebFetchRequest"
+            examples:
+              whole:
+                summary: Whole pages
+                value:
+                  urls:
+                    - https://example.com/a
+                    - https://example.org/b
+              query:
+                summary: The chunks that answer a question
+                value:
+                  urls: [https://example.com/a]
+                  query: 營業時間
+      responses:
+        "200":
+          description: One entry for each named address, in request order.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebFetchResponse"
+              example:
+                results:
+                  - url: https://example.com/a
+                    ok: true
+                    text: "# 標題\n\n內文"
+                    truncated: false
+                    error: null
+                  - url: https://example.org/b
+                    ok: false
+                    text: null
+                    truncated: false
+                    error: Failed to fetch url
+        "400":
+          description: |
+            `urls` is not one to three http(s) addresses (each at most 2,048
+            characters), `query` is blank or longer than 1,000 characters, or the
+            body is not a JSON object.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenAIError"
+              examples:
+                urls:
+                  summary: Zero or more than three addresses, or a bad address
+                  value:
+                    error:
+                      message: urls 必須是 1 到 3 個 http 或 https 的完整網址
+                      type: invalid_request_error
+                      param: urls
+                      code: invalid_urls
+                query:
+                  summary: Blank or long query
+                  value:
+                    error:
+                      message: query 必須是 1 到 1000 個字元
+                      type: invalid_request_error
+                      param: query
+                      code: invalid_query
+                notJsonObject:
+                  $ref: "#/components/examples/InvalidJsonBody"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: The sitting's Web Search switch is off.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenAIError"
+              example:
+                error:
+                  message: 此課堂未開放網路搜尋與讀取
+                  type: invalid_request_error
+                  param: null
+                  code: web_fetch_disabled
+        "502":
+          description: Provider error. A provider HTTP 401/403 is also returned as 502.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenAIError"
+        "503":
+          description: |
+            No provider key is configured (`code: web_fetch_unavailable`), or the
+            provider cannot be reached (`code: null`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenAIError"
+              example:
+                error:
+                  message: 網路讀取目前無法使用
+                  type: server_error
+                  param: null
+                  code: web_fetch_unavailable
+
 components:
   securitySchemes:
     BearerAuth:
@@ -1601,3 +1732,52 @@ components:
         object:
           type: string
           const: model
+    WebFetchRequest:
+      type: object
+      required: [urls]
+      properties:
+        urls:
+          type: array
+          minItems: 1
+          maxItems: 3
+          items:
+            type: string
+            format: uri
+            maxLength: 2048
+            description: A full http or https address.
+        query:
+          type: string
+          minLength: 1
+          maxLength: 1000
+          description: |
+            Optional. With a query, each page holds only its three chunks most
+            relevant to the query.
+
+    WebFetchResponse:
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/WebFetchPage"
+
+    WebFetchPage:
+      type: object
+      required: [url, ok, text, truncated, error]
+      properties:
+        url:
+          type: string
+          description: The address as the caller named it.
+        ok:
+          type: boolean
+          description: True when the provider opened the page.
+        text:
+          type: [string, "null"]
+          description: The page as Markdown, or null when `ok` is false.
+        truncated:
+          type: boolean
+          description: True when the router cut the page at 20,000 characters.
+        error:
+          type: [string, "null"]
+          description: Why the provider could not open the page, or null when `ok` is true.
