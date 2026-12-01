@@ -1,7 +1,7 @@
 import json
 import logging
 from contextlib import aclosing
-from dataclasses import replace
+from dataclasses import asdict, dataclass, replace
 from typing import Any, AsyncGenerator, Awaitable, Callable
 
 from src.infrastructure.logging.message_preview import (
@@ -13,6 +13,8 @@ from src.infrastructure.logging.message_preview import (
     IMAGE_ONLY_LABEL,
     IMAGES_PATH,
     RESPONSES_PATH,
+    WEB_FETCH_PATH,
+    WEB_SEARCH_PATH,
     build_message_preview,
     build_response_preview,
     extract_assistant_messages_for_log,
@@ -57,6 +59,8 @@ from src.domain.errors import (
     SpeechTranscriptionNotSupportedError,
     StatefulResponsesNotSupportedError,
     TtsDisabledError,
+    WebFetchDisabledError,
+    WebFetchUnavailableError,
     WebSearchDisabledError,
     WebSearchRateLimitedError,
     WebSearchUnavailableError,
@@ -68,9 +72,17 @@ from src.infrastructure.gateways.slot_policy import wait_for_pool_slot
 from src.domain.ports.api_key_repository import ApiKeyRepositoryPort
 from src.domain.ports.llm_gateway import LLMGatewayPort
 from src.domain.ports.request_log import RequestLogPort
-from src.domain.ports.web_search import WebSearchPort
+from src.domain.ports.web_fetch import WebFetchPage, WebFetchPort
+from src.domain.ports.web_search import WebSearchPort, WebSearchResult
 
 _logger = logging.getLogger(__name__)
+
+# The fixed model names of a Web Search and a Web Fetch Prompt Log; the provider is the operator's choice (ADR-0099).
+WEB_SEARCH_LOG_MODEL = "web-search"
+WEB_FETCH_LOG_MODEL = "web-fetch"
+# A page fetched without a query is cut here, so one page cannot flood the caller (ADR-0099).
+WEB_FETCH_MAX_PAGE_CHARS = 20_000
+
 
 class ApiUseCase:
     def __init__(
@@ -80,6 +92,7 @@ class ApiUseCase:
         logger: RequestLogPort,
         web_search_backend: WebSearchPort | None = None,
         web_search_limiter: PerMinuteRateLimiter | None = None,
+        web_fetch_backend: WebFetchPort | None = None,
         vcr_auto_selector: VcrAutoSelector | None = None,
         vcr_auto_selection_memory: VcrAutoSelectionMemory | None = None,
     ):
@@ -90,6 +103,8 @@ class ApiUseCase:
         self.logger = logger
         self.web_search_backend = web_search_backend
         self.web_search_limiter = web_search_limiter or PerMinuteRateLimiter(WEB_SEARCH_LIMIT_PER_MINUTE)
+        # Web Fetch has no per-minute limit (ADR-0099).
+        self.web_fetch_backend = web_fetch_backend
 
     async def health(self) -> dict[str, Any]:
         return await self.gateway.health()
@@ -329,14 +344,23 @@ class ApiUseCase:
         client_ip: str | None = None,
         auth_context: AuthContext | None = None,
     ) -> dict[str, Any]:
-        del client_ip
-        self._assert_web_search_allowed(auth_context)
+        self._assert_web_access_allowed(auth_context)
         if self.web_search_backend is None:
             raise WebSearchUnavailableError()
         # After both refusals: a search that cannot run does not spend the key's minute.
         if not self.web_search_limiter.allow(api_key or ""):
             raise WebSearchRateLimitedError()
         results = await self.web_search_backend.search(queries)
+        self._log_summarised_call(
+            WEB_SEARCH_LOG_MODEL,
+            "\n".join(queries),
+            _web_search_reply_summary(results),
+            None,
+            WEB_SEARCH_PATH,
+            api_key,
+            client_ip,
+            auth_context,
+        )
         return {
             "results": [
                 {
@@ -348,6 +372,31 @@ class ApiUseCase:
                 for result in results
             ]
         }
+
+    async def web_fetch(
+        self,
+        urls: list[str],
+        query: str | None,
+        api_key: str | None,
+        client_ip: str | None = None,
+        auth_context: AuthContext | None = None,
+    ) -> dict[str, Any]:
+        self._assert_web_access_allowed(auth_context, WebFetchDisabledError)
+        if self.web_fetch_backend is None:
+            raise WebFetchUnavailableError()
+        pages = await self.web_fetch_backend.fetch(urls, query)
+        answers = [_web_fetch_page_answer(page) for page in pages]
+        self._log_summarised_call(
+            WEB_FETCH_LOG_MODEL,
+            "\n".join(urls),
+            _web_fetch_reply_summary(answers),
+            None,
+            WEB_FETCH_PATH,
+            api_key,
+            client_ip,
+            auth_context,
+        )
+        return {"results": [asdict(answer) for answer in answers]}
 
     async def speech_models(
         self,
@@ -456,13 +505,18 @@ class ApiUseCase:
             EmbeddingsDisabledError,
         )
 
-    def _assert_web_search_allowed(self, auth_context: AuthContext | None) -> None:
+    def _assert_web_access_allowed(
+        self,
+        auth_context: AuthContext | None,
+        refusal: type[WebSearchDisabledError | WebFetchDisabledError] = WebSearchDisabledError,
+    ) -> None:
         # A switch on the sitting, not a shelf: there is no Model ID to check.
+        # The same switch governs Web Fetch, which passes its own refusal (ADR-0099).
         if self._is_personal_api_key(auth_context):
             return
         checker = getattr(self.api_key_repo, "is_web_search_enabled", None)
         if auth_context is None or not callable(checker) or not checker(auth_context.session_id):
-            raise WebSearchDisabledError()
+            raise refusal()
 
     def _assert_tts_allowed(self, auth_context: AuthContext | None, model_id: Any) -> None:
         self._assert_shelf_allowed(
@@ -1429,18 +1483,42 @@ class ApiUseCase:
         client_ip: str | None,
         auth_context: AuthContext | None,
     ) -> None:
-        """A Decision Prompt Log holds a summary of the call, never the raw body.
-
-        Both sides are cut with the same limit as every other Prompt Log's reply.
-        """
-        request_text, _ = truncate_log_text(_decision_request_summary(body))
-        reply_text, _ = truncate_log_text(_decision_reply_summary(response))
-        self._log_one_call(
+        """A Decision Prompt Log holds a summary of the call, never the raw body."""
+        self._log_summarised_call(
             body.get("model"),
-            [{"role": "user", "content": request_text}],
-            [{"role": "assistant", "content": reply_text}],
+            _decision_request_summary(body),
+            _decision_reply_summary(response),
             _usage_from_response(response),
             DECISIONS_PATH,
+            api_key,
+            client_ip,
+            auth_context,
+        )
+
+    def _log_summarised_call(
+        self,
+        model: Any,
+        request_text: str,
+        reply_text: str,
+        usage: dict[str, int] | None,
+        api_endpoint: str,
+        api_key: str | None,
+        client_ip: str | None,
+        auth_context: AuthContext | None,
+    ) -> None:
+        """One call that answered, logged from a text summary of each side (Decision, Web Search, Web Fetch).
+
+        It adds one Token Usage record, and one Prompt Log when that sitting's prompt logging is on.
+        Both sides are cut with the same limit as every other Prompt Log's reply.
+        """
+        request_text, _ = truncate_log_text(request_text)
+        reply_text, _ = truncate_log_text(reply_text)
+        self._log_one_call(
+            model,
+            [{"role": "user", "content": request_text}],
+            [{"role": "assistant", "content": reply_text}],
+            usage,
+            api_endpoint,
             api_key,
             client_ip,
             auth_context,
@@ -1616,6 +1694,51 @@ def _decision_reply_summary(response: dict[str, Any]) -> str:
     if not isinstance(answers, dict):
         return ""
     return "\n".join(f"{name}：{_decision_answer_value(answer)}" for name, answer in answers.items())
+
+
+def _web_search_reply_summary(results: list[WebSearchResult]) -> str:
+    """The titles and links a search found; the excerpts belong to third parties and stay out."""
+    return "\n\n".join(f"{result.title}\n{result.url}" for result in results)
+
+
+@dataclass(frozen=True)
+class WebFetchPageAnswer:
+    """One page of a fetch answer, in the order and shape the caller reads."""
+
+    url: str
+    ok: bool
+    text: str | None
+    truncated: bool
+    error: str | None
+
+
+def _web_fetch_reply_summary(answers: list[WebFetchPageAnswer]) -> str:
+    """Each page's address, outcome, and length; the page text belongs to third parties and stays out."""
+    lines = []
+    for answer in answers:
+        if answer.ok:
+            cut = "（已截斷）" if answer.truncated else ""
+            lines.append(f"{answer.url}\n讀取成功，{len(answer.text or '')} 字{cut}")
+        else:
+            lines.append(f"{answer.url}\n讀取失敗：{answer.error}")
+    return "\n\n".join(lines)
+
+
+def _web_fetch_page_answer(page: WebFetchPage) -> WebFetchPageAnswer:
+    """One page of a fetch answer. A whole page is cut at WEB_FETCH_MAX_PAGE_CHARS and marked.
+
+    The cut applies with a query too; the provider then sends only a few short chunks, so it seldom reaches them.
+    """
+    if page.error is not None:
+        return WebFetchPageAnswer(url=page.url, ok=False, text=None, truncated=False, error=page.error)
+    text = page.text or ""
+    return WebFetchPageAnswer(
+        url=page.url,
+        ok=True,
+        text=text[:WEB_FETCH_MAX_PAGE_CHARS],
+        truncated=len(text) > WEB_FETCH_MAX_PAGE_CHARS,
+        error=None,
+    )
 
 
 def _usage_from_response(response: dict[str, Any]) -> dict[str, int]:

@@ -8,6 +8,7 @@ from src.infrastructure.config import (
     load_router_settings,
     resolve_web_search_api_key,
 )
+from src.infrastructure.search.tavily_web_fetch import TavilyWebFetch
 from src.infrastructure.search.tavily_web_search import TavilyWebSearch
 
 CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
@@ -65,3 +66,15 @@ def test_startup_searches_with_tavily_only_when_the_key_is_set(tmp_path, monkeyp
     monkeypatch.setenv("MY_SEARCH_KEY", "tvly-secret")
     with_key = build_container(request_timeout=1.0, config_path=config)
     assert isinstance(with_key.api_use_case.web_search_backend, TavilyWebSearch)
+
+
+def test_startup_fetches_with_tavily_extract_from_the_same_key(tmp_path, monkeypatch):
+    config = _config(tmp_path, "web_search:", '  api_key_env: "MY_SEARCH_KEY"')
+
+    monkeypatch.delenv("MY_SEARCH_KEY", raising=False)
+    without_key = build_container(request_timeout=1.0, config_path=config)
+    assert without_key.api_use_case.web_fetch_backend is None
+
+    monkeypatch.setenv("MY_SEARCH_KEY", "tvly-secret")
+    with_key = build_container(request_timeout=1.0, config_path=config)
+    assert isinstance(with_key.api_use_case.web_fetch_backend, TavilyWebFetch)

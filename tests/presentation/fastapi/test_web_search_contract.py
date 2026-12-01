@@ -15,6 +15,8 @@ from src.application.use_cases.portal_use_case import PortalUseCase
 from src.application.per_minute_rate_limit import PerMinuteRateLimiter
 from src.application.web_search_rate_limit import WEB_SEARCH_LIMIT_PER_MINUTE
 from src.domain.errors import ServiceUnavailableError, UpstreamServiceError
+from src.domain.ports.web_search import WebSearchResult
+from src.infrastructure.logging.message_preview import LOG_TRUNCATED_SUFFIX, RESPONSE_LOG_MAX_CHARS
 from src.infrastructure.config import AuthSettings, DatabaseSettings, RouterSettings
 from src.infrastructure.repositories.sqlite_router_repository import SqliteRouterRepository
 from src.infrastructure.search.tavily_web_search import TavilyWebSearch
@@ -249,15 +251,131 @@ def test_search_backend_failure_uses_the_upstream_failure_shape(tmp_path):
     assert "bad key" not in refused.text
 
 
-def test_a_search_writes_no_prompt_log(tmp_path):
+def _student_usage(repo, teacher, klass) -> tuple[int, int]:
+    """The student's Token Usage for the Class as (total tokens, request count)."""
+    student = repo.upsert_google_user("student@gmail.com", "Student")
+    rows = [r for r in repo.class_usage(teacher["id"], klass["id"]) if r["user_id"] == student["id"]]
+    if not rows:
+        return (0, 0)
+    [row] = rows
+    return (row["total_tokens"], row["request_count"])
+
+
+@pytest.mark.parametrize("prompt_logging", [True, False])
+def test_a_classroom_search_adds_one_token_usage_record_without_tokens(tmp_path, prompt_logging):
     client, repo, _search = _app_client(tmp_path)
     teacher, klass, session, cookies, headers = _sitting(client, repo)
     _set_web_search(client, klass, session, cookies, True)
-    assert repo.is_prompt_logging_enabled(session["id"]) is True
+    repo.update_class_session(klass["id"], session["id"], prompt_logging_enabled=prompt_logging)
+
+    assert client.post("/v1/search", headers=headers, json=QUERY).status_code == 200
+
+    assert _student_usage(repo, teacher, klass) == (0, 1)
+
+
+def test_a_classroom_search_stores_a_prompt_log_of_queries_titles_and_links(tmp_path):
+    client, repo, _search = _app_client(tmp_path)
+    teacher, klass, session, cookies, headers = _sitting(client, repo)
+    _set_web_search(client, klass, session, cookies, True)
+
+    response = client.post("/v1/search", headers=headers, json={"queries": ["台中 活動", "今天 股市"]})
+
+    assert response.status_code == 200
+    [log] = repo.list_prompt_logs(teacher["id"], klass["id"])
+    assert log["model"] == "web-search"
+    messages = repo.get_prompt_log(teacher["id"], klass["id"], log["id"])["messages"]
+    assert messages == [
+        {"role": "user", "content": "台中 活動\n今天 股市"},
+        {
+            "role": "assistant",
+            "content": "台中 活動 的結果\nhttps://example.com/page\n\n今天 股市 的結果\nhttps://example.com/page",
+        },
+    ]
+    stored = json.dumps([log, messages], ensure_ascii=False, default=str)
+    assert "內文片段" not in stored
+
+
+def test_a_classroom_search_with_prompt_logging_off_stores_no_prompt_log(tmp_path):
+    client, repo, _search = _app_client(tmp_path)
+    teacher, klass, session, cookies, headers = _sitting(client, repo)
+    _set_web_search(client, klass, session, cookies, True)
+    repo.update_class_session(klass["id"], session["id"], prompt_logging_enabled=False)
 
     assert client.post("/v1/search", headers=headers, json=QUERY).status_code == 200
 
     assert repo.list_prompt_logs(teacher["id"], klass["id"]) == []
+
+
+class _LongTitleSearch(FakeWebSearch):
+    async def search(self, queries):
+        [result] = await super().search(queries)
+        return [WebSearchResult(query=result.query, title="長" * (RESPONSE_LOG_MAX_CHARS + 50), url=result.url, text=result.text)]
+
+
+def test_a_long_search_log_is_cut_like_other_prompt_logs(tmp_path):
+    client, repo, _search = _app_client(tmp_path, web_search=_LongTitleSearch())
+    teacher, klass, session, cookies, headers = _sitting(client, repo)
+    _set_web_search(client, klass, session, cookies, True)
+
+    response = client.post("/v1/search", headers=headers, json=QUERY)
+
+    assert response.status_code == 200
+    assert len(response.json()["results"][0]["title"]) == RESPONSE_LOG_MAX_CHARS + 50
+    [log] = repo.list_prompt_logs(teacher["id"], klass["id"])
+    messages = repo.get_prompt_log(teacher["id"], klass["id"], log["id"])["messages"]
+    reply = next(message["content"] for message in messages if message["role"] == "assistant")
+    assert len(reply) == RESPONSE_LOG_MAX_CHARS
+    assert reply.endswith(LOG_TRUNCATED_SUFFIX)
+
+
+def test_refused_searches_record_nothing(tmp_path):
+    client, repo, _search = _app_client(tmp_path)
+    teacher, klass, session, cookies, headers = _sitting(client, repo)
+
+    assert client.post("/v1/search", headers=headers, json=QUERY).status_code == 403
+    assert repo.list_prompt_logs(teacher["id"], klass["id"]) == []
+    assert _student_usage(repo, teacher, klass) == (0, 0)
+
+    _set_web_search(client, klass, session, cookies, True)
+    for _ in range(10):
+        assert client.post("/v1/search", headers=headers, json=QUERY).status_code == 200
+    assert client.post("/v1/search", headers=headers, json=QUERY).status_code == 429
+    assert len(repo.list_prompt_logs(teacher["id"], klass["id"])) == 10
+    assert _student_usage(repo, teacher, klass) == (0, 10)
+
+
+def test_a_search_refused_for_want_of_a_search_key_records_nothing(tmp_path):
+    client, repo, _search = _app_client(tmp_path, web_search=NO_SEARCH_KEY)
+    teacher, klass, session, cookies, headers = _sitting(client, repo)
+    _set_web_search(client, klass, session, cookies, True)
+
+    assert client.post("/v1/search", headers=headers, json=QUERY).status_code == 503
+
+    assert repo.list_prompt_logs(teacher["id"], klass["id"]) == []
+    assert _student_usage(repo, teacher, klass) == (0, 0)
+
+
+def test_a_failed_search_records_nothing(tmp_path):
+    search = FakeWebSearch()
+    client, repo, _search = _app_client(tmp_path, web_search=search)
+    teacher, klass, session, cookies, headers = _sitting(client, repo)
+    _set_web_search(client, klass, session, cookies, True)
+    search.error = ServiceUnavailableError("tavily unavailable: request timed out")
+
+    assert client.post("/v1/search", headers=headers, json=QUERY).status_code == 503
+
+    assert repo.list_prompt_logs(teacher["id"], klass["id"]) == []
+    assert _student_usage(repo, teacher, klass) == (0, 0)
+
+
+def test_a_personal_api_key_search_is_recorded_like_a_personal_decision(tmp_path):
+    client, repo, _search = _app_client(tmp_path)
+    teacher = _teacher(repo)
+
+    response = client.post("/v1/search", headers=_personal_headers(repo), json=QUERY)
+
+    assert response.status_code == 200
+    assert repo.delete_prompt_logs_for_users([teacher["id"]])["deleted_token_usage"] == 1
 
 
 def test_the_eleventh_search_in_a_minute_is_rate_limited(tmp_path):

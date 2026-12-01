@@ -33,6 +33,8 @@ from src.domain.errors import (
     UpstreamBusyError,
     UpstreamServiceError,
     UnresolvedApiKeyPlaceholderError,
+    WebFetchDisabledError,
+    WebFetchUnavailableError,
     WebSearchDisabledError,
     WebSearchRateLimitedError,
     WebSearchUnavailableError,
@@ -365,8 +367,11 @@ def register_error_handlers(app: FastAPI) -> None:
             )
         return JSONResponse(status_code=exc.status_code, content={"detail": exc.message})
 
+    @app.exception_handler(WebFetchDisabledError)
     @app.exception_handler(WebSearchDisabledError)
-    async def handle_web_search_disabled(request: Request, exc: WebSearchDisabledError):
+    async def handle_web_access_disabled(
+        request: Request, exc: WebSearchDisabledError | WebFetchDisabledError
+    ):
         if is_openai_compatible_path(request.url.path):
             return openai_error_response(
                 exc.status_code,
@@ -387,8 +392,11 @@ def register_error_handlers(app: FastAPI) -> None:
             )
         return JSONResponse(status_code=exc.status_code, content={"detail": exc.message})
 
+    @app.exception_handler(WebFetchUnavailableError)
     @app.exception_handler(WebSearchUnavailableError)
-    async def handle_web_search_unavailable(request: Request, exc: WebSearchUnavailableError):
+    async def handle_web_access_unavailable(
+        request: Request, exc: WebSearchUnavailableError | WebFetchUnavailableError
+    ):
         if is_openai_compatible_path(request.url.path):
             return openai_error_response(
                 exc.status_code,

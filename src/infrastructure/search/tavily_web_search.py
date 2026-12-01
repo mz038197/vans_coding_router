@@ -1,13 +1,12 @@
 import asyncio
-from typing import Any
 
 import httpx
 
 from src.domain.errors import ServiceUnavailableError, UpstreamServiceError
 from src.domain.ports.web_search import WebSearchResult
+from src.infrastructure.search.tavily import BACKEND_NAME, error_body, unreachable_reason
 
 TAVILY_SEARCH_URL = "https://api.tavily.com/search"
-BACKEND_NAME = "tavily"
 MAX_RESULTS_PER_QUERY = 5
 
 
@@ -49,12 +48,12 @@ class TavilyWebSearch:
                 },
             )
         except httpx.RequestError as exc:
-            raise ServiceUnavailableError(f"{BACKEND_NAME} unavailable: {_unreachable_reason(exc)}") from exc
+            raise ServiceUnavailableError(f"{BACKEND_NAME} unavailable: {unreachable_reason(exc)}") from exc
         if response.status_code >= 400:
             raise UpstreamServiceError(
                 status_code=response.status_code,
                 backend=BACKEND_NAME,
-                body=_error_body(response),
+                body=error_body(response),
             )
         try:
             items = response.json()["results"]
@@ -76,23 +75,3 @@ class TavilyWebSearch:
             for item in items
             if isinstance(item, dict)
         ]
-
-
-def _unreachable_reason(exc: httpx.RequestError) -> str:
-    # httpx timeouts usually carry no message of their own.
-    if isinstance(exc, httpx.TimeoutException):
-        return "request timed out"
-    return str(exc) or type(exc).__name__
-
-
-def _error_body(response: httpx.Response) -> Any:
-    # Tavily reports errors as {"detail": {"error": "..."}}; flatten that into what the upstream-failure shape reads.
-    try:
-        detail = response.json().get("detail")
-    except (ValueError, AttributeError):
-        return response.text
-    if isinstance(detail, dict) and isinstance(detail.get("error"), str):
-        return {"error": detail["error"]}
-    if isinstance(detail, str):
-        return {"error": detail}
-    return response.text

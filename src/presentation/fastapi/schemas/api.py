@@ -1,4 +1,5 @@
 from typing import Any
+from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -105,6 +106,41 @@ class WebSearchRequestSchema(BaseModel):
         for query in v:
             if not query.strip() or len(query) > 1000:
                 raise ValueError("每個查詢必須是 1 到 1000 個字元")
+        return v
+
+
+WEB_FETCH_MAX_URLS = 3
+WEB_FETCH_MAX_URL_LENGTH = 2048
+WEB_FETCH_MAX_QUERY_LENGTH = 1000
+WEB_FETCH_INVALID_URLS_MESSAGE = f"urls 必須是 1 到 {WEB_FETCH_MAX_URLS} 個 http 或 https 的完整網址"
+WEB_FETCH_INVALID_QUERY_MESSAGE = f"query 必須是 1 到 {WEB_FETCH_MAX_QUERY_LENGTH} 個字元"
+
+
+class WebFetchRequestSchema(BaseModel):
+    """One to three public http(s) addresses, and an optional question that picks each page's chunks."""
+
+    urls: list[str] = Field(min_length=1, max_length=WEB_FETCH_MAX_URLS)
+    query: str | None = None
+
+    @field_validator("urls")
+    @classmethod
+    def validate_urls(cls, v: list[str]) -> list[str]:
+        for url in v:
+            parsed = urlparse(url)
+            if (
+                len(url) > WEB_FETCH_MAX_URL_LENGTH
+                or url != url.strip()
+                or parsed.scheme not in ("http", "https")
+                or not parsed.hostname
+            ):
+                raise ValueError(WEB_FETCH_INVALID_URLS_MESSAGE)
+        return v
+
+    @field_validator("query")
+    @classmethod
+    def validate_query(cls, v: str | None) -> str | None:
+        if v is not None and (not v.strip() or len(v) > WEB_FETCH_MAX_QUERY_LENGTH):
+            raise ValueError(WEB_FETCH_INVALID_QUERY_MESSAGE)
         return v
 
 
