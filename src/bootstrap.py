@@ -26,6 +26,7 @@ from src.infrastructure.lobby.paths import resolve_lobby_workspace
 from src.infrastructure.lobby.registry import ConnectionHub, RoomRegistry
 from src.infrastructure.logging.file_request_logger import FileRequestLogger
 from src.infrastructure.repositories.factory import build_router_repository
+from src.infrastructure.search.tavily_web_fetch import TavilyWebFetch
 from src.infrastructure.search.tavily_web_search import TavilyWebSearch
 from src.presentation.fastapi.dependencies import AppContainer
 
@@ -62,6 +63,8 @@ def build_container(
     llm_gateway = RoutingGateway(provider_gateways)
     web_search_key = resolve_web_search_api_key(settings.web_search)
     web_search_backend = TavilyWebSearch(web_search_key) if web_search_key else None
+    # Web Fetch uses the same provider key: Tavily Extract (ADR-0099).
+    web_fetch_backend = TavilyWebFetch(web_search_key) if web_search_key else None
 
     auth_use_case = AuthUseCase(api_key_repo=api_key_repo)
     api_use_case = ApiUseCase(
@@ -69,6 +72,7 @@ def build_container(
         api_key_repo=api_key_repo,
         logger=request_logger,
         web_search_backend=web_search_backend,
+        web_fetch_backend=web_fetch_backend,
     )
     portal_use_case = PortalUseCase(api_key_repo, settings, llm_gateway=llm_gateway)
     oauth_use_case = (

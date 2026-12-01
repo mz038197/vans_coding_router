@@ -3,6 +3,7 @@ import uuid
 from typing import Any
 
 from src.domain.entities.chat import ChatCompletionRequest
+from src.domain.ports.web_fetch import WebFetchPage
 from src.domain.ports.web_search import WebSearchResult
 from src.infrastructure.gateways.realtime_proxy import RealtimeUpstreamTarget
 from src.infrastructure.logging.message_preview import build_message_preview
@@ -373,4 +374,25 @@ class FakeWebSearch:
                 text=f"關於 {query} 的內文片段",
             )
             for query in queries
+        ]
+
+
+class FakeWebFetch:
+    """Opens every address except those in `failures`, which answer with that reason."""
+
+    def __init__(self):
+        self.calls: list[tuple[list[str], str | None]] = []
+        self.error: Exception | None = None
+        self.failures: dict[str, str] = {}
+        self.texts: dict[str, str] = {}
+
+    async def fetch(self, urls: list[str], query: str | None) -> list[WebFetchPage]:
+        self.calls.append((list(urls), query))
+        if self.error is not None:
+            raise self.error
+        return [
+            WebFetchPage(url=url, error=self.failures[url])
+            if url in self.failures
+            else WebFetchPage(url=url, text=self.texts.get(url, f"# {url}\n\n頁面內文"))
+            for url in urls
         ]

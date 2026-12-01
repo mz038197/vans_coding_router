@@ -13,6 +13,7 @@ from src.infrastructure.logging.message_preview import (
     IMAGE_ONLY_LABEL,
     IMAGES_PATH,
     RESPONSES_PATH,
+    WEB_FETCH_PATH,
     WEB_SEARCH_PATH,
     build_message_preview,
     build_response_preview,
@@ -50,6 +51,7 @@ from src.domain.entities.auth import AuthContext
 from src.domain.entities.chat import ChatCompletionRequest, ChatMessage
 from src.domain.session_model_allowlist import allowlist_from_document, is_model_allowed
 from src.domain.errors import (
+    AppError,
     DecisionDisabledError,
     EmbeddingsDisabledError,
     ImageGenerationDisabledError,
@@ -58,6 +60,8 @@ from src.domain.errors import (
     SpeechTranscriptionNotSupportedError,
     StatefulResponsesNotSupportedError,
     TtsDisabledError,
+    WebFetchDisabledError,
+    WebFetchUnavailableError,
     WebSearchDisabledError,
     WebSearchRateLimitedError,
     WebSearchUnavailableError,
@@ -69,12 +73,16 @@ from src.infrastructure.gateways.slot_policy import wait_for_pool_slot
 from src.domain.ports.api_key_repository import ApiKeyRepositoryPort
 from src.domain.ports.llm_gateway import LLMGatewayPort
 from src.domain.ports.request_log import RequestLogPort
+from src.domain.ports.web_fetch import WebFetchPage, WebFetchPort
 from src.domain.ports.web_search import WebSearchPort, WebSearchResult
 
 _logger = logging.getLogger(__name__)
 
-# The fixed model name of a Web Search Prompt Log; the provider is the operator's choice (ADR-0099).
+# The fixed model names of a Web Search and a Web Fetch Prompt Log; the provider is the operator's choice (ADR-0099).
 WEB_SEARCH_LOG_MODEL = "web-search"
+WEB_FETCH_LOG_MODEL = "web-fetch"
+# A page fetched without a query is cut here, so one page cannot flood the caller (ADR-0099).
+WEB_FETCH_MAX_PAGE_CHARS = 20_000
 
 
 class ApiUseCase:
@@ -85,6 +93,7 @@ class ApiUseCase:
         logger: RequestLogPort,
         web_search_backend: WebSearchPort | None = None,
         web_search_limiter: PerMinuteRateLimiter | None = None,
+        web_fetch_backend: WebFetchPort | None = None,
         vcr_auto_selector: VcrAutoSelector | None = None,
         vcr_auto_selection_memory: VcrAutoSelectionMemory | None = None,
     ):
@@ -95,6 +104,8 @@ class ApiUseCase:
         self.logger = logger
         self.web_search_backend = web_search_backend
         self.web_search_limiter = web_search_limiter or PerMinuteRateLimiter(WEB_SEARCH_LIMIT_PER_MINUTE)
+        # Web Fetch has no per-minute limit (ADR-0099).
+        self.web_fetch_backend = web_fetch_backend
 
     async def health(self) -> dict[str, Any]:
         return await self.gateway.health()
@@ -363,6 +374,31 @@ class ApiUseCase:
             ]
         }
 
+    async def web_fetch(
+        self,
+        urls: list[str],
+        query: str | None,
+        api_key: str | None,
+        client_ip: str | None = None,
+        auth_context: AuthContext | None = None,
+    ) -> dict[str, Any]:
+        self._assert_web_search_allowed(auth_context, WebFetchDisabledError)
+        if self.web_fetch_backend is None:
+            raise WebFetchUnavailableError()
+        pages = await self.web_fetch_backend.fetch(urls, query)
+        answers = [_web_fetch_page_answer(page) for page in pages]
+        self._log_summarised_call(
+            WEB_FETCH_LOG_MODEL,
+            "\n".join(urls),
+            _web_fetch_reply_summary(answers),
+            None,
+            WEB_FETCH_PATH,
+            api_key,
+            client_ip,
+            auth_context,
+        )
+        return {"results": answers}
+
     async def speech_models(
         self,
         auth_context: AuthContext | None = None,
@@ -470,13 +506,18 @@ class ApiUseCase:
             EmbeddingsDisabledError,
         )
 
-    def _assert_web_search_allowed(self, auth_context: AuthContext | None) -> None:
+    def _assert_web_search_allowed(
+        self,
+        auth_context: AuthContext | None,
+        refusal: type[AppError] = WebSearchDisabledError,
+    ) -> None:
         # A switch on the sitting, not a shelf: there is no Model ID to check.
+        # The same switch governs Web Fetch, which passes its own refusal (ADR-0099).
         if self._is_personal_api_key(auth_context):
             return
         checker = getattr(self.api_key_repo, "is_web_search_enabled", None)
         if auth_context is None or not callable(checker) or not checker(auth_context.session_id):
-            raise WebSearchDisabledError()
+            raise refusal()
 
     def _assert_tts_allowed(self, auth_context: AuthContext | None, model_id: Any) -> None:
         self._assert_shelf_allowed(
@@ -1659,6 +1700,36 @@ def _decision_reply_summary(response: dict[str, Any]) -> str:
 def _web_search_reply_summary(results: list[WebSearchResult]) -> str:
     """The titles and links a search found; the excerpts belong to third parties and stay out."""
     return "\n\n".join(f"{result.title}\n{result.url}" for result in results)
+
+
+def _web_fetch_reply_summary(answers: list[dict[str, Any]]) -> str:
+    """Each page's address, outcome, and length; the page text belongs to third parties and stays out."""
+    lines = []
+    for answer in answers:
+        if answer["ok"]:
+            cut = "（已截斷）" if answer["truncated"] else ""
+            lines.append(f"{answer['url']}\n讀取成功，{len(answer['text'])} 字{cut}")
+        else:
+            lines.append(f"{answer['url']}\n讀取失敗：{answer['error']}")
+    return "\n\n".join(lines)
+
+
+def _web_fetch_page_answer(page: WebFetchPage) -> dict[str, Any]:
+    """One page of a fetch answer. A whole page is cut at WEB_FETCH_MAX_PAGE_CHARS and marked.
+
+    With a query the provider sends only a few short chunks, so the cut does not reach them.
+    """
+    if page.error is not None:
+        return {"url": page.url, "ok": False, "text": None, "truncated": False, "error": page.error}
+    text = page.text or ""
+    truncated = len(text) > WEB_FETCH_MAX_PAGE_CHARS
+    return {
+        "url": page.url,
+        "ok": True,
+        "text": text[:WEB_FETCH_MAX_PAGE_CHARS],
+        "truncated": truncated,
+        "error": None,
+    }
 
 
 def _usage_from_response(response: dict[str, Any]) -> dict[str, int]:

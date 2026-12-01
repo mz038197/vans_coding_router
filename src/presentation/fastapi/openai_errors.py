@@ -18,6 +18,7 @@ AUDIO_SPEECH_PATH = "/v1/audio/speech"
 AUDIO_TRANSCRIPTIONS_PATH = "/v1/audio/transcriptions"
 DECISIONS_PATH = "/v1/decisions"
 WEB_SEARCH_PATH = "/v1/search"
+WEB_FETCH_PATH = "/v1/fetch"
 OPENAI_COMPAT_PATHS = frozenset({
     CHAT_COMPLETIONS_PATH,
     RESPONSES_PATH,
@@ -29,6 +30,7 @@ OPENAI_COMPAT_PATHS = frozenset({
     AUDIO_TRANSCRIPTIONS_PATH,
     DECISIONS_PATH,
     WEB_SEARCH_PATH,
+    WEB_FETCH_PATH,
 })
 
 
