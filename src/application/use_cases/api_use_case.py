@@ -51,7 +51,6 @@ from src.domain.entities.auth import AuthContext
 from src.domain.entities.chat import ChatCompletionRequest, ChatMessage
 from src.domain.session_model_allowlist import allowlist_from_document, is_model_allowed
 from src.domain.errors import (
-    AppError,
     DecisionDisabledError,
     EmbeddingsDisabledError,
     ImageGenerationDisabledError,
@@ -345,7 +344,7 @@ class ApiUseCase:
         client_ip: str | None = None,
         auth_context: AuthContext | None = None,
     ) -> dict[str, Any]:
-        self._assert_web_search_allowed(auth_context)
+        self._assert_web_access_allowed(auth_context)
         if self.web_search_backend is None:
             raise WebSearchUnavailableError()
         # After both refusals: a search that cannot run does not spend the key's minute.
@@ -382,7 +381,7 @@ class ApiUseCase:
         client_ip: str | None = None,
         auth_context: AuthContext | None = None,
     ) -> dict[str, Any]:
-        self._assert_web_search_allowed(auth_context, WebFetchDisabledError)
+        self._assert_web_access_allowed(auth_context, WebFetchDisabledError)
         if self.web_fetch_backend is None:
             raise WebFetchUnavailableError()
         pages = await self.web_fetch_backend.fetch(urls, query)
@@ -506,10 +505,10 @@ class ApiUseCase:
             EmbeddingsDisabledError,
         )
 
-    def _assert_web_search_allowed(
+    def _assert_web_access_allowed(
         self,
         auth_context: AuthContext | None,
-        refusal: type[AppError] = WebSearchDisabledError,
+        refusal: type[WebSearchDisabledError | WebFetchDisabledError] = WebSearchDisabledError,
     ) -> None:
         # A switch on the sitting, not a shelf: there is no Model ID to check.
         # The same switch governs Web Fetch, which passes its own refusal (ADR-0099).
