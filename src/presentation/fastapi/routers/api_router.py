@@ -37,6 +37,8 @@ from src.presentation.fastapi.schemas.api import (
     AudioSpeechRequestSchema,
     ChatCompletionsRequestSchema,
     ImageGenerationRequestSchema,
+    WEB_FETCH_INVALID_QUERY_MESSAGE,
+    WEB_FETCH_INVALID_URLS_MESSAGE,
     WebFetchRequestSchema,
     WebSearchRequestSchema,
 )
@@ -64,6 +66,26 @@ def _extract_api_key(request: Request) -> str | None:
         return value or None
     value = normalize_api_key(request.headers.get("X-API-Key"))
     return value or None
+
+
+def _web_fetch_validation_error(exc: ValidationError) -> JSONResponse:
+    """The addresses are checked first; only a request with good addresses is refused for its query."""
+    fields = {error["loc"][0] if error["loc"] else None for error in exc.errors()}
+    if fields == {"query"}:
+        return openai_error_response(
+            400,
+            WEB_FETCH_INVALID_QUERY_MESSAGE,
+            error_type="invalid_request_error",
+            code="invalid_query",
+            param="query",
+        )
+    return openai_error_response(
+        400,
+        WEB_FETCH_INVALID_URLS_MESSAGE,
+        error_type="invalid_request_error",
+        code="invalid_urls",
+        param="urls",
+    )
 
 
 async def _json_object_body(request: Request) -> dict[str, Any]:
@@ -338,21 +360,7 @@ def create_api_router(
         try:
             req = WebFetchRequestSchema.model_validate(await _json_object_body(request))
         except ValidationError as exc:
-            if exc.errors()[0]["loc"][:1] == ("query",):
-                return openai_error_response(
-                    400,
-                    "query 必須是 1 到 1000 個字元",
-                    error_type="invalid_request_error",
-                    code="invalid_query",
-                    param="query",
-                )
-            return openai_error_response(
-                400,
-                "urls 必須是 1 到 3 個 http 或 https 的完整網址",
-                error_type="invalid_request_error",
-                code="invalid_urls",
-                param="urls",
-            )
+            return _web_fetch_validation_error(exc)
         data = await api_use_case.web_fetch(req.urls, req.query, api_key, client_ip, auth_context)
         return JSONResponse(content=data)
 

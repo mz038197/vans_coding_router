@@ -1,6 +1,6 @@
 # Web Search is a capability switch, not a shelf
 
-Status: accepted and deployed on 2026-10-13. Design settled with the owner on 2026-10-12. Tavily is the search provider: the owner signed it off on 2026-10-13 after five real Traditional Chinese queries against Tavily, and chose not to run the comparison against Exa (mz038197/VansPod#26).
+Status: accepted and deployed on 2026-10-13. Partly superseded by ADR-0099: its "the router does not open a page the caller names" and "a search writes no Prompt Log" parts no longer apply. Design settled with the owner on 2026-10-12. Tavily is the search provider: the owner signed it off on 2026-10-13 after five real Traditional Chinese queries against Tavily, and chose not to run the comparison against Exa (mz038197/VansPod#26).
 
 A class had no way to search the web. Codex's built-in search was refused, and the model fell back to fetching sites one by one from the student's shell: 27 tool calls and about a million input tokens in four minutes. The router gains Web Search: it runs the search for the key holder against a search API and answers with titles, links, and text excerpts.
 

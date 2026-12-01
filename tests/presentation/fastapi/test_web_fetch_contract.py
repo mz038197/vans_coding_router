@@ -119,6 +119,19 @@ def test_fetch_refuses_a_bad_query(tmp_path, query):
     assert fetch.calls == []
 
 
+def test_fetch_with_a_bad_address_and_a_bad_query_refuses_the_addresses_first(tmp_path):
+    client, repo, fetch = _app_client(tmp_path)
+
+    response = client.post(
+        "/v1/fetch", headers=_personal_headers(repo), json={"query": "", "urls": ["ftp://example.com/file"]}
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_urls"
+    assert response.json()["error"]["message"] == "urls 必須是 1 到 3 個 http 或 https 的完整網址"
+    assert fetch.calls == []
+
+
 def test_fetch_accepts_three_addresses_and_a_query(tmp_path):
     client, repo, fetch = _app_client(tmp_path)
     urls = [PAGE, OTHER, "http://example.net/c?q=1"]
@@ -475,6 +488,57 @@ def test_tavily_extract_answering_under_another_spelling_still_answers_that_page
     assert response.json()["results"] == [
         {"url": PAGE, "ok": True, "text": "# A", "truncated": False, "error": None},
         {"url": OTHER, "ok": False, "text": None, "truncated": False, "error": "提供者沒有回覆這個網址"},
+    ]
+
+
+def test_tavily_extract_answering_two_pages_under_other_spellings_matches_each_by_address(tmp_path):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {"url": "https://example.org:443/b#top", "raw_content": "# B"},
+                    {"url": "HTTPS://Example.COM/a/", "raw_content": "# A"},
+                ]
+            },
+        )
+
+    client, repo, _fetch = _app_client(tmp_path, web_fetch=_tavily(handler))
+
+    response = client.post("/v1/fetch", headers=_personal_headers(repo), json={"urls": [PAGE, OTHER]})
+
+    assert response.status_code == 200
+    assert response.json()["results"] == [
+        {"url": PAGE, "ok": True, "text": "# A", "truncated": False, "error": None},
+        {"url": OTHER, "ok": True, "text": "# B", "truncated": False, "error": None},
+    ]
+
+
+def test_tavily_extract_omitting_one_page_and_respelling_the_other_does_not_guess(tmp_path):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"results": [{"url": OTHER + "/", "raw_content": "# B"}]})
+
+    client, repo, _fetch = _app_client(tmp_path, web_fetch=_tavily(handler))
+
+    response = client.post("/v1/fetch", headers=_personal_headers(repo), json={"urls": [PAGE, OTHER]})
+
+    assert response.status_code == 200
+    assert response.json()["results"] == [
+        {"url": PAGE, "ok": False, "text": None, "truncated": False, "error": "提供者沒有回覆這個網址"},
+        {"url": OTHER, "ok": True, "text": "# B", "truncated": False, "error": None},
+    ]
+
+
+def test_tavily_extract_answering_under_an_unknown_address_answers_no_page(tmp_path):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"results": [{"url": "https://redirected.example/x", "raw_content": "# ?"}]})
+
+    client, repo, _fetch = _app_client(tmp_path, web_fetch=_tavily(handler))
+
+    response = client.post("/v1/fetch", headers=_personal_headers(repo), json=BODY)
+
+    assert response.json()["results"] == [
+        {"url": PAGE, "ok": False, "text": None, "truncated": False, "error": "提供者沒有回覆這個網址"},
     ]
 
 
