@@ -13,6 +13,7 @@ from src.infrastructure.logging.message_preview import (
     IMAGE_ONLY_LABEL,
     IMAGES_PATH,
     RESPONSES_PATH,
+    WEB_SEARCH_PATH,
     build_message_preview,
     build_response_preview,
     extract_assistant_messages_for_log,
@@ -68,9 +69,13 @@ from src.infrastructure.gateways.slot_policy import wait_for_pool_slot
 from src.domain.ports.api_key_repository import ApiKeyRepositoryPort
 from src.domain.ports.llm_gateway import LLMGatewayPort
 from src.domain.ports.request_log import RequestLogPort
-from src.domain.ports.web_search import WebSearchPort
+from src.domain.ports.web_search import WebSearchPort, WebSearchResult
 
 _logger = logging.getLogger(__name__)
+
+# The fixed model name of a Web Search Prompt Log; the provider is the operator's choice (ADR-0099).
+WEB_SEARCH_LOG_MODEL = "web-search"
+
 
 class ApiUseCase:
     def __init__(
@@ -329,7 +334,6 @@ class ApiUseCase:
         client_ip: str | None = None,
         auth_context: AuthContext | None = None,
     ) -> dict[str, Any]:
-        del client_ip
         self._assert_web_search_allowed(auth_context)
         if self.web_search_backend is None:
             raise WebSearchUnavailableError()
@@ -337,6 +341,16 @@ class ApiUseCase:
         if not self.web_search_limiter.allow(api_key or ""):
             raise WebSearchRateLimitedError()
         results = await self.web_search_backend.search(queries)
+        self._log_summarised_call(
+            WEB_SEARCH_LOG_MODEL,
+            "\n".join(queries),
+            _web_search_reply_summary(results),
+            None,
+            WEB_SEARCH_PATH,
+            api_key,
+            client_ip,
+            auth_context,
+        )
         return {
             "results": [
                 {
@@ -1429,18 +1443,42 @@ class ApiUseCase:
         client_ip: str | None,
         auth_context: AuthContext | None,
     ) -> None:
-        """A Decision Prompt Log holds a summary of the call, never the raw body.
-
-        Both sides are cut with the same limit as every other Prompt Log's reply.
-        """
-        request_text, _ = truncate_log_text(_decision_request_summary(body))
-        reply_text, _ = truncate_log_text(_decision_reply_summary(response))
-        self._log_one_call(
+        """A Decision Prompt Log holds a summary of the call, never the raw body."""
+        self._log_summarised_call(
             body.get("model"),
-            [{"role": "user", "content": request_text}],
-            [{"role": "assistant", "content": reply_text}],
+            _decision_request_summary(body),
+            _decision_reply_summary(response),
             _usage_from_response(response),
             DECISIONS_PATH,
+            api_key,
+            client_ip,
+            auth_context,
+        )
+
+    def _log_summarised_call(
+        self,
+        model: Any,
+        request_text: str,
+        reply_text: str,
+        usage: dict[str, int] | None,
+        api_endpoint: str,
+        api_key: str | None,
+        client_ip: str | None,
+        auth_context: AuthContext | None,
+    ) -> None:
+        """One call that answered, logged from a text summary of each side (Decision, Web Search, Web Fetch).
+
+        It adds one Token Usage record, and one Prompt Log when that sitting's prompt logging is on.
+        Both sides are cut with the same limit as every other Prompt Log's reply.
+        """
+        request_text, _ = truncate_log_text(request_text)
+        reply_text, _ = truncate_log_text(reply_text)
+        self._log_one_call(
+            model,
+            [{"role": "user", "content": request_text}],
+            [{"role": "assistant", "content": reply_text}],
+            usage,
+            api_endpoint,
             api_key,
             client_ip,
             auth_context,
@@ -1616,6 +1654,11 @@ def _decision_reply_summary(response: dict[str, Any]) -> str:
     if not isinstance(answers, dict):
         return ""
     return "\n".join(f"{name}：{_decision_answer_value(answer)}" for name, answer in answers.items())
+
+
+def _web_search_reply_summary(results: list[WebSearchResult]) -> str:
+    """The titles and links a search found; the excerpts belong to third parties and stay out."""
+    return "\n\n".join(f"{result.title}\n{result.url}" for result in results)
 
 
 def _usage_from_response(response: dict[str, Any]) -> dict[str, int]:
