@@ -51,6 +51,7 @@ from src.domain.entities.auth import AuthContext
 from src.domain.entities.chat import ChatCompletionRequest, ChatMessage
 from src.domain.session_model_allowlist import allowlist_from_document, is_model_allowed
 from src.domain.errors import (
+    AppError,
     DecisionDisabledError,
     EmbeddingsDisabledError,
     ImageGenerationDisabledError,
@@ -59,6 +60,8 @@ from src.domain.errors import (
     SpeechTranscriptionNotSupportedError,
     StatefulResponsesNotSupportedError,
     TtsDisabledError,
+    WebFetchDisabledError,
+    WebFetchUnavailableError,
     WebSearchDisabledError,
     WebSearchRateLimitedError,
     WebSearchUnavailableError,
@@ -377,6 +380,9 @@ class ApiUseCase:
         client_ip: str | None = None,
         auth_context: AuthContext | None = None,
     ) -> dict[str, Any]:
+        self._assert_web_search_allowed(auth_context, WebFetchDisabledError)
+        if self.web_fetch_backend is None:
+            raise WebFetchUnavailableError()
         pages = await self.web_fetch_backend.fetch(urls, query)
         return {"results": [_web_fetch_page_answer(page) for page in pages]}
 
@@ -487,13 +493,18 @@ class ApiUseCase:
             EmbeddingsDisabledError,
         )
 
-    def _assert_web_search_allowed(self, auth_context: AuthContext | None) -> None:
+    def _assert_web_search_allowed(
+        self,
+        auth_context: AuthContext | None,
+        refusal: type[AppError] = WebSearchDisabledError,
+    ) -> None:
         # A switch on the sitting, not a shelf: there is no Model ID to check.
+        # The same switch governs Web Fetch, which passes its own refusal (ADR-0099).
         if self._is_personal_api_key(auth_context):
             return
         checker = getattr(self.api_key_repo, "is_web_search_enabled", None)
         if auth_context is None or not callable(checker) or not checker(auth_context.session_id):
-            raise WebSearchDisabledError()
+            raise refusal()
 
     def _assert_tts_allowed(self, auth_context: AuthContext | None, model_id: Any) -> None:
         self._assert_shelf_allowed(

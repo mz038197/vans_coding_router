@@ -320,6 +320,25 @@ class WebSearchUnavailableError(AppError):
         )
 
 
+class WebFetchDisabledError(AppError):
+    # The Web Search switch governs Web Fetch too (ADR-0099).
+    def __init__(self, message: str = "此課堂未開放網路搜尋與讀取"):
+        super().__init__(
+            message=message,
+            status_code=403,
+            code="web_fetch_disabled",
+        )
+
+
+class WebFetchUnavailableError(AppError):
+    def __init__(self, message: str = "網路讀取目前無法使用"):
+        super().__init__(
+            message=message,
+            status_code=503,
+            code="web_fetch_unavailable",
+        )
+
+
 class TtsNotSupportedError(AppError):
     def __init__(self, message: str = "此 provider 不支援 /v1/audio/speech"):
         super().__init__(

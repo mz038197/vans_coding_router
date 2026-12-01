@@ -143,3 +143,127 @@ def test_fetch_refuses_a_body_that_is_not_a_json_object(tmp_path, content):
     assert response.json()["error"]["type"] == "invalid_request_error"
     assert response.json()["error"]["code"] == "invalid_json_body"
     assert fetch.calls == []
+
+
+def _sitting(client, repo):
+    """A teacher opens a sitting through the Portal and a student redeems its invite."""
+    teacher = _teacher(repo)
+    token, _ = repo.create_portal_session(teacher["id"], "Test browser")
+    cookies = {"vcr_portal_session": token}
+    klass = repo.create_class(teacher["id"], "AI 素養", None)
+    created = client.post(
+        f"/teacher/classes/{klass['id']}/sessions",
+        cookies=cookies,
+        json={"name": "第一堂", "session_at": "2026-01-01T00:00:00+00:00", "expires_at": "2099-01-01T00:00:00+00:00"},
+    )
+    assert created.status_code == 200
+    session = created.json()
+    student = repo.upsert_google_user("student@gmail.com", "Student")
+    redeem = repo.redeem_invite(session["invite_code"], student["id"])
+    headers = {"Authorization": f"Bearer {redeem['api_key']}"}
+    return teacher, klass, session, cookies, headers
+
+
+def _set_web_search(client, klass, session, cookies, enabled: bool):
+    response = client.patch(
+        f"/teacher/classes/{klass['id']}/sessions/{session['id']}",
+        cookies=cookies,
+        json={"web_search_enabled": enabled},
+    )
+    assert response.status_code == 200
+    return response.json()
+
+
+def test_classroom_api_key_fetch_follows_the_web_search_switch(tmp_path):
+    client, repo, fetch = _app_client(tmp_path)
+    _teacher_row, klass, session, cookies, headers = _sitting(client, repo)
+    assert not session["web_search_enabled"]
+
+    blocked = client.post("/v1/fetch", headers=headers, json=BODY)
+    assert blocked.status_code == 403
+    assert blocked.json() == {
+        "error": {
+            "message": "此課堂未開放網路搜尋與讀取",
+            "type": "invalid_request_error",
+            "param": None,
+            "code": "web_fetch_disabled",
+        }
+    }
+    assert fetch.calls == []
+
+    _set_web_search(client, klass, session, cookies, True)
+    opened = client.post("/v1/fetch", headers=headers, json=BODY)
+    assert opened.status_code == 200
+    assert opened.json()["results"][0]["ok"] is True
+
+    _set_web_search(client, klass, session, cookies, False)
+    closed = client.post("/v1/fetch", headers=headers, json=BODY)
+    assert closed.status_code == 403
+    assert closed.json()["error"]["code"] == "web_fetch_disabled"
+    assert fetch.calls == [([PAGE], None)]
+
+
+@pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer vcr_sk_not-a-key"}])
+def test_fetch_without_a_valid_key_is_refused(tmp_path, headers):
+    client, _repo, fetch = _app_client(tmp_path)
+
+    response = client.post("/v1/fetch", headers=headers, json=BODY)
+
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "invalid_api_key"
+    assert fetch.calls == []
+
+
+def test_fetch_is_unavailable_when_no_provider_key_is_configured(tmp_path):
+    client, repo, _fetch = _app_client(tmp_path, web_fetch=NO_FETCH_KEY)
+
+    response = client.post("/v1/fetch", headers=_personal_headers(repo), json=BODY)
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "error": {
+            "message": "網路讀取目前無法使用",
+            "type": "server_error",
+            "param": None,
+            "code": "web_fetch_unavailable",
+        }
+    }
+
+
+def test_a_switched_off_sitting_is_refused_before_a_missing_provider_key(tmp_path):
+    client, repo, _fetch = _app_client(tmp_path, web_fetch=NO_FETCH_KEY)
+    _teacher_row, _klass, _session, _cookies, headers = _sitting(client, repo)
+
+    response = client.post("/v1/fetch", headers=headers, json=BODY)
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "web_fetch_disabled"
+
+
+def test_fetch_backend_failure_uses_the_upstream_failure_shape(tmp_path):
+    fetch = FakeWebFetch()
+    client, repo, _fetch = _app_client(tmp_path, web_fetch=fetch)
+    headers = _personal_headers(repo)
+
+    fetch.error = UpstreamServiceError(status_code=500, backend="tavily", body={"error": "extract exploded"})
+    failed = client.post("/v1/fetch", headers=headers, json=BODY)
+    assert failed.status_code == 500
+    assert failed.json() == {
+        "error": {"message": "extract exploded", "type": "server_error", "param": None, "code": None}
+    }
+
+    fetch.error = UpstreamServiceError(status_code=401, backend="tavily", body={"error": "bad key"})
+    refused = client.post("/v1/fetch", headers=headers, json=BODY)
+    assert refused.status_code == 502
+    assert refused.json()["error"]["code"] == "upstream_authentication_error"
+    assert "bad key" not in refused.text
+
+    fetch.error = ServiceUnavailableError("tavily unavailable: request timed out")
+    unreachable = client.post("/v1/fetch", headers=headers, json=BODY)
+    assert unreachable.status_code == 503
+    assert unreachable.json()["error"] == {
+        "message": "tavily unavailable: request timed out",
+        "type": "server_error",
+        "param": None,
+        "code": None,
+    }
