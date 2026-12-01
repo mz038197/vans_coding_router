@@ -1,7 +1,7 @@
 import json
 import logging
 from contextlib import aclosing
-from dataclasses import replace
+from dataclasses import asdict, dataclass, replace
 from typing import Any, AsyncGenerator, Awaitable, Callable
 
 from src.infrastructure.logging.message_preview import (
@@ -396,7 +396,7 @@ class ApiUseCase:
             client_ip,
             auth_context,
         )
-        return {"results": answers}
+        return {"results": [asdict(answer) for answer in answers]}
 
     async def speech_models(
         self,
@@ -1701,34 +1701,44 @@ def _web_search_reply_summary(results: list[WebSearchResult]) -> str:
     return "\n\n".join(f"{result.title}\n{result.url}" for result in results)
 
 
-def _web_fetch_reply_summary(answers: list[dict[str, Any]]) -> str:
+@dataclass(frozen=True)
+class WebFetchPageAnswer:
+    """One page of a fetch answer, in the order and shape the caller reads."""
+
+    url: str
+    ok: bool
+    text: str | None
+    truncated: bool
+    error: str | None
+
+
+def _web_fetch_reply_summary(answers: list[WebFetchPageAnswer]) -> str:
     """Each page's address, outcome, and length; the page text belongs to third parties and stays out."""
     lines = []
     for answer in answers:
-        if answer["ok"]:
-            cut = "（已截斷）" if answer["truncated"] else ""
-            lines.append(f"{answer['url']}\n讀取成功，{len(answer['text'])} 字{cut}")
+        if answer.ok:
+            cut = "（已截斷）" if answer.truncated else ""
+            lines.append(f"{answer.url}\n讀取成功，{len(answer.text or '')} 字{cut}")
         else:
-            lines.append(f"{answer['url']}\n讀取失敗：{answer['error']}")
+            lines.append(f"{answer.url}\n讀取失敗：{answer.error}")
     return "\n\n".join(lines)
 
 
-def _web_fetch_page_answer(page: WebFetchPage) -> dict[str, Any]:
+def _web_fetch_page_answer(page: WebFetchPage) -> WebFetchPageAnswer:
     """One page of a fetch answer. A whole page is cut at WEB_FETCH_MAX_PAGE_CHARS and marked.
 
-    With a query the provider sends only a few short chunks, so the cut does not reach them.
+    The cut applies with a query too; the provider then sends only a few short chunks, so it seldom reaches them.
     """
     if page.error is not None:
-        return {"url": page.url, "ok": False, "text": None, "truncated": False, "error": page.error}
+        return WebFetchPageAnswer(url=page.url, ok=False, text=None, truncated=False, error=page.error)
     text = page.text or ""
-    truncated = len(text) > WEB_FETCH_MAX_PAGE_CHARS
-    return {
-        "url": page.url,
-        "ok": True,
-        "text": text[:WEB_FETCH_MAX_PAGE_CHARS],
-        "truncated": truncated,
-        "error": None,
-    }
+    return WebFetchPageAnswer(
+        url=page.url,
+        ok=True,
+        text=text[:WEB_FETCH_MAX_PAGE_CHARS],
+        truncated=len(text) > WEB_FETCH_MAX_PAGE_CHARS,
+        error=None,
+    )
 
 
 def _usage_from_response(response: dict[str, Any]) -> dict[str, int]:
