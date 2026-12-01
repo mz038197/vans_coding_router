@@ -267,3 +267,45 @@ def test_fetch_backend_failure_uses_the_upstream_failure_shape(tmp_path):
         "param": None,
         "code": None,
     }
+
+
+def test_a_page_without_a_query_is_cut_at_twenty_thousand_characters(tmp_path):
+    fetch = FakeWebFetch()
+    fetch.texts = {PAGE: "長" * 20_001, OTHER: "短" * 20_000}
+    client, repo, _fetch = _app_client(tmp_path, web_fetch=fetch)
+
+    response = client.post("/v1/fetch", headers=_personal_headers(repo), json={"urls": [PAGE, OTHER]})
+
+    assert response.status_code == 200
+    cut, whole = response.json()["results"]
+    assert cut["text"] == "長" * 20_000
+    assert cut["truncated"] is True
+    assert whole["text"] == "短" * 20_000
+    assert whole["truncated"] is False
+
+
+def test_a_page_the_provider_cannot_open_is_answered_as_that_page_failure(tmp_path):
+    fetch = FakeWebFetch()
+    fetch.failures = {OTHER: "Failed to fetch url"}
+    client, repo, _fetch = _app_client(tmp_path, web_fetch=fetch)
+
+    response = client.post("/v1/fetch", headers=_personal_headers(repo), json={"urls": [PAGE, OTHER]})
+
+    assert response.status_code == 200
+    assert response.json()["results"] == [
+        {"url": PAGE, "ok": True, "text": f"# {PAGE}\n\n頁面內文", "truncated": False, "error": None},
+        {"url": OTHER, "ok": False, "text": None, "truncated": False, "error": "Failed to fetch url"},
+    ]
+
+
+def test_fetch_has_no_per_minute_limit_and_does_not_spend_the_search_limit(tmp_path):
+    client, repo, fetch = _app_client(tmp_path)
+    headers = _personal_headers(repo)
+
+    for _ in range(25):
+        assert client.post("/v1/fetch", headers=headers, json=BODY).status_code == 200
+    assert len(fetch.calls) == 25
+
+    for _ in range(10):
+        assert client.post("/v1/search", headers=headers, json={"queries": ["台中"]}).status_code == 200
+    assert client.post("/v1/search", headers=headers, json={"queries": ["台中"]}).status_code == 429

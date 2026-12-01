@@ -81,6 +81,8 @@ _logger = logging.getLogger(__name__)
 # The fixed model names of a Web Search and a Web Fetch Prompt Log; the provider is the operator's choice (ADR-0099).
 WEB_SEARCH_LOG_MODEL = "web-search"
 WEB_FETCH_LOG_MODEL = "web-fetch"
+# A page fetched without a query is cut here, so one page cannot flood the caller (ADR-0099).
+WEB_FETCH_MAX_PAGE_CHARS = 20_000
 
 
 class ApiUseCase:
@@ -1690,9 +1692,21 @@ def _web_search_reply_summary(results: list[WebSearchResult]) -> str:
 
 
 def _web_fetch_page_answer(page: WebFetchPage) -> dict[str, Any]:
+    """One page of a fetch answer. A whole page is cut at WEB_FETCH_MAX_PAGE_CHARS and marked.
+
+    With a query the provider sends only a few short chunks, so the cut does not reach them.
+    """
     if page.error is not None:
         return {"url": page.url, "ok": False, "text": None, "truncated": False, "error": page.error}
-    return {"url": page.url, "ok": True, "text": page.text or "", "truncated": False, "error": None}
+    text = page.text or ""
+    truncated = len(text) > WEB_FETCH_MAX_PAGE_CHARS
+    return {
+        "url": page.url,
+        "ok": True,
+        "text": text[:WEB_FETCH_MAX_PAGE_CHARS],
+        "truncated": truncated,
+        "error": None,
+    }
 
 
 def _usage_from_response(response: dict[str, Any]) -> dict[str, int]:
