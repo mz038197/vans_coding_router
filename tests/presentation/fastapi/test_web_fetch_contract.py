@@ -119,6 +119,19 @@ def test_fetch_refuses_a_bad_query(tmp_path, query):
     assert fetch.calls == []
 
 
+def test_fetch_with_a_bad_address_and_a_bad_query_refuses_the_addresses_first(tmp_path):
+    client, repo, fetch = _app_client(tmp_path)
+
+    response = client.post(
+        "/v1/fetch", headers=_personal_headers(repo), json={"query": "", "urls": ["ftp://example.com/file"]}
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_urls"
+    assert response.json()["error"]["message"] == "urls 必須是 1 到 3 個 http 或 https 的完整網址"
+    assert fetch.calls == []
+
+
 def test_fetch_accepts_three_addresses_and_a_query(tmp_path):
     client, repo, fetch = _app_client(tmp_path)
     urls = [PAGE, OTHER, "http://example.net/c?q=1"]
