@@ -5,7 +5,7 @@ import httpx
 
 from src.domain.errors import ServiceUnavailableError, UpstreamServiceError
 from src.domain.ports.web_fetch import WebFetchPage
-from src.infrastructure.search.tavily_web_search import BACKEND_NAME, _error_body, _unreachable_reason
+from src.infrastructure.search.tavily import BACKEND_NAME, error_body, unreachable_reason
 
 TAVILY_EXTRACT_URL = "https://api.tavily.com/extract"
 CHUNKS_PER_PAGE = 3
@@ -38,12 +38,12 @@ class TavilyWebFetch:
                     json=body,
                 )
             except httpx.RequestError as exc:
-                raise ServiceUnavailableError(f"{BACKEND_NAME} unavailable: {_unreachable_reason(exc)}") from exc
+                raise ServiceUnavailableError(f"{BACKEND_NAME} unavailable: {unreachable_reason(exc)}") from exc
         if response.status_code >= 400:
             raise UpstreamServiceError(
                 status_code=response.status_code,
                 backend=BACKEND_NAME,
-                body=_error_body(response),
+                body=error_body(response),
             )
         opened, failed = _read_reply(response)
         return _pages_in_request_order(urls, opened, failed)
