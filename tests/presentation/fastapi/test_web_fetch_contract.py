@@ -14,6 +14,7 @@ from src.application.use_cases.portal_use_case import PortalUseCase
 from src.domain.errors import ServiceUnavailableError, UpstreamServiceError
 from src.infrastructure.config import AuthSettings, DatabaseSettings, RouterSettings
 from src.infrastructure.repositories.sqlite_router_repository import SqliteRouterRepository
+from src.infrastructure.search.tavily_web_fetch import TavilyWebFetch
 from src.presentation.fastapi.error_handlers import register_error_handlers
 from src.presentation.fastapi.middleware.api_key_middleware import ApiKeyMiddleware
 from src.presentation.fastapi.routers.api_router import create_api_router
@@ -396,3 +397,127 @@ def test_a_personal_api_key_fetch_is_recorded_like_a_personal_search(tmp_path):
     assert client.post("/v1/fetch", headers=_personal_headers(repo), json=BODY).status_code == 200
 
     assert repo.delete_prompt_logs_for_users([teacher["id"]])["deleted_token_usage"] == 1
+
+
+def _tavily(handler) -> TavilyWebFetch:
+    """The Tavily Extract adapter over a transport that never leaves this process."""
+    return TavilyWebFetch("tvly-test", transport=httpx.MockTransport(handler))
+
+
+def test_tavily_extract_is_asked_for_basic_markdown_and_answers_in_request_order(tmp_path):
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "results": [{"url": OTHER, "raw_content": "# B", "images": []}],
+                "failed_results": [{"url": PAGE, "error": "Failed to fetch url"}],
+                "response_time": 0.5,
+            },
+        )
+
+    client, repo, _fetch = _app_client(tmp_path, web_fetch=_tavily(handler))
+
+    response = client.post("/v1/fetch", headers=_personal_headers(repo), json={"urls": [PAGE, OTHER]})
+
+    assert response.status_code == 200
+    assert response.json()["results"] == [
+        {"url": PAGE, "ok": False, "text": None, "truncated": False, "error": "Failed to fetch url"},
+        {"url": OTHER, "ok": True, "text": "# B", "truncated": False, "error": None},
+    ]
+    [request] = sent
+    assert str(request.url) == "https://api.tavily.com/extract"
+    assert request.headers["Authorization"] == "Bearer tvly-test"
+    assert json.loads(request.content) == {
+        "urls": [PAGE, OTHER],
+        "extract_depth": "basic",
+        "format": "markdown",
+    }
+
+
+def test_tavily_extract_with_a_query_asks_for_three_chunks_per_page(tmp_path):
+    sent: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"results": [{"url": PAGE, "raw_content": "片段一 [...] 片段二"}]})
+
+    client, repo, _fetch = _app_client(tmp_path, web_fetch=_tavily(handler))
+
+    response = client.post(
+        "/v1/fetch", headers=_personal_headers(repo), json={"urls": [PAGE], "query": "營業時間"}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["results"][0]["text"] == "片段一 [...] 片段二"
+    assert sent == [
+        {
+            "urls": [PAGE],
+            "extract_depth": "basic",
+            "format": "markdown",
+            "query": "營業時間",
+            "chunks_per_source": 3,
+        }
+    ]
+
+
+def test_tavily_extract_answering_under_another_spelling_still_answers_that_page(tmp_path):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"results": [{"url": PAGE + "/", "raw_content": "# A"}]})
+
+    client, repo, _fetch = _app_client(tmp_path, web_fetch=_tavily(handler))
+
+    response = client.post("/v1/fetch", headers=_personal_headers(repo), json={"urls": [PAGE, OTHER]})
+
+    assert response.status_code == 200
+    assert response.json()["results"] == [
+        {"url": PAGE, "ok": True, "text": "# A", "truncated": False, "error": None},
+        {"url": OTHER, "ok": False, "text": None, "truncated": False, "error": "提供者沒有回覆這個網址"},
+    ]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [{}, {"results": None}, {"results": "oops"}, {"results": [], "failed_results": 7}, ["not", "an", "object"]],
+)
+def test_an_unreadable_tavily_extract_reply_uses_the_upstream_failure_shape(tmp_path, reply):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=reply)
+
+    client, repo, _fetch = _app_client(tmp_path, web_fetch=_tavily(handler))
+
+    response = client.post("/v1/fetch", headers=_personal_headers(repo), json=BODY)
+
+    assert response.status_code == 502
+    assert response.json()["error"] == {
+        "message": "Tavily returned an unreadable extract reply",
+        "type": "server_error",
+        "param": None,
+        "code": None,
+    }
+
+
+def test_a_tavily_extract_error_uses_the_upstream_failure_shape(tmp_path):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, json={"detail": {"error": "extract exploded"}})
+
+    client, repo, _fetch = _app_client(tmp_path, web_fetch=_tavily(handler))
+
+    response = client.post("/v1/fetch", headers=_personal_headers(repo), json=BODY)
+
+    assert response.status_code == 500
+    assert response.json()["error"]["message"] == "extract exploded"
+
+
+def test_a_tavily_extract_timeout_says_that_the_fetch_timed_out(tmp_path):
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("", request=request)
+
+    client, repo, _fetch = _app_client(tmp_path, web_fetch=_tavily(handler))
+
+    response = client.post("/v1/fetch", headers=_personal_headers(repo), json=BODY)
+
+    assert response.status_code == 503
+    assert response.json()["error"]["message"] == "tavily unavailable: request timed out"
