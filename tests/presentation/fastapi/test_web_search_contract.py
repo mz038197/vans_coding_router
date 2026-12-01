@@ -249,15 +249,26 @@ def test_search_backend_failure_uses_the_upstream_failure_shape(tmp_path):
     assert "bad key" not in refused.text
 
 
-def test_a_search_writes_no_prompt_log(tmp_path):
+def _student_usage(repo, teacher, klass) -> tuple[int, int]:
+    """The student's Token Usage for the Class as (total tokens, request count)."""
+    student = repo.upsert_google_user("student@gmail.com", "Student")
+    rows = [r for r in repo.class_usage(teacher["id"], klass["id"]) if r["user_id"] == student["id"]]
+    if not rows:
+        return (0, 0)
+    [row] = rows
+    return (row["total_tokens"], row["request_count"])
+
+
+@pytest.mark.parametrize("prompt_logging", [True, False])
+def test_a_classroom_search_adds_one_token_usage_record_without_tokens(tmp_path, prompt_logging):
     client, repo, _search = _app_client(tmp_path)
     teacher, klass, session, cookies, headers = _sitting(client, repo)
     _set_web_search(client, klass, session, cookies, True)
-    assert repo.is_prompt_logging_enabled(session["id"]) is True
+    repo.update_class_session(klass["id"], session["id"], prompt_logging_enabled=prompt_logging)
 
     assert client.post("/v1/search", headers=headers, json=QUERY).status_code == 200
 
-    assert repo.list_prompt_logs(teacher["id"], klass["id"]) == []
+    assert _student_usage(repo, teacher, klass) == (0, 1)
 
 
 def test_the_eleventh_search_in_a_minute_is_rate_limited(tmp_path):
