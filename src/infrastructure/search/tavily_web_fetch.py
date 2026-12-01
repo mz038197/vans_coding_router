@@ -1,4 +1,5 @@
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
@@ -79,22 +80,38 @@ def _pages_in_request_order(
 ) -> list[WebFetchPage]:
     """One page per named address, in the caller's order, under the caller's spelling.
 
-    Tavily may answer under another spelling of an address (a trailing slash, a redirect).
-    A page that matches no address exactly goes to the next address still without an answer.
+    Tavily may answer under another spelling of an address (case, a trailing slash, a default port,
+    a fragment). A page is matched to an address by the normalised address only. A page that matches
+    no address is dropped, and an address without a match answers "no answer". The router never guesses.
     """
-    pending = opened + failed
-    answers: dict[int, WebFetchPage] = {}
-    for index, url in enumerate(urls):
-        match = next((page for page in pending if page.url == url), None)
-        if match is not None:
-            pending.remove(match)
-            answers[index] = match
-    for index in range(len(urls)):
-        if index not in answers and pending:
-            answers[index] = pending.pop(0)
-    return [
-        WebFetchPage(url=url, text=answers[index].text, error=answers[index].error)
-        if index in answers
-        else WebFetchPage(url=url, error=NO_ANSWER_FOR_PAGE)
-        for index, url in enumerate(urls)
-    ]
+    unmatched: dict[str, list[WebFetchPage]] = {}
+    for page in opened + failed:
+        unmatched.setdefault(normalised_address(page.url), []).append(page)
+    answers: list[WebFetchPage] = []
+    for url in urls:
+        candidates = unmatched.get(normalised_address(url))
+        if candidates:
+            page = candidates.pop(0)
+            answers.append(WebFetchPage(url=url, text=page.text, error=page.error))
+        else:
+            answers.append(WebFetchPage(url=url, error=NO_ANSWER_FOR_PAGE))
+    return answers
+
+
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def normalised_address(url: str) -> str:
+    """The address with scheme and host in lowercase, no default port, no fragment, no trailing slash."""
+    try:
+        parts = urlsplit(url.strip())
+        port = parts.port
+    except ValueError:
+        return url.strip()
+    scheme = parts.scheme.lower()
+    host = (parts.hostname or "").lower()
+    netloc = host if port is None or port == _DEFAULT_PORTS.get(scheme) else f"{host}:{port}"
+    if parts.username or parts.password:
+        netloc = f"{parts.netloc.rsplit('@', 1)[0]}@{netloc}"
+    path = parts.path.rstrip("/")
+    return urlunsplit((scheme, netloc, path, parts.query, ""))
