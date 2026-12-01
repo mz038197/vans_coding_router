@@ -386,7 +386,18 @@ class ApiUseCase:
         if self.web_fetch_backend is None:
             raise WebFetchUnavailableError()
         pages = await self.web_fetch_backend.fetch(urls, query)
-        return {"results": [_web_fetch_page_answer(page) for page in pages]}
+        answers = [_web_fetch_page_answer(page) for page in pages]
+        self._log_summarised_call(
+            WEB_FETCH_LOG_MODEL,
+            "\n".join(urls),
+            _web_fetch_reply_summary(answers),
+            None,
+            WEB_FETCH_PATH,
+            api_key,
+            client_ip,
+            auth_context,
+        )
+        return {"results": answers}
 
     async def speech_models(
         self,
@@ -1689,6 +1700,18 @@ def _decision_reply_summary(response: dict[str, Any]) -> str:
 def _web_search_reply_summary(results: list[WebSearchResult]) -> str:
     """The titles and links a search found; the excerpts belong to third parties and stay out."""
     return "\n\n".join(f"{result.title}\n{result.url}" for result in results)
+
+
+def _web_fetch_reply_summary(answers: list[dict[str, Any]]) -> str:
+    """Each page's address, outcome, and length; the page text belongs to third parties and stays out."""
+    lines = []
+    for answer in answers:
+        if answer["ok"]:
+            cut = "（已截斷）" if answer["truncated"] else ""
+            lines.append(f"{answer['url']}\n讀取成功，{len(answer['text'])} 字{cut}")
+        else:
+            lines.append(f"{answer['url']}\n讀取失敗：{answer['error']}")
+    return "\n\n".join(lines)
 
 
 def _web_fetch_page_answer(page: WebFetchPage) -> dict[str, Any]:
