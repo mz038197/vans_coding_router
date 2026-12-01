@@ -13,6 +13,7 @@ from src.infrastructure.logging.message_preview import (
     IMAGE_ONLY_LABEL,
     IMAGES_PATH,
     RESPONSES_PATH,
+    WEB_FETCH_PATH,
     WEB_SEARCH_PATH,
     build_message_preview,
     build_response_preview,
@@ -69,12 +70,14 @@ from src.infrastructure.gateways.slot_policy import wait_for_pool_slot
 from src.domain.ports.api_key_repository import ApiKeyRepositoryPort
 from src.domain.ports.llm_gateway import LLMGatewayPort
 from src.domain.ports.request_log import RequestLogPort
+from src.domain.ports.web_fetch import WebFetchPage, WebFetchPort
 from src.domain.ports.web_search import WebSearchPort, WebSearchResult
 
 _logger = logging.getLogger(__name__)
 
-# The fixed model name of a Web Search Prompt Log; the provider is the operator's choice (ADR-0099).
+# The fixed model names of a Web Search and a Web Fetch Prompt Log; the provider is the operator's choice (ADR-0099).
 WEB_SEARCH_LOG_MODEL = "web-search"
+WEB_FETCH_LOG_MODEL = "web-fetch"
 
 
 class ApiUseCase:
@@ -85,6 +88,7 @@ class ApiUseCase:
         logger: RequestLogPort,
         web_search_backend: WebSearchPort | None = None,
         web_search_limiter: PerMinuteRateLimiter | None = None,
+        web_fetch_backend: WebFetchPort | None = None,
         vcr_auto_selector: VcrAutoSelector | None = None,
         vcr_auto_selection_memory: VcrAutoSelectionMemory | None = None,
     ):
@@ -95,6 +99,8 @@ class ApiUseCase:
         self.logger = logger
         self.web_search_backend = web_search_backend
         self.web_search_limiter = web_search_limiter or PerMinuteRateLimiter(WEB_SEARCH_LIMIT_PER_MINUTE)
+        # Web Fetch has no per-minute limit (ADR-0099).
+        self.web_fetch_backend = web_fetch_backend
 
     async def health(self) -> dict[str, Any]:
         return await self.gateway.health()
@@ -362,6 +368,17 @@ class ApiUseCase:
                 for result in results
             ]
         }
+
+    async def web_fetch(
+        self,
+        urls: list[str],
+        query: str | None,
+        api_key: str | None,
+        client_ip: str | None = None,
+        auth_context: AuthContext | None = None,
+    ) -> dict[str, Any]:
+        pages = await self.web_fetch_backend.fetch(urls, query)
+        return {"results": [_web_fetch_page_answer(page) for page in pages]}
 
     async def speech_models(
         self,
@@ -1659,6 +1676,12 @@ def _decision_reply_summary(response: dict[str, Any]) -> str:
 def _web_search_reply_summary(results: list[WebSearchResult]) -> str:
     """The titles and links a search found; the excerpts belong to third parties and stay out."""
     return "\n\n".join(f"{result.title}\n{result.url}" for result in results)
+
+
+def _web_fetch_page_answer(page: WebFetchPage) -> dict[str, Any]:
+    if page.error is not None:
+        return {"url": page.url, "ok": False, "text": None, "truncated": False, "error": page.error}
+    return {"url": page.url, "ok": True, "text": page.text or "", "truncated": False, "error": None}
 
 
 def _usage_from_response(response: dict[str, Any]) -> dict[str, int]:

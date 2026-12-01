@@ -4,6 +4,7 @@ from contextlib import aclosing
 
 from fastapi import APIRouter, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
+from pydantic import ValidationError
 
 from src.infrastructure.auth.client_api_key import normalize_api_key
 from src.application.dto.chat_dto import ChatCompletionInputDto
@@ -36,6 +37,7 @@ from src.presentation.fastapi.schemas.api import (
     AudioSpeechRequestSchema,
     ChatCompletionsRequestSchema,
     ImageGenerationRequestSchema,
+    WebFetchRequestSchema,
     WebSearchRequestSchema,
 )
 from src.presentation.fastapi.streaming import AclosingStreamingResponse
@@ -320,6 +322,38 @@ def create_api_router(
             )
 
         data = await api_use_case.web_search(req.queries, api_key, client_ip, auth_context)
+        return JSONResponse(content=data)
+
+    @router.post("/v1/fetch")
+    async def web_fetch(request: Request):
+        api_key = _extract_api_key(request)
+        client_ip = _client_ip(request)
+        auth_context = getattr(request.state, "auth_context", None)
+
+        if getattr(request.state, "invalid_api_key", False):
+            api_use_case.log_invalid_auth(api_key or "", client_ip)
+            return openai_auth_error_response(api_key or "", api_use_case.api_key_repo)
+
+        # 不交給 FastAPI 驗證：它的 422 不是 OpenAI 相容的錯誤格式。
+        try:
+            req = WebFetchRequestSchema.model_validate(await _json_object_body(request))
+        except ValidationError as exc:
+            if exc.errors()[0]["loc"][:1] == ("query",):
+                return openai_error_response(
+                    400,
+                    "query 必須是 1 到 1000 個字元",
+                    error_type="invalid_request_error",
+                    code="invalid_query",
+                    param="query",
+                )
+            return openai_error_response(
+                400,
+                "urls 必須是 1 到 3 個 http 或 https 的完整網址",
+                error_type="invalid_request_error",
+                code="invalid_urls",
+                param="urls",
+            )
+        data = await api_use_case.web_fetch(req.urls, req.query, api_key, client_ip, auth_context)
         return JSONResponse(content=data)
 
     async def _shelf_models(request: Request, loader):
