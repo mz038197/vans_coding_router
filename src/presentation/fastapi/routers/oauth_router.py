@@ -55,7 +55,7 @@ def _form_page_headers(request: AuthorizationRequest, *, google: bool) -> dict[s
 
     Chrome enforces ``form-action`` on every redirect after a submit, so the
     page must allow where the chain legitimately ends: Google's login (when
-    configured) and the client's own, already-validated redirect URI origin.
+    configured) and the client's own, already-validated redirect URI.
     """
     sources = ["'self'"]
     if google:
