@@ -165,15 +165,18 @@ def _script_string(value: str) -> str:
     return json.dumps(value).replace("<", r"\u003c").replace(">", r"\u003e").replace("&", r"\u0026")
 
 
-def return_page(callback_url: str) -> str:
+def return_page(callback_url: str, *, failed: bool = False) -> str:
     """The Return Page: hand the result to an editor callback that a browser tab cannot show.
 
     The page opens ``callback_url`` when it loads; the button opens the same URL
     if the browser does not. It shows no code, Display Name, or Class name.
+    With ``failed``, the callback carries an error and the page says the join did not complete.
     """
-    body = f"""    <h1>已加入課堂</h1>
-    <p class="muted">正在開啟 VS Code。若沒有自動開啟，請按下方按鈕。</p>
+    title = "無法完成加入" if failed else "已加入課堂"
+    message = "無法完成加入，請回到 VS Code 查看原因。" if failed else "正在開啟 VS Code。若沒有自動開啟，請按下方按鈕。"
+    body = f"""    <h1>{title}</h1>
+    <p class="muted">{message}</p>
     <a class="button primary" href="{escape(callback_url)}">開啟 VS Code</a>
     <p class="hint">完成後可以關閉這個分頁。</p>
     <script>window.location.href = {_script_string(callback_url)};</script>"""
-    return _page("已加入課堂", body)
+    return _page(title, body)

@@ -83,14 +83,15 @@ def _shows_return_page(url: str) -> bool:
     return urlsplit(url).scheme.lower() not in ("http", "https")
 
 
-def _to_callback(url: str, status_code: int = 302) -> Response:
+def _to_callback(url: str, status_code: int = 302, *, failed: bool = False) -> Response:
     """Hand a result to the client's callback.
 
     A web callback gets a direct redirect. An editor callback gets the Return Page
     as the direct 200 response, so the code never appears in the tab's address.
+    ``failed`` marks a callback that carries an error: the page then shows the error variant.
     """
     if _shows_return_page(url):
-        return _html(oauth_pages.return_page(url))
+        return _html(oauth_pages.return_page(url, failed=failed))
     return _redirect(url, status_code=status_code)
 
 
@@ -104,7 +105,7 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
     def refused(error: AuthorizationRequestError) -> Response:
         if error.redirect_uri is None:
             return _html(oauth_pages.refusal_page(error.description), status_code=400)
-        return _redirect(oauth.error_redirect(error))
+        return _to_callback(oauth.error_redirect(error), failed=True)
 
     def page(request: AuthorizationRequest, *, error: str | None = None, status_code: int = 200, **fields) -> HTMLResponse:
         headers = _form_page_headers(request, google=google_configured)

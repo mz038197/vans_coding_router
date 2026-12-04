@@ -1167,6 +1167,45 @@ def test_web_callbacks_keep_the_direct_redirect(h, params):
     assert "已加入課堂" not in response.text
 
 
+def test_extension_request_refused_after_the_post_shows_the_error_return_page(h):
+    _, _, session = h.live_session()
+
+    response = _nickname_post(h, session["invite_code"], "Ada", code_challenge_method="plain", **EXTENSION_PARAMS)
+
+    assert response.status_code == 200, response.text
+    assert "location" not in response.headers
+    assert "無法完成加入，請回到 VS Code 查看原因" in response.text
+    assert "開啟 VS Code</a>" in response.text
+    assert "已加入課堂" not in response.text
+    callback = _return_page_callback(response)
+    assert callback.startswith(EXTENSION_CALLBACK + "?")
+    query = _query(callback)
+    assert query["error"] == "invalid_request"
+    assert query["state"] == "xyz-state"
+    assert query["iss"] == PUBLIC_URL
+    assert "code" not in query
+
+
+def test_error_return_page_is_not_cached_or_framed(h):
+    _, _, session = h.live_session()
+
+    response = _nickname_post(h, session["invite_code"], "Ada", code_challenge_method="plain", **EXTENSION_PARAMS)
+
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["x-frame-options"] == "DENY"
+    assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+
+
+def test_web_callback_refused_after_the_post_keeps_the_error_redirect(h):
+    _, _, session = h.live_session()
+
+    response = _nickname_post(h, session["invite_code"], "Ada", code_challenge_method="plain")
+
+    assert response.status_code == 302
+    assert _query(response.headers["location"])["error"] == "invalid_request"
+    assert "無法完成加入" not in response.text
+
+
 def test_extension_public_client_uses_its_vscode_callback_without_a_secret(h):
     _, _, session = h.live_session()
 
