@@ -25,4 +25,4 @@ The authorization code is short-lived, single-use, bound to PKCE, and is never a
 
 - Agent Builder stores each student's Classroom API Key for the sitting. A student who knows the Invite Code and a classmate's nickname can obtain that classmate's key here, exactly as in the extension.
 - The Agent Builder callback must be a URL students can reach, not the `localhost` the platform shows by default; that is the platform operator's setting.
-- Glossary: `CONTEXT.md` (Authorization Page, OAuth Client, Nickname Redeem, Invite Code).
+- Glossary: `GLOSSARY.md` (Authorization Page, OAuth Client, Nickname Redeem, Invite Code).
