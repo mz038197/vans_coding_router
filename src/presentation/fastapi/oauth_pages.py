@@ -5,6 +5,7 @@ Every value from a request is HTML-escaped. No page carries a key.
 
 from __future__ import annotations
 
+import json
 from html import escape
 
 from src.application.use_cases.oauth_use_case import AuthorizationRequest
@@ -157,3 +158,25 @@ def refusal_page(message: str) -> str:
     <p class="error" role="alert">{escape(message)}</p>
     <p class="muted">請回到原本的應用程式重新開始；若一直看到這個畫面，請告訴老師。</p>"""
     return _page("無法完成授權", body)
+
+
+def _script_string(value: str) -> str:
+    """``value`` as a JavaScript string literal that is safe inside an inline ``<script>``."""
+    return json.dumps(value).replace("<", r"\u003c").replace(">", r"\u003e").replace("&", r"\u0026")
+
+
+def return_page(callback_url: str, *, failed: bool = False) -> str:
+    """The Return Page: hand the result to an editor callback that a browser tab cannot show.
+
+    The page opens ``callback_url`` when it loads; the button opens the same URL
+    if the browser does not. It shows no code, Display Name, or Class name.
+    With ``failed``, the callback carries an error and the page says the join did not complete.
+    """
+    title = "無法完成加入" if failed else "已加入課堂"
+    message = "無法完成加入，請回到 VS Code 查看原因。" if failed else "正在開啟 VS Code。若沒有自動開啟，請按下方按鈕。"
+    hint = "" if failed else '\n    <p class="hint">完成後可以關閉這個分頁。</p>'
+    body = f"""    <h1>{title}</h1>
+    <p class="muted">{message}</p>
+    <a class="button primary" href="{escape(callback_url)}">開啟 VS Code</a>{hint}
+    <script>window.location.href = {_script_string(callback_url)};</script>"""
+    return _page(title, body)

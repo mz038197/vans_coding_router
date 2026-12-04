@@ -38,6 +38,11 @@ _TOKEN_HEADERS = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 GOOGLE_LOGIN_ORIGIN = "https://accounts.google.com"
 
 
+def _is_web_callback(url: str) -> bool:
+    """True when ``url`` is a web address (http or https, any letter case)."""
+    return urlsplit(url).scheme.lower() in ("http", "https")
+
+
 def _callback_source(url: str) -> str:
     """CSP source that matches a redirect to ``url``.
 
@@ -45,7 +50,7 @@ def _callback_source(url: str) -> str:
     ``vscode://publisher.extension``, so a custom scheme gets a scheme source.
     """
     parts = urlsplit(url)
-    if parts.scheme in ("http", "https"):
+    if _is_web_callback(url):
         return f"{parts.scheme}://{parts.netloc}"
     return f"{parts.scheme}:"
 
@@ -75,6 +80,26 @@ def _redirect(url: str, status_code: int = 302) -> RedirectResponse:
     return RedirectResponse(url=url, status_code=status_code, headers=_PAGE_HEADERS)
 
 
+def _shows_return_page(url: str) -> bool:
+    """A callback that is not a web address (an editor link) gets the Return Page.
+
+    The decision depends only on the scheme, so a new editor client needs no code change.
+    """
+    return not _is_web_callback(url)
+
+
+def _to_callback(url: str, status_code: int = 302, *, failed: bool = False) -> Response:
+    """Hand a result to the client's callback.
+
+    A web callback gets a direct redirect. An editor callback gets the Return Page
+    as the direct 200 response, so the code never appears in the tab's address.
+    ``failed`` marks a callback that carries an error: the page then shows the error variant.
+    """
+    if _shows_return_page(url):
+        return _html(oauth_pages.return_page(url, failed=failed))
+    return _redirect(url, status_code=status_code)
+
+
 def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRouter:
     router = APIRouter(tags=["OAuth"])
     public_url = settings.public_url.rstrip("/")
@@ -85,7 +110,7 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
     def refused(error: AuthorizationRequestError) -> Response:
         if error.redirect_uri is None:
             return _html(oauth_pages.refusal_page(error.description), status_code=400)
-        return _redirect(oauth.error_redirect(error))
+        return _to_callback(oauth.error_redirect(error), failed=True)
 
     def page(request: AuthorizationRequest, *, error: str | None = None, status_code: int = 200, **fields) -> HTMLResponse:
         headers = _form_page_headers(request, google=google_configured)
@@ -114,7 +139,7 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
             return response
         except ValueError as exc:
             return page(request, error=str(exc), status_code=400, invite_code=invite_code)
-        response = _redirect(url)
+        response = _to_callback(url)
         response.delete_cookie(PENDING_COOKIE, path="/oauth")
         return response
 
@@ -155,7 +180,7 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
                 url = oauth.authorize_with_nickname(request, invite_code, nickname)
             except ValueError as exc:
                 return page(request, error=str(exc), status_code=400, invite_code=invite_code, nickname=nickname)
-            return _redirect(url, status_code=303)
+            return _to_callback(url, status_code=303)
 
         if method != "google":
             return page(request, error="請選擇加入方式。", status_code=400, invite_code=invite_code, nickname=nickname)
