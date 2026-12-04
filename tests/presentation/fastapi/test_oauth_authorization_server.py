@@ -993,6 +993,27 @@ def test_openid_classroom_by_google_names_the_google_login_and_no_email(h):
     assert "gmail" not in body["id_token"]
 
 
+def test_openid_classroom_carries_the_oidc_nonce(h):
+    _, _, session = h.live_session()
+
+    code = _nickname_code(h, session["invite_code"], "Ada", **STUDENT_PARAMS, nonce="n-456")
+    claims = _verify_rs256(_student_token(h, code).json()["id_token"], h.client.get("/oauth/jwks").json())
+
+    assert claims["nonce"] == "n-456"
+    assert set(claims) == STUDENT_CLAIMS | {"nonce"}
+
+
+def test_openid_classroom_by_google_carries_the_oidc_nonce(h):
+    _, _, session = h.live_session()
+    h.sign_in("ming@gmail.com", "王小明")
+    _choose_google(h, session["invite_code"], **STUDENT_PARAMS, nonce="n-789")
+    code = _query(_resume(h).headers["location"])["code"]
+
+    claims = _b64json(_student_token(h, code).json()["id_token"].split(".")[1])
+
+    assert claims["nonce"] == "n-789"
+
+
 def test_openid_classroom_page_is_the_classroom_page(h):
     classroom = h.client.get("/oauth/authorize", params=_authorize_params())
     student = h.client.get("/oauth/authorize", params=_authorize_params(**STUDENT_PARAMS))
@@ -1022,6 +1043,30 @@ def test_refresh_of_openid_classroom_returns_a_new_student_id_token(h):
     assert claims["exp"] == _sitting_expiry(session)
 
 
+def test_refresh_of_openid_classroom_does_not_repeat_the_nonce(h):
+    _, _, session = h.live_session()
+    code = _nickname_code(h, session["invite_code"], "Ada", **STUDENT_PARAMS, nonce="n-456")
+    first = _student_token(h, code).json()
+
+    body = _refresh(h, first["refresh_token"], auth=None, client_id="vanspod").json()
+
+    claims = _verify_rs256(body["id_token"], h.client.get("/oauth/jwks").json())
+    assert set(claims) == STUDENT_CLAIMS
+
+
+def test_refresh_of_openid_classroom_stops_once_the_client_may_no_longer_ask_for_openid(h):
+    _, _, session = h.live_session()
+    first = _student_token(h, _nickname_code(h, session["invite_code"], "Ada", **STUDENT_PARAMS)).json()
+    clients = h.settings.oauth.clients
+    clients["vanspod"] = replace(clients["vanspod"], scopes=("classroom",))
+
+    response = _refresh(h, first["refresh_token"], auth=None, client_id="vanspod")
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_grant"
+    assert "access_token" not in response.json()
+
+
 def test_refresh_of_classroom_has_no_id_token(h):
     first, _, _ = _classroom_tokens(h)
 
@@ -1029,6 +1074,24 @@ def test_refresh_of_classroom_has_no_id_token(h):
 
     assert set(body) == {"access_token", "token_type", "expires_in", "scope", "refresh_token"}
     assert body["scope"] == "classroom"
+
+
+def test_old_extension_join_endpoints_are_gone(h):
+    _, _, session = h.live_session()
+
+    complete = h.client.get("/auth/extension/complete?token=anything")
+    redeem = h.client.post(
+        "/extension/sessions/redeem",
+        json={"handoff_token": "anything", "invite_code": session["invite_code"]},
+    )
+    nickname = h.client.post(
+        "/extension/sessions/nickname-redeem",
+        json={"invite_code": session["invite_code"], "nickname": "Ada"},
+    )
+
+    assert complete.status_code == 404
+    assert redeem.status_code == 404
+    assert nickname.status_code == 404
 
 
 def test_extension_public_client_uses_its_vscode_callback_without_a_secret(h):

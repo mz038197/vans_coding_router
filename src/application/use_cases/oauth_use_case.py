@@ -11,7 +11,8 @@ endpoint returns:
 - `openid classroom` (ADR 0100): the same page and the same answer as `classroom`, plus
   a Student ID Token: a signed JWT naming the student's Display Name, the Class, the
   Class Session and the login method, valid until the sitting's expiry. It never carries
-  an email, a Google subject, an Invite Code or a key. A refresh returns a new one.
+  an email, a Google subject, an Invite Code or a key. Like the teacher's ID token it
+  echoes the request's OIDC `nonce`; a refresh returns a new one without the nonce.
 - `openid teacher`: Google only, a teacher or an admin only. The answer is an ID token
   naming the user id and Display Name, and no key.
 
@@ -40,7 +41,7 @@ import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal, get_args
 from urllib.parse import parse_qsl, unquote_plus, urlencode, urlsplit, urlunsplit
 
 from src.application.use_cases.portal_use_case import PortalUseCase
@@ -52,15 +53,38 @@ from src.infrastructure.repositories.router_repository_helpers import parse_dt
 SCOPE_CLASSROOM = "classroom"
 SCOPE_STUDENT = "openid classroom"
 SCOPE_TEACHER = "openid teacher"
-_SCOPES = {
-    frozenset({"classroom"}): SCOPE_CLASSROOM,
-    frozenset({"openid", "classroom"}): SCOPE_STUDENT,
-    frozenset({"openid", "teacher"}): SCOPE_TEACHER,
+
+
+@dataclass(frozen=True)
+class ScopeShape:
+    """What one granted scope gives: a Classroom API Key, and on top of it a Student ID Token."""
+
+    scope: str
+    gives_classroom_key: bool
+    gives_student_id_token: bool
+
+    @property
+    def tokens(self) -> frozenset[str]:
+        return frozenset(self.scope.split())
+
+
+# The one place that decides what each scope gives.
+SCOPE_SHAPES: dict[str, ScopeShape] = {
+    shape.scope: shape
+    for shape in (
+        ScopeShape(SCOPE_CLASSROOM, gives_classroom_key=True, gives_student_id_token=False),
+        ScopeShape(SCOPE_STUDENT, gives_classroom_key=True, gives_student_id_token=True),
+        ScopeShape(SCOPE_TEACHER, gives_classroom_key=False, gives_student_id_token=False),
+    )
 }
-_CLASSROOM_SCOPES = (SCOPE_CLASSROOM, SCOPE_STUDENT)
+_SCOPES = {shape.tokens: shape.scope for shape in SCOPE_SHAPES.values()}
 _LOOPBACK_HOSTS = ("127.0.0.1", "localhost")
-LOGIN_NICKNAME = "nickname"
-LOGIN_GOOGLE = "google"
+
+# How the student joined the sitting on the Authorization Page; the Student ID Token names it.
+LoginMethod = Literal["nickname", "google"]
+LOGIN_NICKNAME: LoginMethod = "nickname"
+LOGIN_GOOGLE: LoginMethod = "google"
+LOGIN_METHODS: frozenset[str] = frozenset(get_args(LoginMethod))
 SUPPORTED_SCOPES = ("classroom", "openid", "teacher")
 
 AUTHORIZATION_CODE_TTL = timedelta(seconds=60)
@@ -114,7 +138,7 @@ class AuthorizationRequest:
 
     @property
     def is_classroom(self) -> bool:
-        return self.scope in _CLASSROOM_SCOPES
+        return SCOPE_SHAPES[self.scope].gives_classroom_key
 
     @property
     def client_name(self) -> str:
@@ -347,7 +371,7 @@ class OAuthUseCase:
         user = self.repo.get_user(user_id)
         if user is None or not _may_teach(user):
             raise TeacherOnlyError(str((user or {}).get("name") or ""))
-        return self._code_redirect(request, user_id, None)
+        return self._code_redirect(request, user_id, None, None)
 
     def _redeemed_user_id(self, result: dict[str, Any]) -> int:
         context = self.repo.verify_api_key_context(result["api_key"])
@@ -360,7 +384,7 @@ class OAuthUseCase:
         request: AuthorizationRequest,
         user_id: int,
         session_id: int | None,
-        login_method: str | None = None,
+        login_method: LoginMethod | None,
     ) -> str:
         expires = self.clock() + AUTHORIZATION_CODE_TTL
         grant = {
@@ -429,11 +453,10 @@ class OAuthUseCase:
         challenge = _b64url(hashlib.sha256(verifier.encode("ascii", "replace")).digest())
         if _PKCE_VALUE.fullmatch(verifier) is None or not hmac.compare_digest(challenge, str(grant.get("p"))):
             raise TokenRequestError("invalid_grant", "code_verifier does not match the code_challenge")
-        if grant.get("s") in _CLASSROOM_SCOPES:
-            return self._classroom_token(
-                client, int(grant["u"]), int(grant["k"]), str(grant["s"]), str(grant.get("m") or "")
-            )
-        return self._teacher_token(client, int(grant["u"]), grant.get("o"))
+        nonce = grant.get("o") if isinstance(grant.get("o"), str) else None
+        if _grant_shape(grant).gives_classroom_key:
+            return self._classroom_token(client, grant, nonce)
+        return self._teacher_token(client, int(grant["u"]), nonce)
 
     def _refresh_classroom_token(self, client: OAuthClientSettings, form: Mapping[str, str]) -> dict[str, Any]:
         refresh_token = form.get("refresh_token") or ""
@@ -442,22 +465,24 @@ class OAuthUseCase:
         grant = self._open(self._refresh_key, refresh_token)
         if grant is None or grant.get("c") != client.client_id:
             raise TokenRequestError("invalid_grant", "the refresh token is invalid or expired")
-        if SCOPE_CLASSROOM not in client.scopes:
-            raise TokenRequestError("invalid_grant", "the client may no longer ask for classroom")
-        # A refresh token from before ADR 0100 names no scope: it is a `classroom` one.
-        scope = grant.get("s") if grant.get("s") in _CLASSROOM_SCOPES else SCOPE_CLASSROOM
-        return self._classroom_token(
-            client, int(grant["u"]), int(grant["k"]), str(scope), str(grant.get("m") or "")
-        )
+        shape = _grant_shape(grant)
+        # The same rule as the authorization request: the client may still ask for every scope token.
+        if not shape.gives_classroom_key or not shape.tokens <= frozenset(client.scopes):
+            raise TokenRequestError("invalid_grant", f"the client may no longer ask for {shape.scope}")
+        # A refresh is not an authentication, so its Student ID Token carries no nonce (OIDC Core §12.2).
+        return self._classroom_token(client, grant, None)
 
     def _classroom_token(
-        self,
-        client: OAuthClientSettings,
-        user_id: int,
-        session_id: int,
-        scope: str = SCOPE_CLASSROOM,
-        login_method: str = "",
+        self, client: OAuthClientSettings, grant: Mapping[str, Any], nonce: str | None
     ) -> dict[str, Any]:
+        """The classroom answer for a code or a refresh grant, with a Student ID Token when the scope gives one."""
+        shape = _grant_shape(grant)
+        user_id, session_id = int(grant["u"]), int(grant["k"])
+        login_method: LoginMethod | None = None
+        if shape.gives_student_id_token:
+            if grant.get("m") not in LOGIN_METHODS:
+                raise TokenRequestError("invalid_grant", "the grant names no login method")
+            login_method = grant["m"]
         api_key = self.repo.classroom_api_key(user_id, session_id)
         now = self.clock()
         context, _reason = self.repo.verify_api_key_with_reason(
@@ -478,19 +503,19 @@ class OAuthUseCase:
             "k": int(session_id),
             "e": int(expires_at.timestamp()),
         }
-        if scope == SCOPE_STUDENT:
-            refresh_grant["s"] = SCOPE_STUDENT
+        if login_method is not None:
+            refresh_grant["s"] = shape.scope
             refresh_grant["m"] = login_method
         body: dict[str, Any] = {
             "access_token": api_key,
             "token_type": "Bearer",
             "expires_in": max(0, int((expires_at - now).total_seconds())),
-            "scope": scope,
+            "scope": shape.scope,
             "refresh_token": self._seal(self._refresh_key, refresh_grant),
         }
-        if scope == SCOPE_STUDENT:
+        if login_method is not None:
             body["id_token"] = self._student_id_token(
-                client, user_id, int(context.class_id), sitting, expires_at, login_method, now
+                client, user_id, int(context.class_id), sitting, expires_at, login_method, nonce, now
             )
         return body
 
@@ -501,29 +526,31 @@ class OAuthUseCase:
         class_id: int,
         sitting: dict[str, Any],
         expires_at: datetime,
-        login_method: str,
+        login_method: LoginMethod,
+        nonce: str | None,
         now: datetime,
     ) -> str:
         """The Student ID Token: display facts only, never an email, a Google subject, an Invite Code or a key."""
         user = self.repo.get_user(user_id) or {}
         klass = self.repo.get_class(class_id) or {}
-        return self.signing_key.sign_jwt(
-            {
-                "iss": self.issuer,
-                "aud": client.client_id,
-                "sub": str(int(user_id)),
-                "iat": int(now.timestamp()),
-                "exp": int(expires_at.timestamp()),
-                "name": str(user.get("name") or ""),
-                "class_id": int(class_id),
-                "class_name": str(klass.get("name") or ""),
-                "class_session_id": int(sitting["id"]),
-                "session_name": str(sitting.get("name") or ""),
-                "login_method": login_method,
-            }
-        )
+        claims: dict[str, Any] = {
+            "iss": self.issuer,
+            "aud": client.client_id,
+            "sub": str(int(user_id)),
+            "iat": int(now.timestamp()),
+            "exp": int(expires_at.timestamp()),
+            "name": str(user.get("name") or ""),
+            "class_id": int(class_id),
+            "class_name": str(klass.get("name") or ""),
+            "class_session_id": int(sitting["id"]),
+            "session_name": str(sitting.get("name") or ""),
+            "login_method": login_method,
+        }
+        if nonce is not None:
+            claims["nonce"] = nonce
+        return self.signing_key.sign_jwt(claims)
 
-    def _teacher_token(self, client: OAuthClientSettings, user_id: int, nonce: Any) -> dict[str, Any]:
+    def _teacher_token(self, client: OAuthClientSettings, user_id: int, nonce: str | None) -> dict[str, Any]:
         user = self.repo.get_user(user_id)
         if user is None or not _may_teach(user):
             raise TokenRequestError("invalid_grant", "the user may no longer sign in as a teacher")
@@ -536,7 +563,7 @@ class OAuthUseCase:
             "iat": int(now.timestamp()),
             "exp": int((now + ID_TOKEN_TTL).timestamp()),
         }
-        if isinstance(nonce, str):
+        if nonce is not None:
             claims["nonce"] = nonce
         return {
             "id_token": self.signing_key.sign_jwt(claims),
@@ -604,6 +631,14 @@ class OAuthUseCase:
         if self.clock().timestamp() >= payload["e"]:
             return None
         return payload
+
+
+def _grant_shape(grant: Mapping[str, Any]) -> ScopeShape:
+    # A refresh token from before ADR 0100 names no scope: it is a `classroom` one.
+    shape = SCOPE_SHAPES.get(grant.get("s", SCOPE_CLASSROOM))
+    if shape is None:
+        raise TokenRequestError("invalid_grant", "the grant names an unknown scope")
+    return shape
 
 
 def _may_teach(user: dict[str, Any]) -> bool:

@@ -307,27 +307,6 @@ def test_session_model_allowlist_rejects_ids_outside_template(tmp_path):
     assert response.status_code == 400
 
 
-def test_old_extension_join_endpoints_are_gone(tmp_path):
-    client, repo, _ = _client(tmp_path)
-    teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")
-    klass = repo.create_class(teacher["id"], "Demo", None)
-    session = repo.create_class_session(klass["id"], teacher["id"], "Week 1")
-
-    complete = client.get("/auth/extension/complete?token=anything")
-    redeem = client.post(
-        "/extension/sessions/redeem",
-        json={"handoff_token": "anything", "invite_code": session["invite_code"]},
-    )
-    nickname = client.post(
-        "/extension/sessions/nickname-redeem",
-        json={"invite_code": session["invite_code"], "nickname": "Ada"},
-    )
-
-    assert complete.status_code == 404
-    assert redeem.status_code == 404
-    assert nickname.status_code == 404
-
-
 def test_dev_google_login_gives_no_handoff_token_to_the_extension_client(tmp_path):
     client, _, _ = _client(tmp_path)
     response = client.post(
