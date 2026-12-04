@@ -177,36 +177,36 @@ The student identity string typed at Nickname Redeem, unique within one Class. C
 _Avoid_: Guest, Guest User, login name, email as identity, 學號 as a separate identity, auto-merge with Google, 拆開撞名, folding case or inner whitespace
 
 **Nickname Redeem**:
-The exchange of an Invite Code plus a Classroom Nickname for a Classroom API Key bound to that Class Session. It is offered in the Vans classroom extension Router Lane on VS Code and on the Authorization Page, not on the Portal website and not for Cursor. Every Class Session on this router allows it, up to the Session Seat Limit; the gate is a valid Invite Code, not Portal open registration. It does not use Google or Sign-in Handoff. It does not exist on `pegasi_router`.
-_Avoid_: Guest redeem, shared class-wide API key, teacher long-lived key, dev login, 連線登入 as the name of this path, Pegasi parity for this path, Portal web Nickname Redeem, Cursor Nickname Redeem
+The exchange of an Invite Code plus a Classroom Nickname for a Classroom API Key bound to that Class Session. It is offered only on the Authorization Page, not on the Portal website. Every Class Session on this router allows it, up to the Session Seat Limit; the gate is a valid Invite Code, not Portal open registration. It does not use Google. It does not exist on `pegasi_router`.
+_Avoid_: Guest redeem, shared class-wide API key, teacher long-lived key, dev login, 連線登入 as the name of this path, Pegasi parity for this path, Portal web Nickname Redeem, a nickname form inside an app
 
 **Session Seat Limit** (Portal: 課堂座位):
-A teacher-set maximum of distinct student identities that may redeem a Classroom API Key into one Class Session, by Nickname Redeem, Sign-in Handoff, or Portal Google redeem. Default 60; the teacher may change it. Occupancy is one redemption per user in that sitting. Rejoin with an already-redeemed identity does not take a new seat. A disabled student still occupies a seat. Lowering the limit does not evict. When the limit is reached, new identities are rejected on every redeem path. The roster that opens from a seat count is one row per student.
+A teacher-set maximum of distinct student identities that may redeem a Classroom API Key into one Class Session, by Nickname Redeem, Google on the Authorization Page, or Portal Google redeem. Default 60; the teacher may change it. Occupancy is one redemption per user in that sitting. Rejoin with an already-redeemed identity does not take a new seat. A disabled student still occupies a seat. Lowering the limit does not evict. When the limit is reached, new identities are rejected on every redeem path. The roster that opens from a seat count is one row per student.
 _Avoid_: 暱稱座位, nickname-only cap, capping only Nickname Redeem, treating disable as freeing a seat, coupling this limit to open_registration, one roster row per key
 
-**Sign-in Handoff**:
-A short-lived, single-use proof issued after Google login for the classroom extension. Delivered via `vscode://` / `cursor://` deep link or a one-time paste code. It authorizes one Invite Code redeem only; it is not a long-lived Portal session and must never carry a Classroom API Key. On this router it is a secondary Google fallback in the VS Code extension, not the default student path.
-_Avoid_: session cookie as extension auth, API key in URI, reusable bearer for Portal admin APIs, requiring handoff for Nickname Redeem, a primary Google button beside Nickname Redeem
-
 **Portal Session**:
-A browser login state established after verified Google authentication, authorizing one user's Portal and lobby access until expiry or revocation. One user may hold multiple Portal Sessions; it is distinct from a Class Session and Sign-in Handoff.
-_Avoid_: session cookie, login cookie, Class Session, Sign-in Handoff
+A browser login state established after verified Google authentication, authorizing one user's Portal and lobby access until expiry or revocation. One user may hold multiple Portal Sessions; it is distinct from a Class Session.
+_Avoid_: session cookie, login cookie, Class Session
 
 **Invite Code**:
-A teacher-issued class-session code redeemed for a Classroom API Key (`vcr_sk_…`). In the Vans VS Code extension the default redeem is Nickname Redeem; Google users may still redeem with Sign-in Handoff (extension, secondary) or a Portal session (website). Portal web redeem stays Google-only. The hint under that code on Portal stays「若遺失 API Key，可再次輸入同一邀請碼取回（課堂未過期前）」.
-_Avoid_: handoff token, Google OAuth code, Classroom Nickname, rewriting that hint
+A teacher-issued class-session code redeemed for a Classroom API Key (`vcr_sk_…`). An app such as VansPod or the Vans VS Code extension never asks for it: the student types it on the Authorization Page, then picks Nickname Redeem or Google. A Google user may also redeem it with a Portal session (website). Portal web redeem stays Google-only. The hint under that code on Portal stays「若遺失 API Key，可再次輸入同一邀請碼取回（課堂未過期前）」.
+_Avoid_: Google OAuth code, Classroom Nickname, rewriting that hint, an Invite Code field inside an app
 
 **Authorization Page**:
-The router page an OAuth Client sends a person to. For the `classroom` scope it takes an Invite Code, then Nickname Redeem or Google, and hands the client that student's Classroom API Key for the sitting, with a refresh token that renews the same key until the sitting ends. For the `openid teacher` scope it takes Google only, admits only a teacher or an admin, and hands back an ID token, never a key. It is not the Portal.
+The router page an OAuth Client sends a person to. For the `classroom` scope it takes an Invite Code, then Nickname Redeem or Google, and hands the client that student's Classroom API Key for the sitting, with a refresh token that renews the same key until the sitting ends. For the `openid classroom` scope it does the same and also hands back a Student ID Token. For the `openid teacher` scope it takes Google only, admits only a teacher or an admin, and hands back an ID token, never a key. It is not the Portal.
 _Avoid_: login page, Portal redeem, consent screen as the name
 
+**Student ID Token**:
+A signed statement of who a student is in one sitting: the Display Name, the Class, the Class Session, and whether the student joined by nickname or by Google. It lasts until the sitting's expiry. It is for display only: it never proves that the Classroom API Key still works, and it never carries an email, an Invite Code, or a key.
+_Avoid_: access token, a key, proof that the key is valid, teacher ID token
+
 **OAuth Client**:
-A registered caller of the Authorization Page, such as MiTAC Agent Builder or a Partner Service's teacher surface, with its own redirect URIs and the scopes it may ask for. It is not a Partner Service's Service Credential.
+A registered caller of the Authorization Page, such as MiTAC Agent Builder, a Partner Service's teacher surface, VansPod, or the Vans VS Code extension, with its own redirect URIs and the scopes it may ask for. A client on a student's computer has no secret. It is not a Partner Service's Service Credential.
 _Avoid_: app, integration, Partner Service as the client
 
 **Classroom API Key**:
 A per-student credential the router issues for one Class Session. It is an opaque `vcr_sk_` secret that only the router verifies, and the router stores only its hash. One student has one key for that sitting; redeeming again with the same identity returns it. It expires at that sitting's expiry; a later change to the sitting's start or expiry applies to it without a new redeem. Before that expiry it also ends when that student is disabled, or when its Class is not active or past the Class end. The Class being active with its end still ahead accepts an unexpired key again without a new redeem; enabling a disabled student does not, and the student redeems again. No Partner Service opens this router's database to accept it; each asks the Key Check, which answers an accepted key with its student, Class, and Class Session integer ids and the student's Display Name, and not with an email or the key id. It answers as a student of its Class even when its holder is a teacher or an admin. It does not carry a nickname, an email, or a personal name. It is distinct from a Personal API Key.
-_Avoid_: Personal API Key, Portal Session, Sign-in Handoff, class-wide shared key, a secret another service resolves by reading the router's key table, a Partner Service opening this router's database, teacher or admin standing from a Classroom API Key, an expiry fixed at issuance, a signed key, a nickname, an email, or a personal name carried on the key, a separate public id for the student, the sitting, the class, or the key
+_Avoid_: Personal API Key, Portal Session, class-wide shared key, a secret another service resolves by reading the router's key table, a Partner Service opening this router's database, teacher or admin standing from a Classroom API Key, an expiry fixed at issuance, a signed key, a nickname, an email, or a personal name carried on the key, a separate public id for the student, the sitting, the class, or the key
 
 **Partner Service**:
 A separately deployed service registered with this router that accepts `vcr_sk_` keys from its own callers. Today: vans-mcp-server, pokemon-world-mcp, and road-test. It asks the Key Check about every key it receives, through a client in its own repository. It never opens this router's database. It is not Remote MCP.
