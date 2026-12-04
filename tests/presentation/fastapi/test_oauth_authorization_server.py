@@ -783,6 +783,7 @@ def test_google_classroom_redeem_issues_that_users_key(h):
 
     assert chosen.headers["location"] == "/oauth/authorize/resume"
     assert resumed.status_code == 302
+    assert "vcr_oauth_pending" not in h.client.cookies
     query = _query(resumed.headers["location"])
     assert query["state"] == "xyz-state"
     body = _token(h, query["code"]).json()
@@ -791,6 +792,32 @@ def test_google_classroom_redeem_issues_that_users_key(h):
     assert context.session_id == session["id"]
     portal_redeem = h.client.post("/sessions/redeem", json={"invite_code": session["invite_code"]})
     assert portal_redeem.json()["api_key"] == body["access_token"]
+
+
+def test_extension_google_join_shows_the_return_page_and_its_code_exchanges(h):
+    _, _, session = h.live_session()
+    student = h.sign_in("ming@gmail.com", "王小明")
+    _choose_google(
+        h, session["invite_code"],
+        client_id="vans-classroom-extension", redirect_uri=EXTENSION_CALLBACK, scope="openid classroom",
+    )
+
+    resumed = _resume(h)
+
+    assert resumed.status_code == 200, resumed.text
+    assert "location" not in resumed.headers
+    assert "已加入課堂" in resumed.text
+    assert "vcr_oauth_pending" not in h.client.cookies
+    callback = _return_page_callback(resumed)
+    assert callback.startswith(EXTENSION_CALLBACK + "?")
+    query = _query(callback)
+    assert query["state"] == "xyz-state"
+    assert query["iss"] == PUBLIC_URL
+    token = _student_token(h, query["code"], redirect_uri=EXTENSION_CALLBACK, client_id="vans-classroom-extension")
+    assert token.status_code == 200, token.text
+    assert h.repo.verify_api_key_context(token.json()["access_token"]).user_id == student["id"]
+    claims = _verify_rs256(token.json()["id_token"], h.client.get("/oauth/jwks").json())
+    assert claims["aud"] == "vans-classroom-extension"
 
 
 def test_google_and_nickname_with_the_same_name_are_different_students(h):

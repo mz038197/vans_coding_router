@@ -134,7 +134,7 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
             return response
         except ValueError as exc:
             return page(request, error=str(exc), status_code=400, invite_code=invite_code)
-        response = _redirect(url)
+        response = _to_callback(url)
         response.delete_cookie(PENDING_COOKIE, path="/oauth")
         return response
 
