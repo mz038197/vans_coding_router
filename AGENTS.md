@@ -1,22 +1,22 @@
 # Agent instructions
 
-Read `CONTEXT.md` before changing domain language. Record durable design decisions in `docs/adr/`.
+Read `GLOSSARY.md` before changing domain language. Record durable design decisions in `docs/adr/`.
 
 ## Agent skills
 
-Skills live in `.agents/skills/` (Matt Pocock's set). Invoke them with `/skill-name` (for example `/grill-with-docs`, `/tdd`, `/ask-matt`).
+The shared skills live in the Home Repo. This repo keeps only its own skills in `.agents/skills/`: `design-system` and `resolving-merge-conflicts`. A copy of `design-system` is also in `.claude/skills/`.
 
 ### Issue tracker
 
-GitHub Issues via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues and specs live in Jira, in the default project of your `jira init`, used through the `jira` CLI, with the label `vans_coding_router`. Code and pull requests stay on GitHub. Older issues stay in GitHub Issues. When you start or finish a ticket, move its status as in **Ticket lifecycle**. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
-Canonical labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+Five canonical labels, each string equal to its role name. See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
-Single-context: root `CONTEXT.md` plus `docs/adr/`. See `docs/agents/domain.md`.
+Single-context: one root `GLOSSARY.md` and `docs/adr/`. See `docs/agents/domain.md`.
 
 ## Cursor Cloud specific instructions
 

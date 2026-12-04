@@ -23,7 +23,7 @@ Do not reopen A/B/C as the product layout unless the user asks.
 - Commits: `b2fc149` (session list D), `6148517` (menu and course toolbar)
 - Contracts: `tests/presentation/fastapi/test_portal_router.py` (`test_portal_teacher_menu_is_a_full_height_rail_and_a_hamburger`, `test_portal_course_toolbar_matches_the_compact_prototype`, `test_portal_session_list_uses_wide_inspector_and_narrow_rows`), `tests/presentation/web/test_portal_teacher_tab.mjs`
 
-No ADR was written. Domain terms stay in `CONTEXT.md`. This layout is not a new glossary term.
+No ADR was written. Domain terms stay in `GLOSSARY.md`. This layout is not a new glossary term.
 
 ## Verify
 
@@ -35,4 +35,4 @@ No ADR was written. Domain terms stay in `CONTEXT.md`. This layout is not a new 
 - `/tdd` at the existing portal HTML and `test_portal_teacher_tab.mjs` seams; do not invent a new seam without asking
 - `/code-review` against `6148517` or `b2fc149` before changing the layout again
 - `/prototype` only if the user wants another throwaway variant; do not treat the prototype files as production
-- `/grill-with-docs` if a new domain term shows up; do not put layout details in `CONTEXT.md`
+- `/grill-with-docs` if a new domain term shows up; do not put layout details in `GLOSSARY.md`
