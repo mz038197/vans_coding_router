@@ -75,6 +75,25 @@ def _redirect(url: str, status_code: int = 302) -> RedirectResponse:
     return RedirectResponse(url=url, status_code=status_code, headers=_PAGE_HEADERS)
 
 
+def _shows_return_page(url: str) -> bool:
+    """A callback that is not a web address (an editor link) gets the Return Page.
+
+    The decision depends only on the scheme, so a new editor client needs no code change.
+    """
+    return urlsplit(url).scheme.lower() not in ("http", "https")
+
+
+def _to_callback(url: str, status_code: int = 302) -> Response:
+    """Hand a result to the client's callback.
+
+    A web callback gets a direct redirect. An editor callback gets the Return Page
+    as the direct 200 response, so the code never appears in the tab's address.
+    """
+    if _shows_return_page(url):
+        return _html(oauth_pages.return_page(url))
+    return _redirect(url, status_code=status_code)
+
+
 def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRouter:
     router = APIRouter(tags=["OAuth"])
     public_url = settings.public_url.rstrip("/")
@@ -155,7 +174,7 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
                 url = oauth.authorize_with_nickname(request, invite_code, nickname)
             except ValueError as exc:
                 return page(request, error=str(exc), status_code=400, invite_code=invite_code, nickname=nickname)
-            return _redirect(url, status_code=303)
+            return _to_callback(url, status_code=303)
 
         if method != "google":
             return page(request, error="請選擇加入方式。", status_code=400, invite_code=invite_code, nickname=nickname)

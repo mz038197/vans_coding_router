@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import html
 import json
+import re
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
@@ -1097,11 +1099,78 @@ def test_old_extension_join_endpoints_are_gone(h):
     assert nickname.status_code == 404
 
 
+EXTENSION_PARAMS = {"client_id": "vans-classroom-extension", "redirect_uri": EXTENSION_CALLBACK, "scope": "openid classroom"}
+
+
+def _return_page_callback(response) -> str:
+    """The callback a browser opens from the Return Page: the button and the auto-open must agree."""
+    button = re.search(r'<a class="button primary" href="([^"]*)"', response.text)
+    auto_open = re.search(r"window\.location\.href = (\"[^\"]*\");", response.text)
+    assert button and auto_open, response.text
+    assert html.unescape(button.group(1)) == json.loads(auto_open.group(1))
+    return json.loads(auto_open.group(1))
+
+
+def test_extension_nickname_join_shows_the_return_page_not_a_redirect(h):
+    _, _, session = h.live_session()
+
+    response = _nickname_post(h, session["invite_code"], "Ada", **EXTENSION_PARAMS)
+
+    assert response.status_code == 200, response.text
+    assert "location" not in response.headers
+    assert "已加入課堂" in response.text
+    assert "正在開啟 VS Code。若沒有自動開啟，請按下方按鈕。" in response.text
+    assert "開啟 VS Code</a>" in response.text
+    assert "完成後可以關閉這個分頁。" in response.text
+    callback = _return_page_callback(response)
+    assert callback.startswith(EXTENSION_CALLBACK + "?")
+    query = _query(callback)
+    assert query["state"] == "xyz-state"
+    assert query["iss"] == PUBLIC_URL
+    assert query["code"]
+
+
+def test_return_page_is_not_cached_or_framed(h):
+    _, _, session = h.live_session()
+
+    response = _nickname_post(h, session["invite_code"], "Ada", **EXTENSION_PARAMS)
+
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["x-frame-options"] == "DENY"
+    assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+    assert response.headers["referrer-policy"] == "same-origin"
+
+
+def test_return_page_shows_no_code_to_copy_or_who_joined(h):
+    _, _, session = h.live_session()
+
+    response = _nickname_post(h, session["invite_code"], "Ada Lovelace", **EXTENSION_PARAMS)
+    page_text = re.sub(r"<script>.*?</script>|href=\"[^\"]*\"", "", response.text, flags=re.S)
+
+    assert "Ada Lovelace" not in page_text
+    assert "Demo" not in page_text
+    assert session["invite_code"] not in page_text
+    assert _query(_return_page_callback(response))["code"] not in page_text
+
+
+@pytest.mark.parametrize(
+    "params",
+    [{}, STUDENT_PARAMS, {"client_id": "vanspod", "redirect_uri": VANSPOD_CALLBACK, "scope": "openid classroom"}],
+    ids=["agent-builder-https", "vanspod-loopback-port", "vanspod-loopback"],
+)
+def test_web_callbacks_keep_the_direct_redirect(h, params):
+    _, _, session = h.live_session()
+
+    response = _nickname_post(h, session["invite_code"], "Ada", **params)
+
+    assert response.status_code == 303
+    assert "已加入課堂" not in response.text
+
+
 def test_extension_public_client_uses_its_vscode_callback_without_a_secret(h):
     _, _, session = h.live_session()
-    params = {"client_id": "vans-classroom-extension", "redirect_uri": EXTENSION_CALLBACK, "scope": "openid classroom"}
 
-    code = _nickname_code(h, session["invite_code"], "Ada", **params)
+    code = _query(_return_page_callback(_nickname_post(h, session["invite_code"], "Ada", **EXTENSION_PARAMS)))["code"]
     response = _student_token(h, code, redirect_uri=EXTENSION_CALLBACK, client_id="vans-classroom-extension")
 
     assert response.status_code == 200, response.text

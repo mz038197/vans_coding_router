@@ -196,6 +196,10 @@ _Avoid_: Google OAuth code, Classroom Nickname, rewriting that hint, an Invite C
 The router page an OAuth Client sends a person to. For the `classroom` scope it takes an Invite Code, then Nickname Redeem or Google, and hands the client that student's Classroom API Key for the sitting, with a refresh token that renews the same key until the sitting ends. For the `openid classroom` scope it does the same and also hands back a Student ID Token. For the `openid teacher` scope it takes Google only, admits only a teacher or an admin, and hands back an ID token, never a key. It is not the Portal.
 _Avoid_: login page, Portal redeem, consent screen as the name
 
+**Return Page**:
+The page the Authorization Page shows when it hands its result to an OAuth Client whose callback is an editor link, such as the Vans VS Code extension, instead of a web address. A browser tab cannot show an editor link, so without this page the tab stays on the Authorization Page. It opens the callback in the editor and tells the student that the join is done, or that it failed and the reason is in the editor. It never shows a code to copy.
+_Avoid_: Sign-in Handoff, handoff page, a paste code
+
 **Student ID Token**:
 A signed statement of who a student is in one sitting: the Display Name, the Class, the Class Session, and whether the student joined by nickname or by Google. It lasts until the sitting's expiry. It is for display only: it never proves that the Classroom API Key still works, and it never carries an email, an Invite Code, or a key.
 _Avoid_: access token, a key, proof that the key is valid, teacher ID token
