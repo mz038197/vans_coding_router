@@ -88,7 +88,9 @@ def test_example_and_prod_configs_register_their_oauth_clients():
     assert clients["club-booking-admin"].scopes == ("openid", "teacher")
     assert clients["club-booking-admin"].redirect_uris == ("http://localhost:3000/auth/callback",)
     prod = load_router_settings("config/router.prod.yaml").oauth.clients
-    assert set(prod) == {"agent-builder", "club-booking-admin", "road-test", "quizzes"}
+    assert set(prod) == {
+        "agent-builder", "club-booking-admin", "road-test", "quizzes", "vanspod", "vans-classroom-extension"
+    }
     # vans_quizzes_system: teacher sign-in only (its ADR 0007), so no classroom scope.
     assert prod["quizzes"].redirect_uris == ("https://quizzes.vanscoding.com/auth/callback",)
     assert prod["quizzes"].scopes == ("openid", "teacher")
@@ -225,3 +227,19 @@ def test_app_serves_discovery_when_the_container_has_the_authorization_server(tm
     response = TestClient(app).get("/.well-known/openid-configuration")
 
     assert response.json()["issuer"] == "http://127.0.0.1:8000"
+
+
+@pytest.mark.parametrize("name", ["router.example.yaml", "router.prod.yaml"])
+def test_configs_register_vanspod_and_the_extension_as_public_student_clients(name):
+    clients = load_router_settings(f"config/{name}").oauth.clients
+
+    assert clients["vanspod"].redirect_uris == (
+        "http://127.0.0.1/oauth/callback",
+        "http://localhost/oauth/callback",
+    )
+    assert clients["vans-classroom-extension"].redirect_uris == (
+        "vscode://vans-coding.vans-classroom-install/oauth/callback",
+    )
+    for client_id in ("vanspod", "vans-classroom-extension"):
+        assert clients[client_id].scopes == ("openid", "classroom")
+        assert not clients[client_id].has_secret
