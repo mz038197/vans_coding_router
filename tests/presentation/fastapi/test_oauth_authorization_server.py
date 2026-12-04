@@ -328,17 +328,20 @@ def _form_action(response) -> set[str]:
 
 def test_page_lets_its_form_end_at_google_and_at_the_clients_callback(tmp_path):
     # Chrome applies form-action to every redirect after a submit, so the
-    # page must allow Google's login and the client's own callback origin.
+    # page must allow Google's login and the client's own callback.
     h = Harness(tmp_path, google=True)
-    for client_id, redirect_uri, scope, origin in [
+    for client_id, redirect_uri, scope, source in [
         ("agent-builder", AGENT_CALLBACK, "classroom", "https://agent.example"),
         ("club-booking-admin", BOOKING_CALLBACK, "openid teacher", "https://booking.example"),
+        # A loopback callback keeps its port in the source.
+        ("vanspod", "http://127.0.0.1:53111/oauth/callback", "openid classroom", "http://127.0.0.1:53111"),
+        ("vans-classroom-extension", EXTENSION_CALLBACK, "openid classroom", "vscode:"),
     ]:
         response = h.client.get(
             "/oauth/authorize",
             params=_authorize_params(client_id=client_id, redirect_uri=redirect_uri, scope=scope),
         )
-        assert _form_action(response) == {"'self'", "https://accounts.google.com", origin}
+        assert _form_action(response) == {"'self'", "https://accounts.google.com", source}
 
 
 def test_page_without_google_allows_only_itself_and_the_callback(h):

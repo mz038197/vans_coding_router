@@ -38,9 +38,16 @@ _TOKEN_HEADERS = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 GOOGLE_LOGIN_ORIGIN = "https://accounts.google.com"
 
 
-def _origin(url: str) -> str:
+def _callback_source(url: str) -> str:
+    """CSP source that matches a redirect to ``url``.
+
+    Chrome does not match a host source of a custom scheme such as
+    ``vscode://publisher.extension``, so a custom scheme gets a scheme source.
+    """
     parts = urlsplit(url)
-    return f"{parts.scheme}://{parts.netloc}"
+    if parts.scheme in ("http", "https"):
+        return f"{parts.scheme}://{parts.netloc}"
+    return f"{parts.scheme}:"
 
 
 def _form_page_headers(request: AuthorizationRequest, *, google: bool) -> dict[str, str]:
@@ -48,12 +55,12 @@ def _form_page_headers(request: AuthorizationRequest, *, google: bool) -> dict[s
 
     Chrome enforces ``form-action`` on every redirect after a submit, so the
     page must allow where the chain legitimately ends: Google's login (when
-    configured) and the client's own, already-validated redirect URI origin.
+    configured) and the client's own, already-validated redirect URI.
     """
     sources = ["'self'"]
     if google:
         sources.append(GOOGLE_LOGIN_ORIGIN)
-    sources.append(_origin(request.redirect_uri))
+    sources.append(_callback_source(request.redirect_uri))
     return {
         **_PAGE_HEADERS,
         "Content-Security-Policy": f"frame-ancestors 'none'; form-action {' '.join(sources)}",
