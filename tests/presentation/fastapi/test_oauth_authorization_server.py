@@ -34,6 +34,8 @@ PUBLIC_URL = "http://testserver"
 AGENT_CALLBACK = "https://agent.example/oauth/callback"
 BOOKING_CALLBACK = "https://booking.example/auth/callback"
 AGENT_SECRET = "agent-builder-secret"
+VANSPOD_CALLBACK = "http://127.0.0.1/oauth/callback"
+EXTENSION_CALLBACK = "vscode://vans-coding.vans-classroom-install/oauth/callback"
 
 _PEM = (
     rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -71,6 +73,18 @@ def _settings(tmp_path) -> RouterSettings:
                     redirect_uris=(AGENT_CALLBACK,),
                     scopes=("classroom",),
                     client_secret_env="TEST_OAUTH_ENV_CLIENT_SECRET",
+                ),
+                "vanspod": OAuthClientSettings(
+                    client_id="vanspod",
+                    name="VansPod",
+                    redirect_uris=(VANSPOD_CALLBACK, "http://localhost/oauth/callback"),
+                    scopes=("openid", "classroom"),
+                ),
+                "vans-classroom-extension": OAuthClientSettings(
+                    client_id="vans-classroom-extension",
+                    name="Vans Classroom",
+                    redirect_uris=(EXTENSION_CALLBACK,),
+                    scopes=("openid", "classroom"),
                 ),
                 "club-booking-admin": OAuthClientSettings(
                     client_id="club-booking-admin",
@@ -906,3 +920,194 @@ def test_teacher_scope_has_no_nickname_path(h):
 
     assert response.status_code == 400
     assert "location" not in response.headers
+
+
+# Student ID Token (ADR 0100): `openid classroom` adds an ID token to the classroom answer.
+
+STUDENT_REDIRECT = "http://127.0.0.1:53111/oauth/callback"
+STUDENT_PARAMS = {"client_id": "vanspod", "redirect_uri": STUDENT_REDIRECT, "scope": "openid classroom"}
+STUDENT_CLAIMS = {
+    "iss", "aud", "sub", "iat", "exp", "name",
+    "class_id", "class_name", "class_session_id", "session_name", "login_method",
+}
+
+
+def _student_token(h: Harness, code: str, *, redirect_uri=STUDENT_REDIRECT, client_id="vanspod", **extra):
+    return _token(h, code, redirect_uri=redirect_uri, auth=None, client_id=client_id, **extra)
+
+
+def _sitting_expiry(session: dict) -> int:
+    expires_at = datetime.fromisoformat(str(session["expires_at"]).replace("Z", "+00:00"))
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+    return int(expires_at.timestamp())
+
+
+def test_openid_classroom_by_nickname_adds_a_student_id_token(h):
+    _, klass, session = h.live_session()
+
+    code = _nickname_code(h, session["invite_code"], "Ada", **STUDENT_PARAMS)
+    response = _student_token(h, code)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert set(body) == {"access_token", "token_type", "expires_in", "scope", "refresh_token", "id_token"}
+    assert body["scope"] == "openid classroom"
+    assert body["access_token"].startswith("vcr_sk_")
+    claims = _verify_rs256(body["id_token"], h.client.get("/oauth/jwks").json())
+    assert set(claims) == STUDENT_CLAIMS
+    student_id = h.repo.verify_api_key_context(body["access_token"]).user_id
+    assert claims["iss"] == PUBLIC_URL
+    assert claims["aud"] == "vanspod"
+    assert claims["sub"] == str(student_id)
+    assert claims["name"] == "Ada"
+    assert claims["class_id"] == klass["id"]
+    assert claims["class_name"] == "Demo"
+    assert claims["class_session_id"] == session["id"]
+    assert claims["session_name"] == "Week 1"
+    assert claims["login_method"] == "nickname"
+    assert claims["exp"] == _sitting_expiry(session)
+    assert abs(claims["iat"] - datetime.now(UTC).timestamp()) <= 5
+    assert session["invite_code"] not in json.dumps(claims)
+    assert "vcr_sk_" not in json.dumps(claims)
+    assert "@" not in json.dumps(claims)
+
+
+def test_openid_classroom_by_google_names_the_google_login_and_no_email(h):
+    _, klass, session = h.live_session()
+    student = h.sign_in("ming@gmail.com", "王小明")
+
+    _choose_google(h, session["invite_code"], **STUDENT_PARAMS)
+    resumed = _resume(h)
+    assert resumed.status_code == 302, resumed.text
+    assert resumed.headers["location"].startswith(STUDENT_REDIRECT + "?")
+    response = _student_token(h, _query(resumed.headers["location"])["code"])
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    claims = _verify_rs256(body["id_token"], h.client.get("/oauth/jwks").json())
+    assert set(claims) == STUDENT_CLAIMS
+    assert claims["sub"] == str(student["id"])
+    assert claims["name"] == "王小明"
+    assert claims["login_method"] == "google"
+    assert claims["class_id"] == klass["id"]
+    assert claims["class_session_id"] == session["id"]
+    assert "ming@gmail.com" not in json.dumps(claims)
+    assert "gmail" not in body["id_token"]
+
+
+def test_openid_classroom_page_is_the_classroom_page(h):
+    classroom = h.client.get("/oauth/authorize", params=_authorize_params())
+    student = h.client.get("/oauth/authorize", params=_authorize_params(**STUDENT_PARAMS))
+
+    assert student.status_code == 200, student.text
+    assert 'name="invite_code"' in student.text and 'name="invite_code"' in classroom.text
+    assert 'name="nickname"' in student.text and 'name="nickname"' in classroom.text
+
+
+def test_refresh_of_openid_classroom_returns_a_new_student_id_token(h):
+    _, _, session = h.live_session()
+    first = _student_token(h, _nickname_code(h, session["invite_code"], "Ada", **STUDENT_PARAMS)).json()
+    h.clock_offset = timedelta(seconds=30)
+
+    response = _refresh(h, first["refresh_token"], auth=None, client_id="vanspod")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert set(body) == {"access_token", "token_type", "expires_in", "scope", "refresh_token", "id_token"}
+    assert body["access_token"] == first["access_token"]
+    assert body["scope"] == "openid classroom"
+    assert body["id_token"] != first["id_token"]
+    claims = _verify_rs256(body["id_token"], h.client.get("/oauth/jwks").json())
+    assert set(claims) == STUDENT_CLAIMS
+    assert claims["login_method"] == "nickname"
+    assert claims["name"] == "Ada"
+    assert claims["exp"] == _sitting_expiry(session)
+
+
+def test_refresh_of_classroom_has_no_id_token(h):
+    first, _, _ = _classroom_tokens(h)
+
+    body = _refresh(h, first["refresh_token"]).json()
+
+    assert set(body) == {"access_token", "token_type", "expires_in", "scope", "refresh_token"}
+    assert body["scope"] == "classroom"
+
+
+def test_extension_public_client_uses_its_vscode_callback_without_a_secret(h):
+    _, _, session = h.live_session()
+    params = {"client_id": "vans-classroom-extension", "redirect_uri": EXTENSION_CALLBACK, "scope": "openid classroom"}
+
+    code = _nickname_code(h, session["invite_code"], "Ada", **params)
+    response = _student_token(h, code, redirect_uri=EXTENSION_CALLBACK, client_id="vans-classroom-extension")
+
+    assert response.status_code == 200, response.text
+    claims = _verify_rs256(response.json()["id_token"], h.client.get("/oauth/jwks").json())
+    assert claims["aud"] == "vans-classroom-extension"
+
+
+def test_public_client_with_a_wrong_pkce_verifier_is_refused(h):
+    _, _, session = h.live_session()
+    code = _nickname_code(h, session["invite_code"], "Ada", **STUDENT_PARAMS)
+
+    response = _student_token(h, code, verifier=_pkce(b"w")[0])
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_grant"
+    assert "access_token" not in response.json()
+
+
+@pytest.mark.parametrize(
+    "redirect_uri",
+    [
+        "http://127.0.0.1:8123/oauth/callback",
+        "http://127.0.0.1:65535/oauth/callback",
+        "http://localhost:3000/oauth/callback",
+    ],
+)
+def test_loopback_redirect_uri_may_use_any_port(h, redirect_uri):
+    _, _, session = h.live_session()
+
+    code = _nickname_code(h, session["invite_code"], "Ada", **{**STUDENT_PARAMS, "redirect_uri": redirect_uri})
+    response = _student_token(h, code, redirect_uri=redirect_uri)
+
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize(
+    "redirect_uri",
+    [
+        "http://127.0.0.1:8123/oauth/other",
+        "http://127.0.0.1:8123/oauth/callback?x=1",
+        "https://127.0.0.1:8123/oauth/callback",
+        "http://127.0.0.2:8123/oauth/callback",
+        "http://evil@127.0.0.1:8123/oauth/callback",
+        "http://127.0.0.1:notaport/oauth/callback",
+    ],
+)
+def test_loopback_redirect_uri_must_match_except_the_port(h, redirect_uri):
+    response = h.client.get("/oauth/authorize", params=_authorize_params(**{**STUDENT_PARAMS, "redirect_uri": redirect_uri}))
+
+    assert response.status_code == 400
+    assert "location" not in response.headers
+
+
+@pytest.mark.parametrize(
+    "redirect_uri",
+    ["https://agent.example:8443/oauth/callback", "https://agent.example:443/oauth/callback"],
+)
+def test_non_loopback_redirect_uri_with_another_port_is_refused(h, redirect_uri):
+    response = h.client.get("/oauth/authorize", params=_authorize_params(redirect_uri=redirect_uri))
+
+    assert response.status_code == 400
+    assert "location" not in response.headers
+
+
+def test_token_redirect_uri_must_be_the_requested_one_port_included(h):
+    _, _, session = h.live_session()
+    code = _nickname_code(h, session["invite_code"], "Ada", **STUDENT_PARAMS)
+
+    response = _student_token(h, code, redirect_uri="http://127.0.0.1:53112/oauth/callback")
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_grant"

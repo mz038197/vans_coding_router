@@ -8,6 +8,10 @@ endpoint returns:
   returns, with `expires_in` up to the sitting's expiry. A refresh token (ADR 0096)
   lasts the sitting too and renews that same key; it is signed, names the client, the
   student and the sitting by id, and never carries a key.
+- `openid classroom` (ADR 0100): the same page and the same answer as `classroom`, plus
+  a Student ID Token: a signed JWT naming the student's Display Name, the Class, the
+  Class Session and the login method, valid until the sitting's expiry. It never carries
+  an email, a Google subject, an Invite Code or a key. A refresh returns a new one.
 - `openid teacher`: Google only, a teacher or an admin only. The answer is an ID token
   naming the user id and Display Name, and no key.
 
@@ -15,6 +19,11 @@ The authorization code is a signed, 60-second, single-use grant bound to the cli
 the redirect URI, the PKCE challenge and the scope. It names the student and the
 sitting by integer id; it never carries a key. Single use is recorded in the same
 nonce table as Sign-in Handoff, so it holds across machines.
+
+A registered `http` loopback redirect URI (`127.0.0.1` or `localhost`) matches a request
+on any port (RFC 8252 §7.3); every other part must match. Other redirect URIs match
+exactly. The code keeps the requested URI, port included, and the token endpoint
+requires that same URI.
 """
 
 from __future__ import annotations
@@ -40,11 +49,17 @@ from src.infrastructure.config import OAuthClientSettings, RouterSettings
 from src.infrastructure.repositories.router_repository_helpers import parse_dt
 
 SCOPE_CLASSROOM = "classroom"
+SCOPE_STUDENT = "openid classroom"
 SCOPE_TEACHER = "openid teacher"
 _SCOPES = {
     frozenset({"classroom"}): SCOPE_CLASSROOM,
+    frozenset({"openid", "classroom"}): SCOPE_STUDENT,
     frozenset({"openid", "teacher"}): SCOPE_TEACHER,
 }
+_CLASSROOM_SCOPES = (SCOPE_CLASSROOM, SCOPE_STUDENT)
+_LOOPBACK_HOSTS = ("127.0.0.1", "localhost")
+LOGIN_NICKNAME = "nickname"
+LOGIN_GOOGLE = "google"
 SUPPORTED_SCOPES = ("classroom", "openid", "teacher")
 
 AUTHORIZATION_CODE_TTL = timedelta(seconds=60)
@@ -98,7 +113,7 @@ class AuthorizationRequest:
 
     @property
     def is_classroom(self) -> bool:
-        return self.scope == SCOPE_CLASSROOM
+        return self.scope in _CLASSROOM_SCOPES
 
     @property
     def client_name(self) -> str:
@@ -208,7 +223,20 @@ class OAuthUseCase:
             ],
             "subject_types_supported": ["public"],
             "id_token_signing_alg_values_supported": [self.signing_key.alg],
-            "claims_supported": ["iss", "aud", "sub", "name", "iat", "exp", "nonce"],
+            "claims_supported": [
+                "iss",
+                "aud",
+                "sub",
+                "name",
+                "iat",
+                "exp",
+                "nonce",
+                "class_id",
+                "class_name",
+                "class_session_id",
+                "session_name",
+                "login_method",
+            ],
             "authorization_response_iss_parameter_supported": True,
         }
 
@@ -235,7 +263,7 @@ class OAuthUseCase:
         if client is None or "client_id" in duplicated:
             raise AuthorizationRequestError("invalid_client", "這個應用程式沒有登記在 VCRouter。")
         redirect_uri = params.get("redirect_uri", "")
-        if "redirect_uri" in duplicated or redirect_uri not in client.redirect_uris:
+        if "redirect_uri" in duplicated or not _redirect_uri_registered(redirect_uri, client.redirect_uris):
             raise AuthorizationRequestError("invalid_request", "這個應用程式的返回網址沒有登記在 VCRouter。")
 
         state = params.get("state")
@@ -299,7 +327,9 @@ class OAuthUseCase:
             result = self.portal.redeem_with_nickname(invite_code, nickname)
         except ValueError as exc:
             raise ValueError(redeem_notice(exc)) from None
-        return self._code_redirect(request, int(self._redeemed_user_id(result)), int(result["session"]["id"]))
+        return self._code_redirect(
+            request, int(self._redeemed_user_id(result)), int(result["session"]["id"]), LOGIN_NICKNAME
+        )
 
     def authorize_with_google_user(
         self, request: AuthorizationRequest, user_id: int, invite_code: str | None
@@ -312,7 +342,7 @@ class OAuthUseCase:
                 result = self.portal.redeem(user_id, invite_code or "")
             except ValueError as exc:
                 raise ValueError(redeem_notice(exc)) from None
-            return self._code_redirect(request, user_id, int(result["session"]["id"]))
+            return self._code_redirect(request, user_id, int(result["session"]["id"]), LOGIN_GOOGLE)
         user = self.repo.get_user(user_id)
         if user is None or not _may_teach(user):
             raise TeacherOnlyError(str((user or {}).get("name") or ""))
@@ -324,7 +354,13 @@ class OAuthUseCase:
             raise ValueError("無法領取這堂課的 API Key，請稍後再試。")
         return int(context.user_id)
 
-    def _code_redirect(self, request: AuthorizationRequest, user_id: int, session_id: int | None) -> str:
+    def _code_redirect(
+        self,
+        request: AuthorizationRequest,
+        user_id: int,
+        session_id: int | None,
+        login_method: str | None = None,
+    ) -> str:
         expires = self.clock() + AUTHORIZATION_CODE_TTL
         grant = {
             "n": secrets.token_urlsafe(18),
@@ -338,6 +374,8 @@ class OAuthUseCase:
         }
         if request.nonce is not None:
             grant["o"] = request.nonce
+        if login_method is not None:
+            grant["m"] = login_method
         params = {"code": self._seal(self._code_key, grant)}
         if request.state is not None:
             params["state"] = request.state
@@ -390,8 +428,10 @@ class OAuthUseCase:
         challenge = _b64url(hashlib.sha256(verifier.encode("ascii", "replace")).digest())
         if _PKCE_VALUE.fullmatch(verifier) is None or not hmac.compare_digest(challenge, str(grant.get("p"))):
             raise TokenRequestError("invalid_grant", "code_verifier does not match the code_challenge")
-        if grant.get("s") == SCOPE_CLASSROOM:
-            return self._classroom_token(client, int(grant["u"]), int(grant["k"]))
+        if grant.get("s") in _CLASSROOM_SCOPES:
+            return self._classroom_token(
+                client, int(grant["u"]), int(grant["k"]), str(grant["s"]), str(grant.get("m") or "")
+            )
         return self._teacher_token(client, int(grant["u"]), grant.get("o"))
 
     def _refresh_classroom_token(self, client: OAuthClientSettings, form: Mapping[str, str]) -> dict[str, Any]:
@@ -403,9 +443,20 @@ class OAuthUseCase:
             raise TokenRequestError("invalid_grant", "the refresh token is invalid or expired")
         if SCOPE_CLASSROOM not in client.scopes:
             raise TokenRequestError("invalid_grant", "the client may no longer ask for classroom")
-        return self._classroom_token(client, int(grant["u"]), int(grant["k"]))
+        # A refresh token from before ADR 0100 names no scope: it is a `classroom` one.
+        scope = grant.get("s") if grant.get("s") in _CLASSROOM_SCOPES else SCOPE_CLASSROOM
+        return self._classroom_token(
+            client, int(grant["u"]), int(grant["k"]), str(scope), str(grant.get("m") or "")
+        )
 
-    def _classroom_token(self, client: OAuthClientSettings, user_id: int, session_id: int) -> dict[str, Any]:
+    def _classroom_token(
+        self,
+        client: OAuthClientSettings,
+        user_id: int,
+        session_id: int,
+        scope: str = SCOPE_CLASSROOM,
+        login_method: str = "",
+    ) -> dict[str, Any]:
         api_key = self.repo.classroom_api_key(user_id, session_id)
         now = self.clock()
         context, _reason = self.repo.verify_api_key_with_reason(
@@ -420,17 +471,56 @@ class OAuthUseCase:
         expires_at = parse_dt(sitting["expires_at"]) if sitting else None
         if expires_at is None:
             raise TokenRequestError("invalid_grant", "the sitting has no expiry")
-        refresh_token = self._seal(
-            self._refresh_key,
-            {"c": client.client_id, "u": int(user_id), "k": int(session_id), "e": int(expires_at.timestamp())},
-        )
-        return {
+        refresh_grant: dict[str, Any] = {
+            "c": client.client_id,
+            "u": int(user_id),
+            "k": int(session_id),
+            "e": int(expires_at.timestamp()),
+        }
+        if scope == SCOPE_STUDENT:
+            refresh_grant["s"] = SCOPE_STUDENT
+            refresh_grant["m"] = login_method
+        body: dict[str, Any] = {
             "access_token": api_key,
             "token_type": "Bearer",
             "expires_in": max(0, int((expires_at - now).total_seconds())),
-            "scope": SCOPE_CLASSROOM,
-            "refresh_token": refresh_token,
+            "scope": scope,
+            "refresh_token": self._seal(self._refresh_key, refresh_grant),
         }
+        if scope == SCOPE_STUDENT:
+            body["id_token"] = self._student_id_token(
+                client, user_id, int(context.class_id), sitting, expires_at, login_method, now
+            )
+        return body
+
+    def _student_id_token(
+        self,
+        client: OAuthClientSettings,
+        user_id: int,
+        class_id: int,
+        sitting: dict[str, Any],
+        expires_at: datetime,
+        login_method: str,
+        now: datetime,
+    ) -> str:
+        """The Student ID Token: display facts only, never an email, a Google subject, an Invite Code or a key."""
+        user = self.repo.get_user(user_id) or {}
+        klass = self.repo.get_class(class_id) or {}
+        return self.signing_key.sign_jwt(
+            {
+                "iss": self.issuer,
+                "aud": client.client_id,
+                "sub": str(int(user_id)),
+                "iat": int(now.timestamp()),
+                "exp": int(expires_at.timestamp()),
+                "name": str(user.get("name") or ""),
+                "class_id": int(class_id),
+                "class_name": str(klass.get("name") or ""),
+                "class_session_id": int(sitting["id"]),
+                "session_name": str(sitting.get("name") or ""),
+                "login_method": login_method,
+            }
+        )
 
     def _teacher_token(self, client: OAuthClientSettings, user_id: int, nonce: Any) -> dict[str, Any]:
         user = self.repo.get_user(user_id)
@@ -518,6 +608,35 @@ class OAuthUseCase:
 def _may_teach(user: dict[str, Any]) -> bool:
     roles = set(user.get("roles") or [user.get("role")])
     return user.get("status", "active") == "active" and bool(roles & {"teacher", "admin"})
+
+
+def _redirect_uri_registered(requested: str, registered: tuple[str, ...]) -> bool:
+    """Exact match, except that an `http` loopback URI may carry any port (RFC 8252 §7.3)."""
+    if requested in registered:
+        return True
+    try:
+        asked = urlsplit(requested)
+        asked.port  # noqa: B018 - a malformed port raises here
+    except ValueError:
+        return False
+    if asked.scheme != "http" or asked.hostname not in _LOOPBACK_HOSTS:
+        return False
+    if asked.username is not None or asked.password is not None:
+        return False
+    for uri in registered:
+        known = urlsplit(uri)
+        if known.scheme != "http" or known.hostname not in _LOOPBACK_HOSTS:
+            continue
+        if (
+            known.hostname == asked.hostname
+            and known.path == asked.path
+            and known.query == asked.query
+            and known.fragment == asked.fragment
+            and known.username is None
+            and known.password is None
+        ):
+            return True
+    return False
 
 
 def _with_query(uri: str, params: dict[str, str]) -> str:
