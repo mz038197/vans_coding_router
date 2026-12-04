@@ -333,6 +333,9 @@ def test_page_lets_its_form_end_at_google_and_at_the_clients_callback(tmp_path):
     for client_id, redirect_uri, scope, origin in [
         ("agent-builder", AGENT_CALLBACK, "classroom", "https://agent.example"),
         ("club-booking-admin", BOOKING_CALLBACK, "openid teacher", "https://booking.example"),
+        # Chrome does not match a host source of a custom scheme, so the
+        # extension's vscode:// callback needs a scheme source.
+        ("vans-classroom-extension", EXTENSION_CALLBACK, "openid classroom", "vscode:"),
     ]:
         response = h.client.get(
             "/oauth/authorize",
