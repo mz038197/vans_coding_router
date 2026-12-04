@@ -1968,17 +1968,8 @@ def test_install_vscode_models_download_embeds_session_allowlist(tmp_path):
         cookies=_portal_cookie(repo, teacher),
         json={"model_allowlist": [allowed]},
     )
-    login = client.post(
-        "/auth/google",
-        json={"email": "student@gmail.com", "name": "Student", "client": "extension"},
-    )
-    redeem = client.post(
-        "/extension/sessions/redeem",
-        json={
-            "handoff_token": login.json()["handoff_token"],
-            "invite_code": session["invite_code"],
-        },
-    )
+    login = client.post("/auth/google", json={"email": "student@gmail.com", "name": "Student"})
+    redeem = client.post("/sessions/redeem", json={"invite_code": session["invite_code"]})
     api_key = redeem.json()["api_key"]
     student = repo.get_user_by_email("student@gmail.com")
     response = client.get(

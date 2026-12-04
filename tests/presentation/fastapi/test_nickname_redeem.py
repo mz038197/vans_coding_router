@@ -1,4 +1,9 @@
-"""Unauthenticated Nickname Redeem over HTTP (extension path)."""
+"""Nickname Redeem rules, and the redeem seats it shares with Google redeem.
+
+The Authorization Page is the only way in for a nickname (ADR 0100). It calls
+`PortalUseCase.redeem_with_nickname`, so these tests drive that use case and read
+the roster and seats through the Portal over HTTP.
+"""
 
 from __future__ import annotations
 
@@ -31,8 +36,10 @@ def _settings(tmp_path, **auth_kwargs) -> RouterSettings:
 def _client(tmp_path, **auth_kwargs):
     settings = _settings(tmp_path, **auth_kwargs)
     repo = SqliteRouterRepository(settings.database.path, settings)
+    portal = PortalUseCase(repo, settings)
     app = FastAPI()
-    app.include_router(create_portal_router(PortalUseCase(repo, settings), settings))
+    app.state.portal = portal
+    app.include_router(create_portal_router(portal, settings))
     return TestClient(
         app,
         base_url="http://127.0.0.1",
@@ -52,14 +59,25 @@ def _live_session(repo):
     return teacher, klass, session
 
 
-def _redeem(client, invite_code: str, nickname: str):
-    return client.post(
-        "/extension/sessions/nickname-redeem",
-        json={"invite_code": invite_code, "nickname": nickname},
-    )
+class _Redeemed:
+    """A Nickname Redeem outcome, shaped like the Portal's JSON answer."""
+
+    def __init__(self, status_code: int, body: dict):
+        self.status_code = status_code
+        self._body = body
+
+    def json(self) -> dict:
+        return self._body
 
 
-def test_nickname_redeem_returns_session_key_without_login(tmp_path):
+def _redeem(client, invite_code: str, nickname: str) -> _Redeemed:
+    try:
+        return _Redeemed(200, client.app.state.portal.redeem_with_nickname(invite_code, nickname))
+    except ValueError as exc:
+        return _Redeemed(400, {"detail": str(exc)})
+
+
+def test_nickname_redeem_returns_session_key(tmp_path):
     client, repo = _client(tmp_path)
     _, _, session = _live_session(repo)
 
@@ -72,8 +90,6 @@ def test_nickname_redeem_returns_session_key_without_login(tmp_path):
     context = repo.verify_api_key_context(data["api_key"])
     assert context is not None
     assert context.session_id == session["id"]
-    assert "session_user_id" not in response.cookies
-    assert "session_user_id" not in (response.headers.get("set-cookie") or "")
 
 
 def test_nickname_redeem_rejects_empty_after_trim(tmp_path):
@@ -358,29 +374,6 @@ def test_google_redeem_allows_rejoin_when_session_seats_are_full(tmp_path):
     assert blocked.json()["detail"] == "此課堂座位已滿，無法領取"
 
 
-def test_handoff_redeem_rejected_when_session_seats_are_full(tmp_path):
-    client, repo = _client(tmp_path)
-    teacher, klass, session = _live_session(repo)
-    repo.update_class_session(klass["id"], session["id"], seat_limit=1)
-    seated = _redeem(client, session["invite_code"], "Ada")
-    login = client.post(
-        "/auth/google",
-        json={"email": "student@gmail.com", "name": "Student", "client": "extension"},
-    )
-
-    redeem = client.post(
-        "/extension/sessions/redeem",
-        json={
-            "handoff_token": login.json()["handoff_token"],
-            "invite_code": session["invite_code"],
-        },
-    )
-
-    assert seated.status_code == 200
-    assert redeem.status_code == 400
-    assert redeem.json()["detail"] == "此課堂座位已滿，無法領取"
-
-
 def test_disabled_student_still_occupies_a_session_seat(tmp_path):
     client, repo = _client(tmp_path)
     teacher, klass, session = _live_session(repo)
@@ -430,16 +423,10 @@ def test_inactive_google_student_cannot_redeem(tmp_path):
         json={"status": "inactive"},
     )
 
-    login = client.post(
-        "/auth/google",
-        json={"email": "student@gmail.com", "name": "Student", "client": "extension"},
-    )
-    handoff = client.post(
-        "/extension/sessions/redeem",
-        json={
-            "handoff_token": login.json()["handoff_token"],
-            "invite_code": session["invite_code"],
-        },
+    again = client.post(
+        "/sessions/redeem",
+        json={"invite_code": session["invite_code"]},
+        cookies=_portal_cookie(repo, student["id"]),
     )
 
     assert first.status_code == 200
@@ -451,9 +438,7 @@ def test_inactive_google_student_cannot_redeem(tmp_path):
         raised = True
         assert str(exc) == "此學生已被停用，無法領取"
     assert raised
-    assert login.status_code == 200
-    assert handoff.status_code == 400
-    assert handoff.json()["detail"] == "此學生已被停用，無法領取"
+    assert again.status_code == 401
 
 
 def test_prior_session_nickname_takes_a_new_seat(tmp_path):
@@ -470,24 +455,6 @@ def test_prior_session_nickname_takes_a_new_seat(tmp_path):
     assert other.status_code == 200
     assert ada_again.status_code == 400
     assert ada_again.json()["detail"] == "此課堂座位已滿，無法領取"
-
-
-def test_extension_handoff_redeem_still_works(tmp_path):
-    client, repo = _client(tmp_path)
-    _, _, session = _live_session(repo)
-    login = client.post(
-        "/auth/google",
-        json={"email": "student@gmail.com", "name": "Student", "client": "extension"},
-    )
-    redeem = client.post(
-        "/extension/sessions/redeem",
-        json={
-            "handoff_token": login.json()["handoff_token"],
-            "invite_code": session["invite_code"],
-        },
-    )
-    assert redeem.status_code == 200
-    assert redeem.json()["api_key"].startswith("vcr_sk_")
 
 
 def test_class_redemptions_show_classroom_nickname_not_synthetic_email(tmp_path):

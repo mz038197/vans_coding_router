@@ -1,4 +1,4 @@
-"""Extension Sign-in Handoff + redeem + model template APIs."""
+"""Extension model template and Course Catalog APIs, and the removed join endpoints (ADR 0100)."""
 
 from __future__ import annotations
 
@@ -59,14 +59,8 @@ def _client(tmp_path, **settings_kwargs):
 
 
 def _redeem_student_key(client, invite_code: str) -> str:
-    login = client.post(
-        "/auth/google",
-        json={"email": "student@gmail.com", "name": "Student", "client": "extension"},
-    )
-    redeem = client.post(
-        "/extension/sessions/redeem",
-        json={"handoff_token": login.json()["handoff_token"], "invite_code": invite_code},
-    )
+    login = client.post("/auth/google", json={"email": "student@gmail.com", "name": "Student"})
+    redeem = client.post("/sessions/redeem", json={"invite_code": invite_code})
     return redeem.json()["api_key"]
 
 
@@ -238,17 +232,8 @@ def test_chat_language_models_bearer_filters_session_allowlist(tmp_path):
     assert patch.status_code == 200
     assert patch.json()["model_allowlist"] == [allowed]
 
-    login = client.post(
-        "/auth/google",
-        json={"email": "student@gmail.com", "name": "Student", "client": "extension"},
-    )
-    redeem = client.post(
-        "/extension/sessions/redeem",
-        json={
-            "handoff_token": login.json()["handoff_token"],
-            "invite_code": session["invite_code"],
-        },
-    )
+    login = client.post("/auth/google", json={"email": "student@gmail.com", "name": "Student"})
+    redeem = client.post("/sessions/redeem", json={"invite_code": session["invite_code"]})
     api_key = redeem.json()["api_key"]
     filtered = client.get(
         "/extension/chat-language-models",
@@ -322,7 +307,7 @@ def test_session_model_allowlist_rejects_ids_outside_template(tmp_path):
     assert response.status_code == 400
 
 
-def test_dev_google_login_returns_handoff_for_extension_client(tmp_path):
+def test_dev_google_login_gives_no_handoff_token_to_the_extension_client(tmp_path):
     client, _, _ = _client(tmp_path)
     response = client.post(
         "/auth/google",
@@ -330,38 +315,8 @@ def test_dev_google_login_returns_handoff_for_extension_client(tmp_path):
     )
     assert response.status_code == 200
     body = response.json()
-    assert "handoff_token" in body
+    assert "handoff_token" not in body
     assert body["user"]["email"] == "student@gmail.com"
-
-
-def test_extension_redeem_with_handoff(tmp_path):
-    client, repo, _ = _client(tmp_path)
-    teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")
-    klass = repo.create_class(teacher["id"], "Demo", None)
-    session = repo.create_class_session(klass["id"], teacher["id"], "Week 1")
-
-    login = client.post(
-        "/auth/google",
-        json={"email": "student@gmail.com", "name": "Student", "client": "extension"},
-    )
-    token = login.json()["handoff_token"]
-
-    redeem = client.post(
-        "/extension/sessions/redeem",
-        json={"handoff_token": token, "invite_code": session["invite_code"]},
-    )
-    assert redeem.status_code == 200
-    data = redeem.json()
-    assert data["api_key"].startswith("vcr_sk_")
-    assert data["session"]["invite_code"] == session["invite_code"]
-    assert "autoTiers" in json.dumps(session["session_chat_language_models"])
-    assert not any(word in redeem.text for word in ("autoTiers", "selectorShelf", "autoTier"))
-
-    reuse = client.post(
-        "/extension/sessions/redeem",
-        json={"handoff_token": token, "invite_code": session["invite_code"]},
-    )
-    assert reuse.status_code == 400
 
 
 def test_extension_course_catalog_get_and_fails_after_session_end(tmp_path):
@@ -371,17 +326,8 @@ def test_extension_course_catalog_get_and_fails_after_session_end(tmp_path):
     session = repo.create_class_session(klass["id"], teacher["id"], "Week 1")
     assert "actions:" in (session.get("course_catalog_yaml") or "")
 
-    login = client.post(
-        "/auth/google",
-        json={"email": "student@gmail.com", "name": "Student", "client": "extension"},
-    )
-    redeem = client.post(
-        "/extension/sessions/redeem",
-        json={
-            "handoff_token": login.json()["handoff_token"],
-            "invite_code": session["invite_code"],
-        },
-    )
+    login = client.post("/auth/google", json={"email": "student@gmail.com", "name": "Student"})
+    redeem = client.post("/sessions/redeem", json={"invite_code": session["invite_code"]})
     api_key = redeem.json()["api_key"]
 
     catalog = client.get(
@@ -501,25 +447,6 @@ def test_key_is_refused_before_session_starts(tmp_path):
     assert models.json()["detail"] == "課堂尚未開始，請在開始時間後再使用"
 
 
-def test_nickname_redeem_is_refused_before_session_starts(tmp_path):
-    client, repo, _ = _client(tmp_path)
-    teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")
-    klass = repo.create_class(teacher["id"], "Demo", None)
-    session = repo.create_class_session(
-        klass["id"],
-        teacher["id"],
-        "Week 1",
-        session_at=(datetime.now(UTC) + timedelta(hours=1)).isoformat(),
-    )
-
-    redeem = client.post(
-        "/extension/sessions/nickname-redeem",
-        json={"invite_code": session["invite_code"], "nickname": "小明"},
-    )
-    assert redeem.status_code == 400
-    assert "課堂尚未開始" in redeem.json()["detail"]
-
-
 def test_disabled_key_fails_extension_gets(tmp_path):
     client, repo, _ = _client(tmp_path)
     teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")
@@ -584,14 +511,14 @@ snippets:
     assert '"def main():' not in dumped
 
 
-def test_google_login_start_sets_extension_client_cookie(tmp_path):
+def test_google_login_start_ignores_the_extension_client(tmp_path):
     client, _, _ = _client(tmp_path, google_client_id="cid", google_client_secret="csecret")
     response = client.get("/auth/google/login?client=extension", follow_redirects=False)
     assert response.status_code == 302
-    assert response.cookies.get("oauth_client") == "extension"
+    assert response.cookies.get("oauth_client") is None
 
 
-def test_google_callback_extension_client_redirects_to_handoff_page(tmp_path):
+def test_google_callback_with_an_old_extension_cookie_lands_on_the_portal(tmp_path):
     client, _, settings = _client(tmp_path, google_client_id="cid", google_client_secret="csecret")
     oauth = GoogleOAuthService(
         client_id=settings.auth.google_client_id,
@@ -613,5 +540,4 @@ def test_google_callback_extension_client_redirects_to_handoff_page(tmp_path):
         )
 
     assert response.status_code == 302
-    location = response.headers["location"]
-    assert location.startswith("/auth/extension/complete?token=")
+    assert response.headers["location"] == "/portal"

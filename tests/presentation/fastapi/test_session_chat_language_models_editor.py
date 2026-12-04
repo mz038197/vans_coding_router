@@ -146,14 +146,8 @@ def _portal_cookie(repo, user_id: int) -> dict[str, str]:
 
 
 def _redeem_student_key(client, invite_code: str) -> str:
-    login = client.post(
-        "/auth/google",
-        json={"email": "student@gmail.com", "name": "Student", "client": "extension"},
-    )
-    redeem = client.post(
-        "/extension/sessions/redeem",
-        json={"handoff_token": login.json()["handoff_token"], "invite_code": invite_code},
-    )
+    login = client.post("/auth/google", json={"email": "student@gmail.com", "name": "Student"})
+    redeem = client.post("/sessions/redeem", json={"invite_code": invite_code})
     return redeem.json()["api_key"]
 
 

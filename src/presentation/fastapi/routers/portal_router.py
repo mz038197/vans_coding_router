@@ -12,10 +12,6 @@ from pydantic import BaseModel
 from src.application.use_cases.portal_use_case import PortalUseCase
 from src.domain.errors import ApiKeyExpiredError, ApiKeyNotStartedError, MissingTargetError, QuarantineReleaseCooldownError
 from src.infrastructure.auth.client_api_key import normalize_api_key
-from src.infrastructure.auth.extension_handoff import (
-    build_extension_uri,
-    handoff_complete_html,
-)
 from src.infrastructure.auth.google_oauth import GoogleOAuthService
 from src.infrastructure.config import RouterSettings
 from src.domain.decision_model import DECISION_MODEL_UNCHANGED
@@ -93,17 +89,6 @@ class GoogleLoginRequest(BaseModel):
     email: str
     name: str
     google_sub: str | None = None
-    client: str | None = None
-
-
-class ExtensionRedeemRequest(BaseModel):
-    handoff_token: str
-    invite_code: str
-
-
-class NicknameRedeemRequest(BaseModel):
-    invite_code: str
-    nickname: str
 
 
 class RouterModelTemplateRequest(BaseModel):
@@ -186,7 +171,7 @@ def portal_session_cookie_name(public_url: str) -> str:
 
 
 # Google login clients whose callback goes somewhere other than the Portal.
-_GOOGLE_LOGIN_CLIENTS = frozenset({"extension", "authorize"})
+_GOOGLE_LOGIN_CLIENTS = frozenset({"authorize"})
 # The Authorization Page (ADR 0094) picks up after Google login here.
 OAUTH_AUTHORIZE_RESUME_PATH = "/oauth/authorize/resume"
 
@@ -413,34 +398,11 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
             _set_session(redirect, user["id"], request)
             return redirect
 
-        if (oauth_client or "").strip().lower() == "extension":
-            token = portal_use_case.issue_extension_handoff(int(user["id"]))
-            redirect = RedirectResponse(
-                url=f"/auth/extension/complete?token={quote(token)}",
-                status_code=302,
-            )
-            redirect.delete_cookie("oauth_state")
-            redirect.delete_cookie("oauth_client")
-            _set_session(redirect, user["id"], request)
-            return redirect
-
         redirect = _portal_redirect()
         redirect.delete_cookie("oauth_state")
         redirect.delete_cookie("oauth_client")
         _set_session(redirect, user["id"], request)
         return redirect
-
-    @router.get("/auth/extension/complete", response_class=HTMLResponse)
-    async def extension_handoff_complete(token: str = Query(...)):
-        cleaned = (token or "").strip()
-        if not cleaned:
-            raise HTTPException(status_code=400, detail="missing handoff token")
-        html = handoff_complete_html(
-            cleaned,
-            vscode_uri=build_extension_uri(cleaned, uri_scheme="vscode"),
-            cursor_uri=build_extension_uri(cleaned, uri_scheme="cursor"),
-        )
-        return HTMLResponse(html)
 
     @router.post("/auth/google")
     async def google_login_dev(data: GoogleLoginRequest, response: Response, request: Request):
@@ -452,10 +414,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
             raise HTTPException(status_code=403, detail="開發登入僅限本機")
         user = portal_use_case.google_login(data.email, data.name, data.google_sub)
         _set_session(response, user["id"], request)
-        payload: dict = {"user": user}
-        if (data.client or "").strip().lower() == "extension":
-            payload["handoff_token"] = portal_use_case.issue_extension_handoff(int(user["id"]))
-        return payload
+        return {"user": user}
 
     @router.get("/extension/chat-language-models")
     async def extension_chat_language_models(request: Request):
@@ -473,18 +432,6 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
             return None
         context = portal_use_case.authenticate_portal_session(token)
         return context.user_id if context is not None else None
-
-    @router.post("/extension/sessions/redeem")
-    async def extension_redeem(data: ExtensionRedeemRequest):
-        return portal_call(
-            lambda: portal_use_case.redeem_with_handoff(data.handoff_token, data.invite_code)
-        )
-
-    @router.post("/extension/sessions/nickname-redeem")
-    async def extension_nickname_redeem(data: NicknameRedeemRequest):
-        return portal_call(
-            lambda: portal_use_case.redeem_with_nickname(data.invite_code, data.nickname)
-        )
 
     @router.get("/extension/course-catalog")
     async def extension_course_catalog(request: Request):

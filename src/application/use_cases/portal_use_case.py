@@ -7,7 +7,6 @@ from src.domain.entities.agent_action_audit import AgentActionAudit
 from src.domain.entities.auth import PortalSessionContext
 from src.domain.errors import ApiKeyExpiredError, ApiKeyNotStartedError, MissingTargetError, QuarantineReleaseCooldownError
 from src.domain.ports.router_repository import RouterRepositoryPort
-from src.infrastructure.auth.extension_handoff import ExtensionHandoffService
 from src.application.upstream_model_catalog import (
     CATALOG_FETCH_TIMEOUT_SEC,
     CATALOG_RETRY_DELAYS_SEC,
@@ -575,13 +574,6 @@ class PortalUseCase:
     def redeem(self, user_id: int, invite_code: str) -> dict[str, Any]:
         return _student_redemption(self.repo.redeem_invite(invite_code, user_id))
 
-    def issue_extension_handoff(self, user_id: int) -> str:
-        return self._handoff_service().create_token(user_id)
-
-    def redeem_with_handoff(self, handoff_token: str, invite_code: str) -> dict[str, Any]:
-        user_id = self._handoff_service().consume_token(handoff_token)
-        return _student_redemption(self.repo.redeem_invite(invite_code, user_id))
-
     def redeem_with_nickname(self, invite_code: str, nickname: str) -> dict[str, Any]:
         cleaned = (nickname or "").strip()
         if not cleaned:
@@ -678,12 +670,6 @@ class PortalUseCase:
             raise ApiKeyNotStartedError()
         if failure in {"invalid", "disabled", "missing"}:
             raise PermissionError("無效的 Classroom API Key")
-
-    def _handoff_service(self) -> ExtensionHandoffService:
-        return ExtensionHandoffService(
-            session_secret=self.settings.auth.session_secret,
-            try_mark_nonce_used=self.repo.try_consume_handoff_nonce,
-        )
 
     def redemptions(self, teacher_id: int, class_id: int) -> list[dict[str, Any]]:
         self._assert_class_owner_or_admin(teacher_id, class_id)
