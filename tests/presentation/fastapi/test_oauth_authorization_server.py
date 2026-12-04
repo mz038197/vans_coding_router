@@ -1204,6 +1204,7 @@ def test_extension_request_refused_after_the_post_shows_the_error_return_page(h)
     assert "無法完成加入，請回到 VS Code 查看原因" in response.text
     assert "開啟 VS Code</a>" in response.text
     assert "已加入課堂" not in response.text
+    assert "完成後可以關閉這個分頁" not in response.text
     callback = _return_page_callback(response)
     assert callback.startswith(EXTENSION_CALLBACK + "?")
     query = _query(callback)
@@ -1231,6 +1232,25 @@ def test_web_callback_refused_after_the_post_keeps_the_error_redirect(h):
     assert response.status_code == 302
     assert _query(response.headers["location"])["error"] == "invalid_request"
     assert "無法完成加入" not in response.text
+
+
+def test_extension_request_refused_on_the_first_get_shows_the_error_return_page(h):
+    response = h.client.get("/oauth/authorize", params=_authorize_params(code_challenge_method="plain", **EXTENSION_PARAMS))
+
+    assert response.status_code == 200, response.text
+    assert "location" not in response.headers
+    assert "無法完成加入，請回到 VS Code 查看原因" in response.text
+    query = _query(_return_page_callback(response))
+    assert query["error"] == "invalid_request"
+    assert query["state"] == "xyz-state"
+    assert "code" not in query
+
+
+def test_web_callback_refused_on_the_first_get_keeps_the_error_redirect(h):
+    response = h.client.get("/oauth/authorize", params=_authorize_params(code_challenge_method="plain"))
+
+    assert response.status_code == 302
+    assert _query(response.headers["location"])["error"] == "invalid_request"
 
 
 def test_extension_public_client_uses_its_vscode_callback_without_a_secret(h):

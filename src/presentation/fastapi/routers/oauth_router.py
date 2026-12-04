@@ -38,6 +38,11 @@ _TOKEN_HEADERS = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 GOOGLE_LOGIN_ORIGIN = "https://accounts.google.com"
 
 
+def _is_web_callback(url: str) -> bool:
+    """True when ``url`` is a web address (http or https, any letter case)."""
+    return urlsplit(url).scheme.lower() in ("http", "https")
+
+
 def _callback_source(url: str) -> str:
     """CSP source that matches a redirect to ``url``.
 
@@ -45,7 +50,7 @@ def _callback_source(url: str) -> str:
     ``vscode://publisher.extension``, so a custom scheme gets a scheme source.
     """
     parts = urlsplit(url)
-    if parts.scheme in ("http", "https"):
+    if _is_web_callback(url):
         return f"{parts.scheme}://{parts.netloc}"
     return f"{parts.scheme}:"
 
@@ -80,7 +85,7 @@ def _shows_return_page(url: str) -> bool:
 
     The decision depends only on the scheme, so a new editor client needs no code change.
     """
-    return urlsplit(url).scheme.lower() not in ("http", "https")
+    return not _is_web_callback(url)
 
 
 def _to_callback(url: str, status_code: int = 302, *, failed: bool = False) -> Response:

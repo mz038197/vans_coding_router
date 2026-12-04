@@ -174,9 +174,9 @@ def return_page(callback_url: str, *, failed: bool = False) -> str:
     """
     title = "無法完成加入" if failed else "已加入課堂"
     message = "無法完成加入，請回到 VS Code 查看原因。" if failed else "正在開啟 VS Code。若沒有自動開啟，請按下方按鈕。"
+    hint = "" if failed else '\n    <p class="hint">完成後可以關閉這個分頁。</p>'
     body = f"""    <h1>{title}</h1>
     <p class="muted">{message}</p>
-    <a class="button primary" href="{escape(callback_url)}">開啟 VS Code</a>
-    <p class="hint">完成後可以關閉這個分頁。</p>
+    <a class="button primary" href="{escape(callback_url)}">開啟 VS Code</a>{hint}
     <script>window.location.href = {_script_string(callback_url)};</script>"""
     return _page(title, body)
