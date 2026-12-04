@@ -254,7 +254,10 @@ class RouterRepositoryPort(Protocol):
         ...
 
     def try_consume_handoff_nonce(self, nonce: str) -> bool:
-        """Mark a Sign-in Handoff nonce as used. Returns False if already used."""
+        """Mark a single-use nonce (an authorization code) as used. Returns False if already used.
+
+        The name and the `extension_handoff_nonces` table date from the removed Sign-in Handoff.
+        """
         ...
 
     def list_session_redemptions(self, class_id: int) -> list[dict[str, Any]]:

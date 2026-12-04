@@ -85,14 +85,8 @@ def _sitting(client, repo, *, choice: str | None = "automatic"):
             )
     elif choice != "automatic":
         repo.update_class_session(klass["id"], session["id"], classroom_model_choice=choice)
-    login = client.post(
-        "/auth/google",
-        json={"email": "student@gmail.com", "name": "Student", "client": "extension"},
-    )
-    redeem = client.post(
-        "/extension/sessions/redeem",
-        json={"handoff_token": login.json()["handoff_token"], "invite_code": session["invite_code"]},
-    )
+    login = client.post("/auth/google", json={"email": "student@gmail.com", "name": "Student"})
+    redeem = client.post("/sessions/redeem", json={"invite_code": session["invite_code"]})
     return redeem.json()["api_key"], teacher, klass, session
 
 

@@ -394,11 +394,8 @@ def test_nickname_redeem_issues_the_students_classroom_key(h):
     assert body["scope"] == "classroom"
     assert "vcr_sk_" not in body["refresh_token"]
     assert body["access_token"].startswith("vcr_sk_")
-    second_redeem = h.client.post(
-        "/extension/sessions/nickname-redeem",
-        json={"invite_code": session["invite_code"], "nickname": "Ada"},
-    )
-    assert body["access_token"] == second_redeem.json()["api_key"]
+    second = _token(h, _nickname_code(h, session["invite_code"], "Ada")).json()
+    assert body["access_token"] == second["access_token"]
     context = h.repo.verify_api_key_context(body["access_token"])
     assert context.session_id == session["id"] and context.class_id == klass["id"]
     expires_at = datetime.fromisoformat(str(session["expires_at"]).replace("Z", "+00:00"))

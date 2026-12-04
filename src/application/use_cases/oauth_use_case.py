@@ -17,8 +17,9 @@ endpoint returns:
 
 The authorization code is a signed, 60-second, single-use grant bound to the client,
 the redirect URI, the PKCE challenge and the scope. It names the student and the
-sitting by integer id; it never carries a key. Single use is recorded in the same
-nonce table as Sign-in Handoff, so it holds across machines.
+sitting by integer id; it never carries a key. Single use is recorded in the
+`extension_handoff_nonces` table (named for the removed Sign-in Handoff), so it holds
+across machines.
 
 A registered `http` loopback redirect URI (`127.0.0.1` or `localhost`) matches a request
 on any port (RFC 8252 §7.3); every other part must match. Other redirect URIs match
