@@ -13,6 +13,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from src.domain.class_session_in_progress import class_in_progress, class_session_in_progress
 from src.domain.entities.auth import AuthContext
 from src.domain.errors import ApiKeyExpiredError, ApiKeyNotStartedError, AuthenticationError
 from src.domain.ports.router_repository import RouterRepositoryPort
@@ -99,8 +100,34 @@ class KeyCheckUseCase:
             "accepted": True,
             "user_id": user_id,
             "is_admin": is_admin,
-            "classes": self._managed_classes(user_id, is_admin),
+            "classes": self._classes_in_progress(user_id, is_admin),
         }
+
+    def _classes_in_progress(self, user_id: int, is_admin: bool) -> list[dict[str, Any]]:
+        # Only Classes in progress, each with only its Class Sessions in progress (ADR 0101).
+        # An admin gets every such Class; anyone else the ones they own.
+        now = self.clock()
+        rows = self.api_key_repo.list_classes(teacher_id=None if is_admin else user_id)
+        classes = []
+        for row in sorted(rows, key=lambda item: int(item["id"])):
+            if not class_in_progress(row.get("status")):
+                continue
+            sessions = self.api_key_repo.list_class_sessions(int(row["id"]))
+            classes.append(
+                {
+                    "id": int(row["id"]),
+                    "name": str(row["name"]),
+                    "class_sessions": sorted(
+                        (
+                            {"id": int(session["id"]), "name": str(session.get("name") or "")}
+                            for session in sessions
+                            if class_session_in_progress(row.get("status"), session, now)
+                        ),
+                        key=lambda item: item["id"],
+                    ),
+                }
+            )
+        return classes
 
     def _managed_classes(self, user_id: int, is_admin: bool) -> list[dict[str, Any]]:
         # An admin may manage every Class, ended ones included; anyone else the

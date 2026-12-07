@@ -809,9 +809,11 @@
     // A Class Session's status tag, which is also its end / reopen control. The admin list's
     // inspector and the 我的課程 card summary both render it, so they always agree.
     function sessionStatusCell(classId, session, courseStatus) {
+      // 進行中 is the router's rule (ADR 0101), the one /internal/teacher-classes uses.
       const active = isSessionActive(session, courseStatus);
-      const upcoming = active && isSessionUpcoming(session.session_at);
-      const label = upcoming ? '未開始' : active ? '進行中' : '已結束';
+      const inProgress = sessionInProgressAt(session, courseStatus, Date.now());
+      const upcoming = active && !inProgress;
+      const label = upcoming ? '未開始' : inProgress ? '進行中' : '已結束';
       const cls = upcoming ? 'tag-upcoming' : active ? 'tag-active' : 'tag-ended';
       const marker = `data-session-status="${session.id}"`;
       if (courseStatus === 'ended') {

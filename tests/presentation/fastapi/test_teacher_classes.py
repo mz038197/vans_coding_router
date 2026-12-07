@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -76,13 +77,13 @@ def test_teacher_is_answered_with_the_classes_they_own(tmp_path):
         "user_id": teacher["id"],
         "is_admin": False,
         "classes": [
-            {"id": classes[0]["id"], "name": "Mon AM"},
-            {"id": classes[1]["id"], "name": "Wed PM"},
+            {"id": classes[0]["id"], "name": "Mon AM", "class_sessions": []},
+            {"id": classes[1]["id"], "name": "Wed PM", "class_sessions": []},
         ],
     }
 
 
-def test_admin_is_answered_with_every_class_including_ended_ones(tmp_path):
+def test_admin_is_answered_with_every_class_in_progress_but_no_ended_one(tmp_path):
     client, repo = _client(tmp_path)
     _, classes = _teacher_with_classes(repo)
     repo.set_class_status(classes[0]["id"], "ended")
@@ -92,10 +93,67 @@ def test_admin_is_answered_with_every_class_including_ended_ones(tmp_path):
 
     assert answer["accepted"] is True
     assert answer["is_admin"] is True
+    assert answer["classes"] == [{"id": classes[1]["id"], "name": "Wed PM", "class_sessions": []}]
+
+
+def test_teacher_is_not_answered_with_an_ended_class(tmp_path):
+    client, repo = _client(tmp_path)
+    teacher, classes = _teacher_with_classes(repo)
+    repo.set_class_status(classes[1]["id"], "ended")
+
+    answer = _ask(client, {"user_id": teacher["id"]}).json()
+
+    assert answer["classes"] == [{"id": classes[0]["id"], "name": "Mon AM", "class_sessions": []}]
+
+
+def _sitting(repo, klass, name, starts_in_hours, ends_in_hours):
+    now = datetime.now(UTC)
+    return repo.create_class_session(
+        klass["id"],
+        klass["teacher_id"],
+        name,
+        session_at=(now + timedelta(hours=starts_in_hours)).isoformat(),
+        expires_at=(now + timedelta(hours=ends_in_hours)).isoformat(),
+    )
+
+
+def test_each_class_lists_only_its_class_sessions_in_progress(tmp_path):
+    client, repo = _client(tmp_path)
+    teacher, classes = _teacher_with_classes(repo)
+    _sitting(repo, classes[0], "Last week", -170, -168)
+    live = _sitting(repo, classes[0], "Today", -1, 1)
+    _sitting(repo, classes[0], "Tomorrow", 23, 25)
+    other_live = _sitting(repo, classes[1], "Lab", -0.5, 0.5)
+
+    answer = _ask(client, {"user_id": teacher["id"]}).json()
+
     assert answer["classes"] == [
-        {"id": classes[0]["id"], "name": "Mon AM"},
-        {"id": classes[1]["id"], "name": "Wed PM"},
+        {"id": classes[0]["id"], "name": "Mon AM", "class_sessions": [{"id": live["id"], "name": "Today"}]},
+        {"id": classes[1]["id"], "name": "Wed PM", "class_sessions": [{"id": other_live["id"], "name": "Lab"}]},
     ]
+
+
+def test_a_class_with_no_class_session_in_progress_still_appears_with_an_empty_list(tmp_path):
+    client, repo = _client(tmp_path)
+    teacher, classes = _teacher_with_classes(repo, names=("Mon AM",))
+    _sitting(repo, classes[0], "Upcoming", 1, 3)
+    _sitting(repo, classes[0], "Over", -3, -1)
+
+    answer = _ask(client, {"user_id": teacher["id"]}).json()
+
+    assert answer["classes"] == [{"id": classes[0]["id"], "name": "Mon AM", "class_sessions": []}]
+
+
+def test_a_live_class_session_of_an_ended_class_does_not_appear(tmp_path):
+    client, repo = _client(tmp_path)
+    _, classes = _teacher_with_classes(repo)
+    _sitting(repo, classes[0], "Today", -1, 1)
+    repo.set_class_status(classes[0]["id"], "ended")
+    admin = repo.upsert_google_user("admin@school.edu", "Admin")
+
+    answer = _ask(client, {"user_id": admin["id"]}).json()
+
+    assert answer["classes"] == [{"id": classes[1]["id"], "name": "Wed PM", "class_sessions": []}]
 
 
 def test_teacher_who_owns_no_class_is_accepted_with_no_classes(tmp_path):
@@ -184,7 +242,8 @@ def _shape(value):
 
 def test_accepted_answer_matches_the_contract_example(tmp_path):
     client, repo = _client(tmp_path)
-    teacher, _ = _teacher_with_classes(repo)
+    teacher, classes = _teacher_with_classes(repo)
+    _sitting(repo, classes[0], "Today", -1, 1)
 
     answer = _ask(client, {"user_id": teacher["id"]}).json()
 
