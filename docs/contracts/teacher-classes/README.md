@@ -15,7 +15,8 @@ Request: `POST {ROUTER_URL}/internal/teacher-classes`
   Each has `id`, `name`, `session_at` (ISO 8601), and `status`:
   - `in_progress`: in progress. The Class status is not `ended`, the Class `ends_at`, if it has one,
     has not passed (ADR 0103), and now is at or after `session_at` and before `expires_at`.
-  - `upcoming` (未開始): not in progress, and its `expires_at` has not come.
+  - `upcoming` (未開始): not in progress, the Class is in progress, and its `session_at` parses and
+    is still ahead.
   - `ended`: neither of the two.
   The Portal tag (`sessionStatusAt`) uses the same rule. A Class with no Class Session has
   `class_sessions: []`. The Class Sessions of all listed Classes come from one query.

@@ -17,6 +17,7 @@ from src.domain.class_session_in_progress import (
     class_in_progress,
     class_session_in_progress,
     class_session_status,
+    session_start,
 )
 from src.domain.entities.auth import AuthContext
 from src.domain.errors import ApiKeyExpiredError, ApiKeyNotStartedError, AuthenticationError
@@ -58,15 +59,12 @@ def _display_name(context: AuthContext) -> str:
     return context.name or ""
 
 
+_EARLIEST = datetime.min.replace(tzinfo=UTC)
+
+
 def _start_order(session: Mapping[str, Any]) -> tuple[datetime, int]:
     # By `session_at`, then id. A start that is missing or does not parse goes first.
-    try:
-        start = datetime.fromisoformat(str(session.get("session_at")).replace("Z", "+00:00"))
-    except ValueError:
-        start = datetime.min
-    if start.tzinfo is None:
-        start = start.replace(tzinfo=UTC)
-    return start, int(session["id"])
+    return session_start(session) or _EARLIEST, int(session["id"])
 
 
 def _class_entry(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -142,7 +140,7 @@ class KeyCheckUseCase:
         now = self.clock()
         rows = [row for row in self._manageable_class_rows(user_id, is_admin) if class_in_progress(row, now)]
         sessions_by_class: dict[int, list[Mapping[str, Any]]] = {int(row["id"]): [] for row in rows}
-        for session in self.api_key_repo.list_class_session_windows(list(sessions_by_class)):
+        for session in self.api_key_repo.list_class_sessions_of_classes(list(sessions_by_class)):
             sessions_by_class[int(session["class_id"])].append(session)
         return [
             {

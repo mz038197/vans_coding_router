@@ -25,7 +25,7 @@ function extractNamedFunction(source, name) {
 }
 
 function loadCourseCards() {
-  const names = ["sessionInProgressAt", "courseCardDefaultOpenIds", "shouldAutoRefreshCourseCard"];
+  const names = ["classInProgressAt", "sessionInProgressAt", "courseCardDefaultOpenIds", "shouldAutoRefreshCourseCard"];
   const context = {};
   vm.createContext(context);
   vm.runInContext(names.map((name) => extractNamedFunction(portalHtml, name)).join("\n"), context);
@@ -33,6 +33,10 @@ function loadCourseCards() {
 }
 
 const NOW = Date.parse("2026-11-05T10:00:00Z");
+const ACTIVE = { status: "active", ends_at: null };
+const ENDED = { status: "ended", ends_at: null };
+// Status still active, but the Class end date has passed (ADR 0103).
+const PAST_END_DATE = { status: "active", ends_at: "2026-11-05T09:30:00Z" };
 
 // Newest first, as GET /teacher/classes/{id}/sessions returns them.
 const tomorrow = { id: 14, session_at: "2026-11-06T09:00:00Z", expires_at: "2026-11-06T11:00:00Z" };
@@ -42,7 +46,7 @@ const older = { id: 11, session_at: "2026-10-22T09:00:00Z", expires_at: "2026-10
 
 function openIds(sessions, options = {}) {
   const { courseCardDefaultOpenIds } = loadCourseCards();
-  return Array.from(courseCardDefaultOpenIds(sessions, { courseStatus: "active", now: NOW, ...options }));
+  return Array.from(courseCardDefaultOpenIds(sessions, { course: ACTIVE, now: NOW, ...options }));
 }
 
 test("the in-progress Class Session's card opens by default", () => {
@@ -68,7 +72,13 @@ test("when every sitting is upcoming, the top card opens", () => {
 });
 
 test("once the course has ended nothing is in progress, so the most recent started sitting opens", () => {
-  assert.deepEqual(openIds([tomorrow, live, lastWeek], { courseStatus: "ended" }), [13]);
+  assert.deepEqual(openIds([tomorrow, live, lastWeek], { course: ENDED }), [13]);
+});
+
+test("once the course end date has passed nothing is in progress either (ADR 0103)", () => {
+  assert.deepEqual(openIds([tomorrow, live, lastWeek, older], { course: PAST_END_DATE }), [13]);
+  const { sessionInProgressAt } = loadCourseCards();
+  assert.equal(sessionInProgressAt(live, PAST_END_DATE, NOW), false);
 });
 
 test("cards saved in localStorage stay open alongside the default", () => {
@@ -118,20 +128,18 @@ test("a card that is not in progress never auto-refreshes", () => {
 
 test("in progress means started, not expired, and the course not ended", () => {
   const { sessionInProgressAt } = loadCourseCards();
-  assert.equal(sessionInProgressAt(live, "active", NOW), true);
-  assert.equal(sessionInProgressAt(tomorrow, "active", NOW), false);
-  assert.equal(sessionInProgressAt(lastWeek, "active", NOW), false);
-  assert.equal(sessionInProgressAt(live, "ended", NOW), false);
-  assert.equal(sessionInProgressAt({ id: 1, session_at: null, expires_at: null }, "active", NOW), false);
+  assert.equal(sessionInProgressAt(live, ACTIVE, NOW), true);
+  assert.equal(sessionInProgressAt(tomorrow, ACTIVE, NOW), false);
+  assert.equal(sessionInProgressAt(lastWeek, ACTIVE, NOW), false);
+  assert.equal(sessionInProgressAt(live, ENDED, NOW), false);
+  assert.equal(sessionInProgressAt({ id: 1, session_at: null, expires_at: null }, ACTIVE, NOW), false);
 });
 
 // The card summary row: its status tag and how a click on it decides whether to toggle.
 function loadSummaryRow() {
   const names = [
+    "classInProgressAt",
     "sessionInProgressAt",
-    "isSessionExpired",
-    "isSessionUpcoming",
-    "isSessionActive",
     "sessionStatusAt",
     "sessionStatusTagParts",
     "sessionStatusCell",
@@ -153,21 +161,21 @@ const finished = { id: 23, session_at: isoFromNow(-3 * HOUR), expires_at: isoFro
 
 test("the status tag of a running or upcoming sitting ends it; an ended one reopens it", () => {
   const { sessionStatusCell } = loadSummaryRow();
-  const runningTag = sessionStatusCell(7, running, "active");
+  const runningTag = sessionStatusCell(7, running, ACTIVE);
   assert.match(runningTag, /進行中/);
   assert.match(runningTag, /endSessionNow\(7, 21\)/);
   assert.match(runningTag, /data-session-status="21"/);
-  const notStartedTag = sessionStatusCell(7, notStarted, "active");
+  const notStartedTag = sessionStatusCell(7, notStarted, ACTIVE);
   assert.match(notStartedTag, /未開始/);
   assert.match(notStartedTag, /endSessionNow\(7, 22\)/);
-  const finishedTag = sessionStatusCell(7, finished, "active");
+  const finishedTag = sessionStatusCell(7, finished, ACTIVE);
   assert.match(finishedTag, /已結束/);
   assert.match(finishedTag, /beginEditSessionExpires\(7, 23\)/);
 });
 
 test("a session list row tags an upcoming sitting 未開始, not 進行中", () => {
   const { sessionStatusMark } = loadSummaryRow();
-  const tag = sessionStatusMark(notStarted, "active");
+  const tag = sessionStatusMark(notStarted, ACTIVE);
   assert.match(tag, /未開始/);
   assert.match(tag, /tag-upcoming/);
   assert.doesNotMatch(tag, /進行中/);
@@ -175,14 +183,20 @@ test("a session list row tags an upcoming sitting 未開始, not 進行中", () 
 
 test("a session list row tags a running sitting 進行中 and a finished one 已結束", () => {
   const { sessionStatusMark } = loadSummaryRow();
-  assert.equal(sessionStatusMark(running, "active"), '<span class="tag tag-active">進行中</span>');
-  assert.equal(sessionStatusMark(finished, "active"), '<span class="tag tag-ended">已結束</span>');
-  assert.equal(sessionStatusMark(notStarted, "ended"), '<span class="tag tag-ended">已結束</span>');
+  assert.equal(sessionStatusMark(running, ACTIVE), '<span class="tag tag-active">進行中</span>');
+  assert.equal(sessionStatusMark(finished, ACTIVE), '<span class="tag tag-ended">已結束</span>');
+  assert.equal(sessionStatusMark(notStarted, ENDED), '<span class="tag tag-ended">已結束</span>');
+});
+
+test("once the course end date has passed, a running sitting is tagged 已結束", () => {
+  const { sessionStatusCell } = loadSummaryRow();
+  const pastEndDate = { status: "active", ends_at: isoFromNow(-60 * 1000) };
+  assert.match(sessionStatusCell(7, running, pastEndDate), /已結束/);
 });
 
 test("once the course has ended, the status tag is plain text", () => {
   const { sessionStatusCell } = loadSummaryRow();
-  const tag = sessionStatusCell(7, running, "ended");
+  const tag = sessionStatusCell(7, running, ENDED);
   assert.match(tag, /^<span class="tag tag-ended"/);
   assert.doesNotMatch(tag, /onclick/);
 });

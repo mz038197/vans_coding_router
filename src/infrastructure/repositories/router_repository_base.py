@@ -1065,9 +1065,9 @@ class RouterRepositoryBase(ABC):
             ).fetchall()
             return [self._public_class_session(row) for row in rows]
 
-    def list_class_session_windows(self, class_ids: list[int]) -> list[dict[str, Any]]:
+    def list_class_sessions_of_classes(self, class_ids: list[int]) -> list[dict[str, Any]]:
         """The Class Sessions of many Classes in one query (ADR 0104): only the fields
-        Teacher Classes needs (`id`, `class_id`, `name`, `session_at`, `expires_at`)."""
+        Teacher Classes needs (`id`, `class_id`, `name`, `session_at`, `expires_at`), in no order."""
         ids = [int(class_id) for class_id in class_ids]
         if not ids:
             return []
@@ -1079,7 +1079,6 @@ class RouterRepositoryBase(ABC):
                     SELECT id, class_id, name, session_at, expires_at
                     FROM class_sessions
                     WHERE class_id IN ({placeholders})
-                    ORDER BY class_id, id
                     """
                 ),
                 tuple(ids),

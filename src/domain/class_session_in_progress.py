@@ -36,15 +36,26 @@ def _instant(value: Any) -> datetime | None:
     return parsed
 
 
+def _end_has_come(value: Any, now: datetime) -> bool:
+    """A missing end never comes. An end that does not parse has come: it fails closed."""
+    try:
+        end = _instant(value)
+    except ValueError:
+        return True
+    return end is not None and now >= end
+
+
+def session_start(session: Mapping[str, Any]) -> datetime | None:
+    """The sitting's `session_at`, or None when it is missing or does not parse."""
+    try:
+        return _instant(session.get("session_at"))
+    except ValueError:
+        return None
+
+
 def class_in_progress(klass: Mapping[str, Any], now: datetime) -> bool:
     """`klass` carries the Class `status` and `ends_at`."""
-    if klass.get("status") == "ended":
-        return False
-    try:
-        ends = _instant(klass.get("ends_at"))
-    except ValueError:
-        return False
-    return ends is None or now < ends
+    return klass.get("status") != "ended" and not _end_has_come(klass.get("ends_at"), now)
 
 
 def class_session_in_progress(
@@ -54,16 +65,10 @@ def class_session_in_progress(
 ) -> bool:
     if not class_in_progress(klass, now):
         return False
-    try:
-        starts = _instant(session.get("session_at"))
-        ends = _instant(session.get("expires_at"))
-    except ValueError:
-        return False
+    starts = session_start(session)
     if starts is None or now < starts:
         return False
-    if ends is not None and now >= ends:
-        return False
-    return True
+    return not _end_has_come(session.get("expires_at"), now)
 
 
 def class_session_status(
@@ -74,18 +79,12 @@ def class_session_status(
     """`in_progress`, `upcoming` (未開始), or `ended` (ADR 0104).
 
     The same rule as the Portal tag (`sessionStatusAt` in portal.html): `in_progress` by the
-    In Progress rule; else `upcoming` while the Class is in progress and the sitting has not
-    reached its `expires_at`; else `ended`. An `expires_at` that does not parse does not end
-    the sitting, as in the Portal.
+    In Progress rule; else `upcoming` while the Class is in progress and the sitting's
+    `session_at` parses and is still ahead; else `ended`.
     """
     if class_session_in_progress(klass, session, now):
         return "in_progress"
     if not class_in_progress(klass, now):
         return "ended"
-    try:
-        ends = _instant(session.get("expires_at"))
-    except ValueError:
-        ends = None
-    if ends is not None and now >= ends:
-        return "ended"
-    return "upcoming"
+    starts = session_start(session)
+    return "upcoming" if starts is not None and now < starts else "ended"

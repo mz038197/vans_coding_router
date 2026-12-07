@@ -41,7 +41,7 @@ function loadPortal() {
       return NOW;
     }
   }
-  const names = ["sessionInProgressAt", "isSessionExpired", "isSessionUpcoming", "isSessionActive", "sessionStatusAt", "sessionStatusTagParts", "sessionStatusCell"];
+  const names = ["classInProgressAt", "sessionInProgressAt", "sessionStatusAt", "sessionStatusTagParts", "sessionStatusCell"];
   const context = { Date: FrozenDate };
   vm.createContext(context);
   vm.runInContext(names.map((name) => extractNamedFunction(portalHtml, name)).join("\n"), context);
@@ -50,24 +50,21 @@ function loadPortal() {
 
 for (const item of table.cases) {
   const session = { id: 7, session_at: item.session_at, expires_at: item.expires_at };
+  const course = { status: item.class_status, ends_at: item.class_ends_at ?? null };
 
   test(`sessionInProgressAt: ${item.name}`, () => {
     const { sessionInProgressAt } = loadPortal();
-    assert.equal(sessionInProgressAt(session, item.class_status, NOW, item.class_ends_at ?? null), item.in_progress);
+    assert.equal(sessionInProgressAt(session, course, NOW), item.in_progress);
   });
-
-  // The status tag does not get the Class end date yet; it covers the cases without one.
-  // Teacher Classes lists only Classes in progress, so there the end date has not passed.
-  if (item.class_ends_at !== undefined) continue;
 
   test(`sessionStatusAt gives the status the router gives (ADR 0104): ${item.name}`, () => {
     const { sessionStatusAt } = loadPortal();
-    assert.equal(sessionStatusAt(session, item.class_status, NOW), item.status);
+    assert.equal(sessionStatusAt(session, course, NOW), item.status);
   });
 
   test(`the Portal status tag says 進行中 only when in progress: ${item.name}`, () => {
     const { sessionStatusCell } = loadPortal();
-    const label = sessionStatusCell(3, session, item.class_status).replace(/<[^>]*>/g, "");
+    const label = sessionStatusCell(3, session, course).replace(/<[^>]*>/g, "");
     assert.equal(label === "進行中", item.in_progress, `tag was ${label}`);
   });
 }

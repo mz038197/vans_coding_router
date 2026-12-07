@@ -789,16 +789,15 @@
       return !Number.isNaN(date.getTime()) && date > new Date();
     }
 
-    function isSessionActive(session, courseStatus) {
-      if (courseStatus === 'ended') return false;
-      return !isSessionExpired(session.expires_at);
-    }
-
-    // One status for a Class Session's tag: 'in_progress' by the router's rule (ADR 0101),
-    // 'upcoming' (未開始) while not in progress and not yet ended, else 'ended'.
-    function sessionStatusAt(session, courseStatus, now) {
-      if (sessionInProgressAt(session, courseStatus, now)) return 'in_progress';
-      return isSessionActive(session, courseStatus) ? 'upcoming' : 'ended';
+    // One status for a Class Session's tag, the same as Teacher Classes (ADR 0104):
+    // 'in_progress' by the router's rule (ADR 0101); 'upcoming' (未開始) while the course is in
+    // progress and the sitting's session_at parses and is still ahead; else 'ended'.
+    // `course` is the Class: { status, ends_at }.
+    function sessionStatusAt(session, course, now) {
+      if (sessionInProgressAt(session, course, now)) return 'in_progress';
+      if (!classInProgressAt(course, now)) return 'ended';
+      const startAt = Date.parse(session.session_at || '');
+      return Number.isFinite(startAt) && startAt > now ? 'upcoming' : 'ended';
     }
 
     function isoToDatetimeLocalValue(iso) {
@@ -825,18 +824,18 @@
     }
 
     // The plain status tag of a row in the admin session list (no control).
-    function sessionStatusMark(session, courseStatus) {
-      const { label, cls } = sessionStatusTagParts(sessionStatusAt(session, courseStatus, Date.now()));
+    function sessionStatusMark(session, course) {
+      const { label, cls } = sessionStatusTagParts(sessionStatusAt(session, course, Date.now()));
       return `<span class="tag ${cls}">${label}</span>`;
     }
 
-    function sessionStatusCell(classId, session, courseStatus) {
+    function sessionStatusCell(classId, session, course) {
       // 進行中 is the router's rule (ADR 0101), the one /internal/teacher-classes uses.
-      const status = sessionStatusAt(session, courseStatus, Date.now());
+      const status = sessionStatusAt(session, course, Date.now());
       const { label, cls } = sessionStatusTagParts(status);
       const active = status !== 'ended';
       const marker = `data-session-status="${session.id}"`;
-      if (courseStatus === 'ended') {
+      if (course?.status === 'ended') {
         return `<span class="tag ${cls}" ${marker}>${label}</span>`;
       }
       if (active) {
@@ -2315,12 +2314,12 @@
 
     // The full Class Session settings: the admin list's inspector and the left half of a 我的課程 card.
     // A 我的課程 card passes showHead: false, since its summary row already shows the name and status.
-    function sessionFieldsHtml(classId, session, { courseStatus, allowOwnerActions, showRedemptions, showHead = true }) {
+    function sessionFieldsHtml(classId, session, { course, allowOwnerActions, showRedemptions, showHead = true }) {
       const redemptionBox = showRedemptions
         ? `<div id="redemption-row-${classId}-${session.id}" class="session-field session-field-wide session-redemptions hidden"><div id="redemption-body-${classId}-${session.id}"></div></div>`
         : '';
       const head = showHead
-        ? `<div class="session-layout-head">${sessionNameCell(classId, session, allowOwnerActions)}${sessionStatusCell(classId, session, courseStatus)}</div>`
+        ? `<div class="session-layout-head">${sessionNameCell(classId, session, allowOwnerActions)}${sessionStatusCell(classId, session, course)}</div>`
         : '';
       return `
         ${head}
@@ -2336,8 +2335,7 @@
     }
 
     function renderSessionTable(classId, sessions, options = {}) {
-      const course = teacherClasses.find(c => c.id === classId);
-      const courseStatus = options.courseStatus || course?.status || 'active';
+      const course = options.course || teacherClasses.find(c => c.id === classId);
       const box = options.host || document.getElementById('sessions-panel');
       const allowOwnerActions = options.allowOwnerActions !== false;
       const showRedemptions = options.showRedemptions !== false;
@@ -2363,8 +2361,8 @@
       }
       if (!wide && state.expandedId === undefined) state.expandedId = state.selectedId;
 
-      const statusMark = (session) => sessionStatusMark(session, courseStatus);
-      const fields = (session) => sessionFieldsHtml(classId, session, { courseStatus, allowOwnerActions, showRedemptions });
+      const statusMark = (session) => sessionStatusMark(session, course);
+      const fields = (session) => sessionFieldsHtml(classId, session, { course, allowOwnerActions, showRedemptions });
       const rowButton = (session) => {
         const current = session.id === state.selectedId ? ' is-current' : '';
         const when = formatLocalDateTime(session.session_at || session.created_at);
@@ -2412,16 +2410,22 @@
     let courseUsageCache = {};        // classId -> items[] from GET /teacher/classes/{id}/usage
     let courseCardTimer = null;
 
+    // A course (Class) is in progress while its status is not 'ended' and its ends_at, if it has
+    // one, has not come; an ends_at that does not parse fails closed (ADR 0103).
+    function classInProgressAt(course, now) {
+      if (course?.status === 'ended') return false;
+      if (!course?.ends_at) return true;
+      const endsAt = Date.parse(course.ends_at);
+      return Number.isFinite(endsAt) && endsAt > now;
+    }
+
     // Started (session_at reached), not expired, and the course not ended. Every sitting has a
     // session_at (ADR 0091), so one without it is not in progress. A time that does not parse
     // fails closed. The course has ended at its ends_at, if it has one (ADR 0103).
     // Same rule as src/domain/class_session_in_progress.py (ADR 0101).
-    function sessionInProgressAt(session, courseStatus, now, courseEndsAt = null) {
-      if (courseStatus === 'ended') return false;
-      if (courseEndsAt) {
-        const endsAt = Date.parse(courseEndsAt);
-        if (!Number.isFinite(endsAt) || endsAt <= now) return false;
-      }
+    // `course` is the Class: { status, ends_at }.
+    function sessionInProgressAt(session, course, now) {
+      if (!classInProgressAt(course, now)) return false;
       if (!session.session_at) return false;
       const startAt = Date.parse(session.session_at);
       if (!Number.isFinite(startAt) || startAt > now) return false;
@@ -2435,11 +2439,11 @@
     // Which cards open: the in-progress sittings, else the most recent sitting that has already
     // started (session_at, or created_at when unscheduled, at or before now), else the top card;
     // plus the ids saved in localStorage and a sitting just created. Order follows `sessions`.
-    function courseCardDefaultOpenIds(sessions, { courseStatus, now, saved = [], createdId = null } = {}) {
+    function courseCardDefaultOpenIds(sessions, { course, now, saved = [], createdId = null } = {}) {
       const list = sessions || [];
       const known = new Set(list.map((session) => session.id));
       const open = new Set();
-      const live = list.filter((session) => sessionInProgressAt(session, courseStatus, now));
+      const live = list.filter((session) => sessionInProgressAt(session, course, now));
       if (live.length) live.forEach((session) => open.add(session.id));
       else if (list.length) {
         let latest = null;
@@ -2506,11 +2510,11 @@
 
     // The timer only reloads activity, so a sitting that starts or ends on its own would keep a
     // stale tag; swap in the current one when its label changes.
-    function refreshCourseCardStatusTags(classId, courseStatus) {
+    function refreshCourseCardStatusTags(classId, course) {
       (courseCardSessions[classId] || []).forEach((session) => {
         const tag = document.querySelector(`#course-card-${session.id} [data-session-status="${session.id}"]`);
         if (!tag) return;
-        const html = sessionStatusCell(classId, session, courseStatus);
+        const html = sessionStatusCell(classId, session, course);
         const label = html.replace(/<[^>]*>/g, '');
         if (tag.textContent !== label) tag.outerHTML = html;
       });
@@ -2529,12 +2533,12 @@
         .sort((a, b) => b.total_tokens - a.total_tokens);
     }
 
-    function courseCardHtml(classId, session, courseStatus, open) {
+    function courseCardHtml(classId, session, course, open) {
       const when = formatLocalDateTime(session.session_at || session.created_at);
       const body = open ? `<div class="course-card-body">
           <div class="course-card-settings">
             <h4>設定</h4>
-            ${sessionFieldsHtml(classId, session, { courseStatus, allowOwnerActions: true, showRedemptions: true, showHead: false })}
+            ${sessionFieldsHtml(classId, session, { course, allowOwnerActions: true, showRedemptions: true, showHead: false })}
           </div>
           <div class="course-card-activity">
             <h4>學生用量</h4>
@@ -2548,7 +2552,7 @@
       return `<section class="course-card${open ? ' is-open' : ''}" id="course-card-${session.id}">
         <div class="course-card-summary" onclick="onCourseCardSummaryClick(event, ${classId}, ${session.id})">
           ${sessionNameCell(classId, session, true, { withTime: false })}
-          ${sessionStatusCell(classId, session, courseStatus)}
+          ${sessionStatusCell(classId, session, course)}
           <button type="button" class="course-card-toggle" aria-expanded="${open ? 'true' : 'false'}" onclick="toggleCourseCard(${classId}, ${session.id})">
             <span class="sr-only">${escapeHtml(sessionDisplayName(session))}</span>
             <span class="session-name-sub">${escapeHtml(when)}</span>
@@ -2565,13 +2569,12 @@
       const box = document.getElementById('sessions-panel');
       if (!box) return;
       const course = teacherClasses.find(c => c.id === classId);
-      const courseStatus = course?.status || 'active';
       courseCardSessions[classId] = sessions;
       window.__sessionById = window.__sessionById || {};
       sessions.forEach((s) => { window.__sessionById[s.id] = s; });
       if (!courseCardOpen[classId]) {
         courseCardOpen[classId] = new Set(courseCardDefaultOpenIds(sessions, {
-          courseStatus,
+          course,
           now: Date.now(),
           saved: readSavedCourseCards(classId),
           createdId,
@@ -2585,7 +2588,7 @@
         box.innerHTML = '<p class="hint">尚無課堂，用上面的表單新增第一堂。</p>';
         return;
       }
-      box.innerHTML = sessions.map((session) => courseCardHtml(classId, session, courseStatus, open.has(session.id))).join('');
+      box.innerHTML = sessions.map((session) => courseCardHtml(classId, session, course, open.has(session.id))).join('');
       if (courseUsageCache[classId]) applyCourseUsage(classId, courseUsageCache[classId]);
       ensureCourseCardTimer();
     }
@@ -2600,7 +2603,7 @@
       const card = document.getElementById(`course-card-${sessionId}`);
       if (!session || !card) return;
       const course = teacherClasses.find(c => c.id === classId);
-      card.outerHTML = courseCardHtml(classId, session, course?.status || 'active', opening);
+      card.outerHTML = courseCardHtml(classId, session, course, opening);
       if (courseUsageCache[classId]) applyCourseUsage(classId, courseUsageCache[classId]);
       if (opening) loadCourseActivity(classId, [sessionId]).catch(() => {});
     }
@@ -2766,10 +2769,10 @@
       const open = courseCardOpen[course.id] || new Set();
       const now = Date.now();
       const focusedTag = document.activeElement?.tagName || null;
-      refreshCourseCardStatusTags(course.id, course.status);
+      refreshCourseCardStatusTags(course.id, course);
       const due = (courseCardSessions[course.id] || []).filter((session) => shouldAutoRefreshCourseCard({
         open: open.has(session.id),
-        inProgress: sessionInProgressAt(session, course.status, now),
+        inProgress: sessionInProgressAt(session, course, now),
         focusedTag,
       }));
       if (!due.length) return;
@@ -5474,7 +5477,7 @@ snippets:
           host,
           allowOwnerActions: false,
           showRedemptions: true,
-          courseStatus: course?.status || 'active',
+          course,
         });
       } catch (err) {
         host.innerHTML = `<p class="hint">${escapeHtml(String(err.message || err))}</p>`;

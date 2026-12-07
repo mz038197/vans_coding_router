@@ -994,7 +994,7 @@ def test_a_fresh_database_has_exactly_the_snapshot_columns(tmp_path):
     assert columns == SHARED_TABLE_COLUMNS
 
 
-def test_class_session_windows_of_many_classes_in_one_call(tmp_path):
+def test_class_sessions_of_many_classes_in_one_call(tmp_path):
     settings = RouterSettings(
         database=DatabaseSettings(path=str(tmp_path / "router.db"), archive_dir=str(tmp_path / "archive")),
     )
@@ -1007,10 +1007,10 @@ def test_class_session_windows_of_many_classes_in_one_call(tmp_path):
     b = repo.create_class_session(second["id"], teacher["id"], "Week 1")
     repo.create_class_session(other["id"], teacher["id"], "Week 1")
 
-    windows = repo.list_class_session_windows([first["id"], second["id"]])
+    sessions = sorted(repo.list_class_sessions_of_classes([first["id"], second["id"]]), key=lambda row: row["id"])
 
-    assert windows == [
+    assert sessions == [
         {"id": a["id"], "class_id": first["id"], "name": "Week 1", "session_at": a["session_at"], "expires_at": a["expires_at"]},
         {"id": b["id"], "class_id": second["id"], "name": "Week 1", "session_at": b["session_at"], "expires_at": b["expires_at"]},
     ]
-    assert repo.list_class_session_windows([]) == []
+    assert repo.list_class_sessions_of_classes([]) == []
