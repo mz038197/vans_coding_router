@@ -794,6 +794,13 @@
       return !isSessionExpired(session.expires_at);
     }
 
+    // One status for a Class Session's tag: 'in_progress' by the router's rule (ADR 0101),
+    // 'upcoming' (未開始) while not in progress and not yet ended, else 'ended'.
+    function sessionStatusAt(session, courseStatus, now) {
+      if (sessionInProgressAt(session, courseStatus, now)) return 'in_progress';
+      return isSessionActive(session, courseStatus) ? 'upcoming' : 'ended';
+    }
+
     function isoToDatetimeLocalValue(iso) {
       if (!iso) return '';
       const date = new Date(iso);
@@ -809,10 +816,15 @@
     // A Class Session's status tag, which is also its end / reopen control. The admin list's
     // inspector and the 我的課程 card summary both render it, so they always agree.
     function sessionStatusCell(classId, session, courseStatus) {
-      const active = isSessionActive(session, courseStatus);
-      const upcoming = active && isSessionUpcoming(session.session_at);
-      const label = upcoming ? '未開始' : active ? '進行中' : '已結束';
-      const cls = upcoming ? 'tag-upcoming' : active ? 'tag-active' : 'tag-ended';
+      // 進行中 is the router's rule (ADR 0101), the one /internal/teacher-classes uses.
+      // The label and the CSS class both come from one status, so they cannot disagree.
+      const status = sessionStatusAt(session, courseStatus, Date.now());
+      const { label, cls } = {
+        in_progress: { label: '進行中', cls: 'tag-active' },
+        upcoming: { label: '未開始', cls: 'tag-upcoming' },
+        ended: { label: '已結束', cls: 'tag-ended' },
+      }[status];
+      const active = status !== 'ended';
       const marker = `data-session-status="${session.id}"`;
       if (courseStatus === 'ended') {
         return `<span class="tag ${cls}" ${marker}>${label}</span>`;
@@ -2393,13 +2405,18 @@
     let courseUsageCache = {};        // classId -> items[] from GET /teacher/classes/{id}/usage
     let courseCardTimer = null;
 
-    // Started (session_at reached or unset), not expired, and the course not ended.
+    // Started (session_at reached), not expired, and the course not ended. Every sitting has a
+    // session_at (ADR 0091), so one without it is not in progress. A time that does not parse
+    // fails closed. Same rule as src/domain/class_session_in_progress.py (ADR 0101).
     function sessionInProgressAt(session, courseStatus, now) {
       if (courseStatus === 'ended') return false;
-      const startAt = session.session_at ? Date.parse(session.session_at) : NaN;
-      if (Number.isFinite(startAt) && startAt > now) return false;
-      const expiresAt = session.expires_at ? Date.parse(session.expires_at) : NaN;
-      if (Number.isFinite(expiresAt) && expiresAt <= now) return false;
+      if (!session.session_at) return false;
+      const startAt = Date.parse(session.session_at);
+      if (!Number.isFinite(startAt) || startAt > now) return false;
+      if (session.expires_at) {
+        const expiresAt = Date.parse(session.expires_at);
+        if (!Number.isFinite(expiresAt) || expiresAt <= now) return false;
+      }
       return true;
     }
 

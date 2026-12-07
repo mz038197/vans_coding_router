@@ -217,7 +217,7 @@ A separately deployed service registered with this router that accepts `vcr_sk_`
 _Avoid_: shared DB auth, a shared auth package, downstream app, both MCP services as the name of the set, calling vans-mcp-server Remote MCP
 
 **Service Credential**:
-The secret one Partner Service presents to call the Key Check or Teacher Classes. Each Partner Service has its own. It is not a Classroom API Key or a Personal API Key and grants no `/v1` call.
+The secret one Partner Service presents to call the Key Check, Teacher Classes, or Class Session Status. Each Partner Service has its own. It is not a Classroom API Key or a Personal API Key and grants no `/v1` call.
 _Avoid_: one secret shared by every Partner Service, a student bearer, a public read, a database connection string
 
 **Key Check**:
@@ -225,8 +225,16 @@ A Partner Service's question to this router about one Classroom API Key or one P
 _Avoid_: legacy-key check, auth API, 驗證中心, an answer with an email, a Google subject, or the key id, identity decided by Display Name
 
 **Teacher Classes**:
-A Partner Service's question to this router about one user id: which Classes that user may manage. It is answered the way the Key Check answers a Personal API Key (whether the user is an admin, and the Classes by id and name) when the user is active and holds the teacher or admin role in the role table; otherwise it is refused as not a teacher. A teacher surface that signed in with `openid teacher` asks this instead of holding the teacher's key.
-_Avoid_: class roster, a teacher's key held by a Partner Service, standing from `users.role`
+A Partner Service's question to this router about one user id: which Classes in progress that user may manage. It is answered when the user is active and holds the teacher or admin role in the role table; otherwise it is refused as not a teacher. The answer says whether the user is an admin and lists the Classes in progress by id and name: every such Class for an admin, the Classes the user owns otherwise. Each Class lists its Class Sessions in progress by id and name. A teacher surface that signed in with `openid teacher` asks this instead of holding the teacher's key.
+_Avoid_: class roster, a teacher's key held by a Partner Service, standing from `users.role`, ended Classes in the answer, a Partner Service deciding 進行中 itself
+
+**Class Session Status**:
+A Partner Service's question to this router about one Class Session id: whether that Class Session is in progress now. A Class Session in progress is answered with its Class id. Any other Class Session, and an id that does not exist, gets the same "not in progress" answer with no Class id. It uses the In Progress rule, not the Key Check rule, so it agrees with Teacher Classes.
+_Avoid_: telling an unknown id from an ended one, the Key Check verdict, a Partner Service deciding 進行中 itself
+
+**In Progress** (Portal: 進行中):
+A Class is in progress while its status is not ended. A Class Session is in progress while its Class is in progress and now lies between its start time and its end time. A sitting before its start (未開始) is not in progress. One rule decides it for the Portal tag, Teacher Classes, and Class Session Status.
+_Avoid_: counting 未開始 as in progress, a second copy of the rule
 
 **Display Name**:
 The name the router shows for a user: the Classroom Nickname for a nickname student, the Google name for a Google user. A Partner Service may store it beside the integer id for display only.

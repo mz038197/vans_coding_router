@@ -122,15 +122,17 @@ test("in progress means started, not expired, and the course not ended", () => {
   assert.equal(sessionInProgressAt(tomorrow, "active", NOW), false);
   assert.equal(sessionInProgressAt(lastWeek, "active", NOW), false);
   assert.equal(sessionInProgressAt(live, "ended", NOW), false);
-  assert.equal(sessionInProgressAt({ id: 1, session_at: null, expires_at: null }, "active", NOW), true);
+  assert.equal(sessionInProgressAt({ id: 1, session_at: null, expires_at: null }, "active", NOW), false);
 });
 
 // The card summary row: its status tag and how a click on it decides whether to toggle.
 function loadSummaryRow() {
   const names = [
+    "sessionInProgressAt",
     "isSessionExpired",
     "isSessionUpcoming",
     "isSessionActive",
+    "sessionStatusAt",
     "sessionStatusCell",
     "onCourseCardSummaryClick",
   ];

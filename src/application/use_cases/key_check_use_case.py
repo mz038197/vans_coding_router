@@ -9,10 +9,11 @@ which Classes that user may manage, answered as the Personal API Key answer name
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from src.domain.class_session_in_progress import class_in_progress, class_session_in_progress
 from src.domain.entities.auth import AuthContext
 from src.domain.errors import ApiKeyExpiredError, ApiKeyNotStartedError, AuthenticationError
 from src.domain.ports.router_repository import RouterRepositoryPort
@@ -51,6 +52,11 @@ def _display_name(context: AuthContext) -> str:
     # The holder's `users.name`: the Classroom Nickname for a nickname student, the
     # Google name otherwise (ADR 0095). Never the email.
     return context.name or ""
+
+
+def _class_entry(row: Mapping[str, Any]) -> dict[str, Any]:
+    # A Class as Partner Services see it: its id and name.
+    return {"id": int(row["id"]), "name": str(row["name"])}
 
 
 class KeyCheckUseCase:
@@ -99,17 +105,54 @@ class KeyCheckUseCase:
             "accepted": True,
             "user_id": user_id,
             "is_admin": is_admin,
-            "classes": self._managed_classes(user_id, is_admin),
+            "classes": self._classes_in_progress(user_id, is_admin),
         }
+
+    def class_session_status(self, class_session_id: int) -> dict[str, Any]:
+        """Whether one Class Session is in progress, by the one rule (ADR 0101, 0102).
+
+        A Class Session that does not exist gets the same answer as one not in progress,
+        so the answer does not tell whether the id exists.
+        """
+        session = self.api_key_repo.get_class_session(class_session_id)
+        klass = self.api_key_repo.get_class(int(session["class_id"])) if session is not None else None
+        if klass is None or not class_session_in_progress(klass.get("status"), session, self.clock()):
+            return {"in_progress": False, "class_session_id": class_session_id}
+        return {"in_progress": True, "class_session_id": class_session_id, "class_id": int(klass["id"])}
+
+    def _classes_in_progress(self, user_id: int, is_admin: bool) -> list[dict[str, Any]]:
+        # Only Classes in progress, each with only its Class Sessions in progress (ADR 0101).
+        # An admin gets every such Class; anyone else the ones they own.
+        now = self.clock()
+        classes = []
+        for row in self._manageable_class_rows(user_id, is_admin):
+            if not class_in_progress(row.get("status")):
+                continue
+            sessions = self.api_key_repo.list_class_sessions(int(row["id"]))
+            classes.append(
+                {
+                    **_class_entry(row),
+                    "class_sessions": sorted(
+                        (
+                            {"id": int(session["id"]), "name": str(session.get("name") or "")}
+                            for session in sessions
+                            if class_session_in_progress(row.get("status"), session, now)
+                        ),
+                        key=lambda item: item["id"],
+                    ),
+                }
+            )
+        return classes
 
     def _managed_classes(self, user_id: int, is_admin: bool) -> list[dict[str, Any]]:
         # An admin may manage every Class, ended ones included; anyone else the
         # Classes they own (ADR 0083). Each Class carries only its id and name.
+        return [_class_entry(row) for row in self._manageable_class_rows(user_id, is_admin)]
+
+    def _manageable_class_rows(self, user_id: int, is_admin: bool) -> list[dict[str, Any]]:
+        # The Class rows the holder may manage, by id: all for an admin, else the owned ones.
         rows = self.api_key_repo.list_classes(teacher_id=None if is_admin else user_id)
-        return sorted(
-            ({"id": int(row["id"]), "name": str(row["name"])} for row in rows),
-            key=lambda item: item["id"],
-        )
+        return sorted(rows, key=lambda item: int(item["id"]))
 
     def _personal_answer(self, context: AuthContext) -> dict[str, Any]:
         # `is_admin` comes from the role table, never `users.role` (ADR 0078): a user

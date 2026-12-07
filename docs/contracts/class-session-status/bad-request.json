@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "invalid_class_session_status_body",
+    "message": "The body must be a JSON object with an integer \"class_session_id\"."
+  }
+}

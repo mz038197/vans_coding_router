@@ -1062,6 +1062,14 @@ class RouterRepositoryBase(ABC):
             ).fetchall()
             return [self._public_class_session(row) for row in rows]
 
+    def get_class_session(self, session_id: int) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                self._sql("SELECT * FROM class_sessions WHERE id = ?"),
+                (session_id,),
+            ).fetchone()
+            return self._public_class_session(row) if row else None
+
     @staticmethod
     def _public_class_session(row: Any) -> dict[str, Any]:
         data = dict(row)

@@ -3,7 +3,17 @@
   "user_id": 42,
   "is_admin": false,
   "classes": [
-    {"id": 56, "name": "週一 程式設計"},
-    {"id": 57, "name": "週三 進階班"}
+    {
+      "id": 56,
+      "name": "週一 程式設計",
+      "class_sessions": [
+        {"id": 301, "name": "第 5 堂"}
+      ]
+    },
+    {
+      "id": 57,
+      "name": "週三 進階班",
+      "class_sessions": []
+    }
   ]
 }
