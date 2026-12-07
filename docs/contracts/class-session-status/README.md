@@ -15,11 +15,12 @@ Request: `POST {ROUTER_URL}/internal/class-session-status`
 - 401 `unauthorized.json`: the Service Credential is missing or wrong, the same answer Teacher
   Classes and the Key Check give.
 
-In progress uses the one rule of ADR 0101: the Class status is not `ended`, and now is at or after
-the Class Session's `session_at` and before its `expires_at`. Teacher Classes lists a Class Session
-in `class_sessions` exactly when this endpoint answers `in_progress: true` for it.
+In progress uses the one rule of ADR 0101 and ADR 0103: the Class status is not `ended`, the Class
+`ends_at`, if it has one, has not passed, and now is at or after the Class Session's `session_at`
+and before its `expires_at`. Teacher Classes lists a Class Session in `class_sessions` exactly when
+this endpoint answers `in_progress: true` for it.
 
-This is not the Key Check rule. The Key Check also refuses a key when its Class has passed its own
-end. A Partner Service that needs the key verdict asks the Key Check.
+This is not the Key Check verdict. The Key Check uses the same Class rule, but it also looks at the
+key and its user. A Partner Service that needs the key verdict asks the Key Check.
 
 The call is not counted by the Key Check rate limit. The answer carries no name, no email, and no key.

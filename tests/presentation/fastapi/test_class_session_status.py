@@ -112,6 +112,23 @@ def test_a_class_session_in_its_window_is_answered_no_when_its_class_has_ended(t
     }
 
 
+def test_a_class_session_in_its_window_is_answered_no_after_its_class_end_date(tmp_path):
+    client, repo = _client(tmp_path)
+    klass = _class(repo)
+    live = _sitting(repo, klass, -1, 1)
+    with repo._connect() as conn:
+        conn.execute(
+            "UPDATE classes SET ends_at = ? WHERE id = ?",
+            ((NOW - timedelta(minutes=1)).isoformat(), klass["id"]),
+        )
+
+    assert repo.get_class(klass["id"])["status"] == "active"
+    assert _ask(client, {"class_session_id": live["id"]}).json() == {
+        "in_progress": False,
+        "class_session_id": live["id"],
+    }
+
+
 def test_an_unknown_class_session_gets_the_same_answer_as_one_not_in_progress(tmp_path):
     client, repo = _client(tmp_path)
     over = _sitting(repo, _class(repo), -3, -1)

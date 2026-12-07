@@ -2407,9 +2407,14 @@
 
     // Started (session_at reached), not expired, and the course not ended. Every sitting has a
     // session_at (ADR 0091), so one without it is not in progress. A time that does not parse
-    // fails closed. Same rule as src/domain/class_session_in_progress.py (ADR 0101).
-    function sessionInProgressAt(session, courseStatus, now) {
+    // fails closed. The course has ended at its ends_at, if it has one (ADR 0103).
+    // Same rule as src/domain/class_session_in_progress.py (ADR 0101).
+    function sessionInProgressAt(session, courseStatus, now, courseEndsAt = null) {
       if (courseStatus === 'ended') return false;
+      if (courseEndsAt) {
+        const endsAt = Date.parse(courseEndsAt);
+        if (!Number.isFinite(endsAt) || endsAt <= now) return false;
+      }
       if (!session.session_at) return false;
       const startAt = Date.parse(session.session_at);
       if (!Number.isFinite(startAt) || startAt > now) return false;

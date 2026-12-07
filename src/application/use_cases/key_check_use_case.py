@@ -116,7 +116,7 @@ class KeyCheckUseCase:
         """
         session = self.api_key_repo.get_class_session(class_session_id)
         klass = self.api_key_repo.get_class(int(session["class_id"])) if session is not None else None
-        if klass is None or not class_session_in_progress(klass.get("status"), session, self.clock()):
+        if klass is None or not class_session_in_progress(klass, session, self.clock()):
             return {"in_progress": False, "class_session_id": class_session_id}
         return {"in_progress": True, "class_session_id": class_session_id, "class_id": int(klass["id"])}
 
@@ -126,7 +126,7 @@ class KeyCheckUseCase:
         now = self.clock()
         classes = []
         for row in self._manageable_class_rows(user_id, is_admin):
-            if not class_in_progress(row.get("status")):
+            if not class_in_progress(row, now):
                 continue
             sessions = self.api_key_repo.list_class_sessions(int(row["id"]))
             classes.append(
@@ -136,7 +136,7 @@ class KeyCheckUseCase:
                         (
                             {"id": int(session["id"]), "name": str(session.get("name") or "")}
                             for session in sessions
-                            if class_session_in_progress(row.get("status"), session, now)
+                            if class_session_in_progress(row, session, now)
                         ),
                         key=lambda item: item["id"],
                     ),

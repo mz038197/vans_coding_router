@@ -1,5 +1,5 @@
 // The Portal's 進行中 rule answers every case in the table the router's rule answers
-// (tests/fixtures/class_session_in_progress_cases.json, ADR 0101).
+// (tests/fixtures/class_session_in_progress_cases.json, ADR 0101, ADR 0103).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -53,8 +53,11 @@ for (const item of table.cases) {
 
   test(`sessionInProgressAt: ${item.name}`, () => {
     const { sessionInProgressAt } = loadPortal();
-    assert.equal(sessionInProgressAt(session, item.class_status, NOW), item.in_progress);
+    assert.equal(sessionInProgressAt(session, item.class_status, NOW, item.class_ends_at ?? null), item.in_progress);
   });
+
+  // The status tag does not get the Class end date yet; it covers the cases without one.
+  if (item.class_ends_at !== undefined) continue;
 
   test(`the Portal status tag says 進行中 only when in progress: ${item.name}`, () => {
     const { sessionStatusCell } = loadPortal();

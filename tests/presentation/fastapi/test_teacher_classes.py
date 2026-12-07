@@ -156,6 +156,37 @@ def test_a_live_class_session_of_an_ended_class_does_not_appear(tmp_path):
     assert answer["classes"] == [{"id": classes[1]["id"], "name": "Wed PM", "class_sessions": []}]
 
 
+def test_a_class_past_its_end_date_does_not_appear_while_its_status_is_still_active(tmp_path):
+    client, repo = _client(tmp_path)
+    teacher, classes = _teacher_with_classes(repo)
+    _sitting(repo, classes[0], "Today", -1, 1)
+    _pass_end_date(repo, classes[0], (datetime.now(UTC) - timedelta(minutes=1)).isoformat())
+
+    answer = _ask(client, {"user_id": teacher["id"]}).json()
+
+    assert repo.get_class(classes[0]["id"])["status"] == "active"
+    assert answer["classes"] == [{"id": classes[1]["id"], "name": "Wed PM", "class_sessions": []}]
+
+
+def test_a_class_before_its_end_date_still_appears(tmp_path):
+    client, repo = _client(tmp_path)
+    teacher, classes = _teacher_with_classes(repo, names=("Mon AM",))
+    live = _sitting(repo, classes[0], "Today", -1, 1)
+    _pass_end_date(repo, classes[0], (datetime.now(UTC) + timedelta(days=1)).isoformat())
+
+    answer = _ask(client, {"user_id": teacher["id"]}).json()
+
+    assert answer["classes"] == [
+        {"id": classes[0]["id"], "name": "Mon AM", "class_sessions": [{"id": live["id"], "name": "Today"}]}
+    ]
+
+
+def _pass_end_date(repo, klass, ends_at):
+    """The Class end date passes while its status stays active (ADR 0103)."""
+    with repo._connect() as conn:
+        conn.execute("UPDATE classes SET ends_at = ? WHERE id = ?", (ends_at, klass["id"]))
+
+
 def test_teacher_who_owns_no_class_is_accepted_with_no_classes(tmp_path):
     client, repo = _client(tmp_path)
     teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")

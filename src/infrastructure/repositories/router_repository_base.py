@@ -17,6 +17,7 @@ from src.domain.decision_model import (
 )
 from src.domain.auto_tier import TierSelection, without_auto_tiers
 from src.domain.model_shelf import student_side_document, shelf_model_ids
+from src.domain.class_session_in_progress import class_in_progress
 from src.domain.classroom_model_choice import (
     AUTOMATIC_MODELS,
     CLASSROOM_MODEL_CHOICE_UNCHANGED,
@@ -813,7 +814,6 @@ class RouterRepositoryBase(ABC):
                 return None, "invalid" if row["session_id"] is None else "disabled"
             expires_at = parse_dt(row["expires_at"])
             session_expires_at = parse_dt(row["session_expires_at"])
-            class_ends_at = parse_dt(row["class_ends_at"])
             if expires_at and now >= expires_at:
                 return None, "expired"
             # Session lifecycle is expires_at (status is a derived/legacy field).
@@ -822,8 +822,11 @@ class RouterRepositoryBase(ABC):
             session_starts_at = parse_dt(row["session_starts_at"])
             if row["session_id"] and session_starts_at and now < session_starts_at:
                 return None, "not_started"
+            # The Class part follows the one Class rule (ADR 0103). A key whose
+            # Class Session or Class row is gone has no Class in progress.
             if row["session_id"] and (
-                row["class_status"] != "active" or (class_ends_at and now >= class_ends_at)
+                row["class_status"] is None
+                or not class_in_progress({"status": row["class_status"], "ends_at": row["class_ends_at"]}, now)
             ):
                 return None, "expired"
             last_used_at = parse_dt(row["last_used_at"])
