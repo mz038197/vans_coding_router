@@ -4,6 +4,9 @@ A Class is in progress while its status is not `ended`. A Class Session is in pr
 while its Class is in progress and `now` lies in its window: at or after `session_at`,
 before `expires_at`. 未開始 (before `session_at`) is not in progress.
 
+Every sitting has a `session_at` (ADR 0091), so a row without one is not in progress.
+A time that does not parse fails closed: the sitting is not in progress.
+
 The Portal's 進行中 tag (`sessionInProgressAt` in portal.html) answers the same way;
 tests/fixtures/class_session_in_progress_cases.json holds the cases both must agree on.
 """
@@ -16,15 +19,13 @@ from typing import Any
 
 
 def _instant(value: Any) -> datetime | None:
+    """None when the value is missing. Raises ValueError when it does not parse."""
     if value is None or value == "":
         return None
     if isinstance(value, datetime):
         parsed = value
     else:
-        try:
-            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        except ValueError:
-            return None
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
     return parsed
@@ -41,10 +42,13 @@ def class_session_in_progress(
 ) -> bool:
     if not class_in_progress(class_status):
         return False
-    starts = _instant(session.get("session_at"))
-    if starts is not None and now < starts:
+    try:
+        starts = _instant(session.get("session_at"))
+        ends = _instant(session.get("expires_at"))
+    except ValueError:
         return False
-    ends = _instant(session.get("expires_at"))
+    if starts is None or now < starts:
+        return False
     if ends is not None and now >= ends:
         return False
     return True

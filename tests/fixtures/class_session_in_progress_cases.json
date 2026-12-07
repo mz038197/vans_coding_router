@@ -7,6 +7,8 @@
     {"name": "ends exactly now", "class_status": "active", "session_at": "2026-11-05T09:00:00Z", "expires_at": "2026-11-05T10:00:00Z", "in_progress": false},
     {"name": "ended earlier", "class_status": "active", "session_at": "2026-10-29T09:00:00Z", "expires_at": "2026-10-29T11:00:00Z", "in_progress": false},
     {"name": "inside its window but the Class has ended", "class_status": "ended", "session_at": "2026-11-05T09:00:00Z", "expires_at": "2026-11-05T11:00:00Z", "in_progress": false},
-    {"name": "legacy row with no session_at", "class_status": "active", "session_at": null, "expires_at": "2026-11-05T11:00:00Z", "in_progress": true}
+    {"name": "no session_at (ADR 0091: every sitting has a start)", "class_status": "active", "session_at": null, "expires_at": "2026-11-05T11:00:00Z", "in_progress": false},
+    {"name": "unparseable session_at fails closed", "class_status": "active", "session_at": "not-a-time", "expires_at": "2026-11-05T11:00:00Z", "in_progress": false},
+    {"name": "unparseable expires_at fails closed", "class_status": "active", "session_at": "2026-11-05T09:00:00Z", "expires_at": "not-a-time", "in_progress": false}
   ]
 }
