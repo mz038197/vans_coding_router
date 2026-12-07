@@ -225,7 +225,7 @@ A Partner Service's question to this router about one Classroom API Key or one P
 _Avoid_: legacy-key check, auth API, 驗證中心, an answer with an email, a Google subject, or the key id, identity decided by Display Name
 
 **Teacher Classes**:
-A Partner Service's question to this router about one user id: which Classes in progress that user may manage. It is answered when the user is active and holds the teacher or admin role in the role table; otherwise it is refused as not a teacher. The answer says whether the user is an admin and lists the Classes in progress by id and name: every such Class for an admin, the Classes the user owns otherwise. Each Class lists its Class Sessions in progress by id and name. A teacher surface that signed in with `openid teacher` asks this instead of holding the teacher's key.
+A Partner Service's question to this router about one user id: which Classes in progress that user may manage. It is answered when the user is active and holds the teacher or admin role in the role table; otherwise it is refused as not a teacher. The answer says whether the user is an admin and lists the Classes in progress by id and name: every such Class for an admin, the Classes the user owns otherwise. Each Class lists all its Class Sessions by id, name, start time, and status: 未開始, in progress, or ended, by the In Progress rule. A teacher surface that signed in with `openid teacher` asks this instead of holding the teacher's key.
 _Avoid_: class roster, a teacher's key held by a Partner Service, standing from `users.role`, ended Classes in the answer, a Partner Service deciding 進行中 itself
 
 **Class Session Status**:
@@ -233,8 +233,8 @@ A Partner Service's question to this router about one Class Session id: whether 
 _Avoid_: telling an unknown id from an ended one, the Key Check verdict, a Partner Service deciding 進行中 itself
 
 **In Progress** (Portal: 進行中):
-A Class is in progress while its status is not ended. A Class Session is in progress while its Class is in progress and now lies between its start time and its end time. A sitting before its start (未開始) is not in progress. One rule decides it for the Portal tag, Teacher Classes, and Class Session Status.
-_Avoid_: counting 未開始 as in progress, a second copy of the rule
+A Class is in progress while its status is not ended and its end date, if it has one, has not passed. A Class Session is in progress while its Class is in progress and now lies between its start time and its end time. A sitting before its start (未開始) is not in progress. One rule decides it for the Portal tag, Teacher Classes, and Class Session Status.
+_Avoid_: counting 未開始 as in progress, a Class in progress after its end date, a second copy of the rule
 
 **Display Name**:
 The name the router shows for a user: the Classroom Nickname for a nickname student, the Google name for a Google user. A Partner Service may store it beside the integer id for display only.
