@@ -57,7 +57,13 @@ for (const item of table.cases) {
   });
 
   // The status tag does not get the Class end date yet; it covers the cases without one.
+  // Teacher Classes lists only Classes in progress, so there the end date has not passed.
   if (item.class_ends_at !== undefined) continue;
+
+  test(`sessionStatusAt gives the status the router gives (ADR 0104): ${item.name}`, () => {
+    const { sessionStatusAt } = loadPortal();
+    assert.equal(sessionStatusAt(session, item.class_status, NOW), item.status);
+  });
 
   test(`the Portal status tag says 進行中 only when in progress: ${item.name}`, () => {
     const { sessionStatusCell } = loadPortal();

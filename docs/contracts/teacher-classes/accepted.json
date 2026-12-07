@@ -7,7 +7,9 @@
       "id": 56,
       "name": "週一 程式設計",
       "class_sessions": [
-        {"id": 301, "name": "第 5 堂"}
+        {"id": 299, "name": "第 4 堂", "session_at": "2026-11-30T01:00:00+00:00", "status": "ended"},
+        {"id": 301, "name": "第 5 堂", "session_at": "2026-12-07T01:00:00+00:00", "status": "in_progress"},
+        {"id": 300, "name": "第 6 堂", "session_at": "2026-12-14T01:00:00+00:00", "status": "upcoming"}
       ]
     },
     {

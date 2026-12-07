@@ -9,6 +9,9 @@ before `expires_at`. 未開始 (before `session_at`) is not in progress.
 Every sitting has a `session_at` (ADR 0091), so a row without one is not in progress.
 A time that does not parse fails closed: the sitting is not in progress.
 
+`class_session_status` gives the three-way status Teacher Classes lists (ADR 0104), the
+same as the Portal tag (`sessionStatusAt` in portal.html).
+
 The Portal's 進行中 tag (`sessionInProgressAt` in portal.html) answers the same way;
 tests/fixtures/class_session_in_progress_cases.json holds the cases both must agree on.
 """
@@ -61,3 +64,28 @@ def class_session_in_progress(
     if ends is not None and now >= ends:
         return False
     return True
+
+
+def class_session_status(
+    klass: Mapping[str, Any],
+    session: Mapping[str, Any],
+    now: datetime,
+) -> str:
+    """`in_progress`, `upcoming` (未開始), or `ended` (ADR 0104).
+
+    The same rule as the Portal tag (`sessionStatusAt` in portal.html): `in_progress` by the
+    In Progress rule; else `upcoming` while the Class is in progress and the sitting has not
+    reached its `expires_at`; else `ended`. An `expires_at` that does not parse does not end
+    the sitting, as in the Portal.
+    """
+    if class_session_in_progress(klass, session, now):
+        return "in_progress"
+    if not class_in_progress(klass, now):
+        return "ended"
+    try:
+        ends = _instant(session.get("expires_at"))
+    except ValueError:
+        ends = None
+    if ends is not None and now >= ends:
+        return "ended"
+    return "upcoming"

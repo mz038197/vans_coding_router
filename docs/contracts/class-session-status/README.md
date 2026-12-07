@@ -17,7 +17,7 @@ Request: `POST {ROUTER_URL}/internal/class-session-status`
 
 In progress uses the one rule of ADR 0101 and ADR 0103: the Class status is not `ended`, the Class
 `ends_at`, if it has one, has not passed, and now is at or after the Class Session's `session_at`
-and before its `expires_at`. Teacher Classes lists a Class Session in `class_sessions` exactly when
+and before its `expires_at`. Teacher Classes gives a Class Session `status: "in_progress"` exactly when
 this endpoint answers `in_progress: true` for it.
 
 This is not the Key Check verdict. The Key Check uses the same Class rule, but it also looks at the

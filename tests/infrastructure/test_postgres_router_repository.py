@@ -423,3 +423,22 @@ def test_postgres_get_class_session_finds_a_sitting_by_id_alone(postgres_repo):
     assert found["class_id"] == klass["id"]
     assert found["expires_at"] == session["expires_at"]
     assert repo.get_class_session(session["id"] + 1000) is None
+
+
+def test_postgres_class_session_windows_of_many_classes_in_one_call(postgres_repo):
+    repo = postgres_repo
+    teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")
+    first = repo.create_class(teacher["id"], "AI", None)
+    second = repo.create_class(teacher["id"], "ML", None)
+    other = repo.create_class(teacher["id"], "Not asked", None)
+    a = repo.create_class_session(first["id"], teacher["id"], "Week 1")
+    b = repo.create_class_session(second["id"], teacher["id"], "Week 1")
+    repo.create_class_session(other["id"], teacher["id"], "Week 1")
+
+    windows = repo.list_class_session_windows([first["id"], second["id"]])
+
+    assert windows == [
+        {"id": a["id"], "class_id": first["id"], "name": "Week 1", "session_at": a["session_at"], "expires_at": a["expires_at"]},
+        {"id": b["id"], "class_id": second["id"], "name": "Week 1", "session_at": b["session_at"], "expires_at": b["expires_at"]},
+    ]
+    assert repo.list_class_session_windows([]) == []

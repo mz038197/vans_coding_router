@@ -13,7 +13,11 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from src.domain.class_session_in_progress import class_in_progress, class_session_in_progress
+from src.domain.class_session_in_progress import (
+    class_in_progress,
+    class_session_in_progress,
+    class_session_status,
+)
 from src.domain.entities.auth import AuthContext
 from src.domain.errors import ApiKeyExpiredError, ApiKeyNotStartedError, AuthenticationError
 from src.domain.ports.router_repository import RouterRepositoryPort
@@ -52,6 +56,17 @@ def _display_name(context: AuthContext) -> str:
     # The holder's `users.name`: the Classroom Nickname for a nickname student, the
     # Google name otherwise (ADR 0095). Never the email.
     return context.name or ""
+
+
+def _start_order(session: Mapping[str, Any]) -> tuple[datetime, int]:
+    # By `session_at`, then id. A start that is missing or does not parse goes first.
+    try:
+        start = datetime.fromisoformat(str(session.get("session_at")).replace("Z", "+00:00"))
+    except ValueError:
+        start = datetime.min
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=UTC)
+    return start, int(session["id"])
 
 
 def _class_entry(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -121,28 +136,29 @@ class KeyCheckUseCase:
         return {"in_progress": True, "class_session_id": class_session_id, "class_id": int(klass["id"])}
 
     def _classes_in_progress(self, user_id: int, is_admin: bool) -> list[dict[str, Any]]:
-        # Only Classes in progress, each with only its Class Sessions in progress (ADR 0101).
-        # An admin gets every such Class; anyone else the ones they own.
+        # Only Classes in progress (ADR 0101, ADR 0103). An admin gets every such Class;
+        # anyone else the ones they own. Each lists every Class Session with its status,
+        # ordered by `session_at`; all of them come from one query (ADR 0104).
         now = self.clock()
-        classes = []
-        for row in self._manageable_class_rows(user_id, is_admin):
-            if not class_in_progress(row, now):
-                continue
-            sessions = self.api_key_repo.list_class_sessions(int(row["id"]))
-            classes.append(
-                {
-                    **_class_entry(row),
-                    "class_sessions": sorted(
-                        (
-                            {"id": int(session["id"]), "name": str(session.get("name") or "")}
-                            for session in sessions
-                            if class_session_in_progress(row, session, now)
-                        ),
-                        key=lambda item: item["id"],
-                    ),
-                }
-            )
-        return classes
+        rows = [row for row in self._manageable_class_rows(user_id, is_admin) if class_in_progress(row, now)]
+        sessions_by_class: dict[int, list[Mapping[str, Any]]] = {int(row["id"]): [] for row in rows}
+        for session in self.api_key_repo.list_class_session_windows(list(sessions_by_class)):
+            sessions_by_class[int(session["class_id"])].append(session)
+        return [
+            {
+                **_class_entry(row),
+                "class_sessions": [
+                    {
+                        "id": int(session["id"]),
+                        "name": str(session.get("name") or ""),
+                        "session_at": session.get("session_at"),
+                        "status": class_session_status(row, session, now),
+                    }
+                    for session in sorted(sessions_by_class[int(row["id"])], key=_start_order)
+                ],
+            }
+            for row in rows
+        ]
 
     def _managed_classes(self, user_id: int, is_admin: bool) -> list[dict[str, Any]]:
         # An admin may manage every Class, ended ones included; anyone else the

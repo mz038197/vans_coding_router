@@ -117,31 +117,74 @@ def _sitting(repo, klass, name, starts_in_hours, ends_in_hours):
     )
 
 
-def test_each_class_lists_only_its_class_sessions_in_progress(tmp_path):
+def _listed(sitting, status):
+    return {"id": sitting["id"], "name": sitting["name"], "session_at": sitting["session_at"], "status": status}
+
+
+def test_each_class_lists_every_class_session_with_its_status(tmp_path):
     client, repo = _client(tmp_path)
     teacher, classes = _teacher_with_classes(repo)
-    _sitting(repo, classes[0], "Last week", -170, -168)
+    last_week = _sitting(repo, classes[0], "Last week", -170, -168)
     live = _sitting(repo, classes[0], "Today", -1, 1)
-    _sitting(repo, classes[0], "Tomorrow", 23, 25)
+    tomorrow = _sitting(repo, classes[0], "Tomorrow", 23, 25)
     other_live = _sitting(repo, classes[1], "Lab", -0.5, 0.5)
 
     answer = _ask(client, {"user_id": teacher["id"]}).json()
 
     assert answer["classes"] == [
-        {"id": classes[0]["id"], "name": "Mon AM", "class_sessions": [{"id": live["id"], "name": "Today"}]},
-        {"id": classes[1]["id"], "name": "Wed PM", "class_sessions": [{"id": other_live["id"], "name": "Lab"}]},
+        {
+            "id": classes[0]["id"],
+            "name": "Mon AM",
+            "class_sessions": [
+                _listed(last_week, "ended"),
+                _listed(live, "in_progress"),
+                _listed(tomorrow, "upcoming"),
+            ],
+        },
+        {"id": classes[1]["id"], "name": "Wed PM", "class_sessions": [_listed(other_live, "in_progress")]},
     ]
 
 
-def test_a_class_with_no_class_session_in_progress_still_appears_with_an_empty_list(tmp_path):
+def test_class_sessions_are_ordered_by_start_time_not_by_id(tmp_path):
     client, repo = _client(tmp_path)
     teacher, classes = _teacher_with_classes(repo, names=("Mon AM",))
-    _sitting(repo, classes[0], "Upcoming", 1, 3)
-    _sitting(repo, classes[0], "Over", -3, -1)
+    third = _sitting(repo, classes[0], "第3堂", 48, 50)
+    second = _sitting(repo, classes[0], "第2堂", 24, 26)  # back-filled: a larger id, an earlier start
+    first = _sitting(repo, classes[0], "第1堂", -3, -1)
 
     answer = _ask(client, {"user_id": teacher["id"]}).json()
 
-    assert answer["classes"] == [{"id": classes[0]["id"], "name": "Mon AM", "class_sessions": []}]
+    assert answer["classes"][0]["class_sessions"] == [
+        _listed(first, "ended"),
+        _listed(second, "upcoming"),
+        _listed(third, "upcoming"),
+    ]
+
+
+def test_class_sessions_of_every_listed_class_come_from_one_query(tmp_path):
+    client, repo = _client(tmp_path)
+    teacher, classes = _teacher_with_classes(repo, names=("A", "B", "C", "D"))
+    for klass in classes:
+        _sitting(repo, klass, "Today", -1, 1)
+    calls = []
+    original = repo._connect
+
+    def counting_connect(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    repo._connect = counting_connect
+    _ask(client, {"user_id": teacher["id"]})
+    four_classes = len(calls)
+    calls.clear()
+    repo._connect = original
+    _teacher_with_classes(repo, names=("E", "F", "G", "H"), email=teacher["email"])
+    repo._connect = counting_connect
+
+    answer = _ask(client, {"user_id": teacher["id"]}).json()
+
+    assert len(answer["classes"]) == 8
+    assert len(calls) == four_classes
 
 
 def test_a_live_class_session_of_an_ended_class_does_not_appear(tmp_path):
@@ -177,7 +220,7 @@ def test_a_class_before_its_end_date_still_appears(tmp_path):
     answer = _ask(client, {"user_id": teacher["id"]}).json()
 
     assert answer["classes"] == [
-        {"id": classes[0]["id"], "name": "Mon AM", "class_sessions": [{"id": live["id"], "name": "Today"}]}
+        {"id": classes[0]["id"], "name": "Mon AM", "class_sessions": [_listed(live, "in_progress")]}
     ]
 
 
@@ -279,3 +322,14 @@ def test_accepted_answer_matches_the_contract_example(tmp_path):
     answer = _ask(client, {"user_id": teacher["id"]}).json()
 
     assert _shape(answer) == _shape(_example("accepted.json"))
+
+
+def test_the_contract_example_shows_each_status_ordered_by_start_time():
+    example = _example("accepted.json")
+    sessions = [item for klass in example["classes"] for item in klass["class_sessions"]]
+
+    assert {item["status"] for item in sessions} == {"upcoming", "in_progress", "ended"}
+    for klass in example["classes"]:
+        starts = [datetime.fromisoformat(item["session_at"]) for item in klass["class_sessions"]]
+        assert starts == sorted(starts)
+    assert [klass["class_sessions"] for klass in example["classes"] if not klass["class_sessions"]] == [[]]

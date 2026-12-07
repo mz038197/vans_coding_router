@@ -180,6 +180,11 @@ class RouterRepositoryPort(Protocol):
     def list_class_sessions(self, class_id: int) -> list[dict[str, Any]]:
         ...
 
+    def list_class_session_windows(self, class_ids: list[int]) -> list[dict[str, Any]]:
+        """`id`, `class_id`, `name`, `session_at`, `expires_at` of every Class Session of
+        these Classes, from one query (ADR 0104)."""
+        ...
+
     def get_class_session(self, session_id: int) -> dict[str, Any] | None:
         ...
 

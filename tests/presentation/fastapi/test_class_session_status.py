@@ -151,7 +151,7 @@ def test_the_answer_agrees_with_teacher_classes_for_the_same_class_session(tmp_p
         json={"user_id": klass["teacher_id"]},
         headers={"Authorization": f"Bearer {CREDENTIAL}"},
     ).json()
-    listed = {s["id"] for c in teacher_classes["classes"] for s in c["class_sessions"]}
+    listed = {s["id"] for c in teacher_classes["classes"] for s in c["class_sessions"] if s["status"] == "in_progress"}
 
     answered = {s["id"] for s in sittings if _ask(client, {"class_session_id": s["id"]}).json()["in_progress"]}
 
