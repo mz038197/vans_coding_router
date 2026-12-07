@@ -128,6 +128,7 @@ test("in progress means started, not expired, and the course not ended", () => {
 // The card summary row: its status tag and how a click on it decides whether to toggle.
 function loadSummaryRow() {
   const names = [
+    "sessionInProgressAt",
     "isSessionExpired",
     "isSessionUpcoming",
     "isSessionActive",
