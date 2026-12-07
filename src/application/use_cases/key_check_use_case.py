@@ -103,6 +103,18 @@ class KeyCheckUseCase:
             "classes": self._classes_in_progress(user_id, is_admin),
         }
 
+    def class_session_status(self, class_session_id: int) -> dict[str, Any]:
+        """Whether one Class Session is in progress, by the one rule (ADR 0101, 0102).
+
+        A Class Session that does not exist gets the same answer as one not in progress,
+        so the answer does not tell whether the id exists.
+        """
+        session = self.api_key_repo.get_class_session(class_session_id)
+        klass = self.api_key_repo.get_class(int(session["class_id"])) if session is not None else None
+        if klass is None or not class_session_in_progress(klass.get("status"), session, self.clock()):
+            return {"in_progress": False, "class_session_id": class_session_id}
+        return {"in_progress": True, "class_session_id": class_session_id, "class_id": int(klass["id"])}
+
     def _classes_in_progress(self, user_id: int, is_admin: bool) -> list[dict[str, Any]]:
         # Only Classes in progress, each with only its Class Sessions in progress (ADR 0101).
         # An admin gets every such Class; anyone else the ones they own.

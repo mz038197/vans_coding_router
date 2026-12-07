@@ -1,5 +1,6 @@
-"""`POST /internal/key-check` and `POST /internal/teacher-classes`, called by a Partner
-Service with its Service Credential (ADR 0076, 0077, 0094).
+"""`POST /internal/key-check`, `POST /internal/teacher-classes` and
+`POST /internal/class-session-status`, called by a Partner Service with its Service
+Credential (ADR 0076, 0077, 0094, 0102).
 
 The body is read by hand, not by a Pydantic model: FastAPI's default 422 repeats the
 input, and the input is the key.
@@ -41,6 +42,13 @@ TEACHER_CLASSES_BAD_REQUEST_BODY = {
     }
 }
 
+CLASS_SESSION_STATUS_BAD_REQUEST_BODY = {
+    "error": {
+        "code": "invalid_class_session_status_body",
+        "message": 'The body must be a JSON object with an integer "class_session_id".',
+    }
+}
+
 RATE_LIMITED_BODY = {
     "error": {
         "code": "key_check_rate_limited",
@@ -70,18 +78,18 @@ async def _api_key_from_body(request: Request) -> str | None:
     return api_key if isinstance(api_key, str) else None
 
 
-async def _user_id_from_body(request: Request) -> int | None:
-    """The integer `user_id` of the body, or None when the body cannot be read."""
+async def _integer_from_body(request: Request, field: str) -> int | None:
+    """The integer `field` of the body, or None when the body cannot be read."""
     try:
         body = json.loads(await request.body())
     except (ValueError, UnicodeDecodeError):
         return None
     if not isinstance(body, dict):
         return None
-    user_id = body.get("user_id")
-    if isinstance(user_id, bool) or not isinstance(user_id, int):
+    value = body.get(field)
+    if isinstance(value, bool) or not isinstance(value, int):
         return None
-    return user_id
+    return value
 
 
 def create_key_check_router(
@@ -115,9 +123,19 @@ def create_key_check_router(
         # Not counted by the Key Check rate limit: it names a user id, not a key to guess.
         if _partner_service(request, service_tokens) is None:
             return JSONResponse(UNAUTHORIZED_BODY, status_code=401)
-        user_id = await _user_id_from_body(request)
+        user_id = await _integer_from_body(request, "user_id")
         if user_id is None:
             return JSONResponse(TEACHER_CLASSES_BAD_REQUEST_BODY, status_code=400)
         return JSONResponse(key_check.teacher_classes(user_id))
+
+    @router.post("/internal/class-session-status")
+    async def class_session_status_endpoint(request: Request) -> JSONResponse:
+        # Not counted by the Key Check rate limit, as for Teacher Classes.
+        if _partner_service(request, service_tokens) is None:
+            return JSONResponse(UNAUTHORIZED_BODY, status_code=401)
+        class_session_id = await _integer_from_body(request, "class_session_id")
+        if class_session_id is None:
+            return JSONResponse(CLASS_SESSION_STATUS_BAD_REQUEST_BODY, status_code=400)
+        return JSONResponse(key_check.class_session_status(class_session_id))
 
     return router

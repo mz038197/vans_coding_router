@@ -180,6 +180,9 @@ class RouterRepositoryPort(Protocol):
     def list_class_sessions(self, class_id: int) -> list[dict[str, Any]]:
         ...
 
+    def get_class_session(self, session_id: int) -> dict[str, Any] | None:
+        ...
+
     def update_class_session(
         self,
         class_id: int,

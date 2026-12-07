@@ -409,3 +409,17 @@ def test_postgres_a_fresh_database_has_exactly_the_snapshot_columns(postgres_rep
         **SHARED_TABLE_COLUMNS,
         **POSTGRES_ONLY_TABLE_COLUMNS,
     }
+
+
+def test_postgres_get_class_session_finds_a_sitting_by_id_alone(postgres_repo):
+    repo = postgres_repo
+    teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")
+    klass = repo.create_class(teacher["id"], "AI", None)
+    session = repo.create_class_session(klass["id"], teacher["id"], "Week 1")
+
+    found = repo.get_class_session(session["id"])
+
+    assert found["id"] == session["id"]
+    assert found["class_id"] == klass["id"]
+    assert found["expires_at"] == session["expires_at"]
+    assert repo.get_class_session(session["id"] + 1000) is None
