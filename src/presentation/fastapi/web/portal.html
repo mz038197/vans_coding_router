@@ -815,15 +815,25 @@
 
     // A Class Session's status tag, which is also its end / reopen control. The admin list's
     // inspector and the 我的課程 card summary both render it, so they always agree.
-    function sessionStatusCell(classId, session, courseStatus) {
-      // 進行中 is the router's rule (ADR 0101), the one /internal/teacher-classes uses.
-      // The label and the CSS class both come from one status, so they cannot disagree.
-      const status = sessionStatusAt(session, courseStatus, Date.now());
-      const { label, cls } = {
+    // The label and the CSS class of a status come from one table, so they cannot disagree.
+    function sessionStatusTagParts(status) {
+      return {
         in_progress: { label: '進行中', cls: 'tag-active' },
         upcoming: { label: '未開始', cls: 'tag-upcoming' },
         ended: { label: '已結束', cls: 'tag-ended' },
       }[status];
+    }
+
+    // The plain status tag of a row in the admin session list (no control).
+    function sessionStatusMark(session, courseStatus) {
+      const { label, cls } = sessionStatusTagParts(sessionStatusAt(session, courseStatus, Date.now()));
+      return `<span class="tag ${cls}">${label}</span>`;
+    }
+
+    function sessionStatusCell(classId, session, courseStatus) {
+      // 進行中 is the router's rule (ADR 0101), the one /internal/teacher-classes uses.
+      const status = sessionStatusAt(session, courseStatus, Date.now());
+      const { label, cls } = sessionStatusTagParts(status);
       const active = status !== 'ended';
       const marker = `data-session-status="${session.id}"`;
       if (courseStatus === 'ended') {
@@ -2353,10 +2363,7 @@
       }
       if (!wide && state.expandedId === undefined) state.expandedId = state.selectedId;
 
-      const statusMark = (session) => {
-        const active = isSessionActive(session, courseStatus);
-        return `<span class="tag ${active ? 'tag-active' : 'tag-ended'}">${active ? '進行中' : '已結束'}</span>`;
-      };
+      const statusMark = (session) => sessionStatusMark(session, courseStatus);
       const fields = (session) => sessionFieldsHtml(classId, session, { courseStatus, allowOwnerActions, showRedemptions });
       const rowButton = (session) => {
         const current = session.id === state.selectedId ? ' is-current' : '';
