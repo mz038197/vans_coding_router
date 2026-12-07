@@ -41,7 +41,7 @@ function loadPortal() {
       return NOW;
     }
   }
-  const names = ["sessionInProgressAt", "isSessionExpired", "isSessionUpcoming", "isSessionActive", "sessionStatusAt", "sessionStatusCell"];
+  const names = ["sessionInProgressAt", "isSessionExpired", "isSessionUpcoming", "isSessionActive", "sessionStatusAt", "sessionStatusTagParts", "sessionStatusCell"];
   const context = { Date: FrozenDate };
   vm.createContext(context);
   vm.runInContext(names.map((name) => extractNamedFunction(portalHtml, name)).join("\n"), context);
