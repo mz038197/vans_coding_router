@@ -1715,7 +1715,9 @@
 
     .tag-active { background: color-mix(in srgb, var(--success-fill) 12%, transparent); color: var(--success); }
     .tag-ended { background: var(--surface-3); color: var(--text-muted); }
-    .tag-upcoming { background: var(--accent-soft); color: var(--accent-text); }
+    /* 未開始: neutral outline, so it differs from the filled 已結束 tag. Inset shadow, not a
+       border, because .tag-clickable removes the border. */
+    .tag-upcoming { background: transparent; color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--border-strong); }
     .tag-expired { background: color-mix(in srgb, var(--warning-fill) 12%, transparent); color: var(--warning); }
     .tag-rejected { background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); }
     .tag-success { background: color-mix(in srgb, var(--success-fill) 12%, transparent); color: var(--success); }

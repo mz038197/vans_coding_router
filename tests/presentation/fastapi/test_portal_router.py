@@ -237,6 +237,22 @@ def test_portal_teacher_menu_is_a_full_height_rail_and_a_hamburger(tmp_path):
     assert "setTeacherMenuOpen(false)" in html
 
 
+def test_portal_session_list_tags_use_the_three_status_tag(tmp_path):
+    client, _, _ = _client(tmp_path)
+    html = client.get("/portal").text
+    css = client.get("/portal/static/portal.css").text
+    admin = html[html.index("function renderSessionTable("):html.index("function sessionInProgressAt(")]
+    assert "sessionStatusMark(session, course)" in admin
+    assert "isSessionActive(" not in admin
+    # 未開始 is neutral (colour means status only, ADR 0045) and does not look like 已結束.
+    upcoming = css[css.index(".tag-upcoming {"):].split("}", 1)[0]
+    ended = css[css.index(".tag-ended {"):].split("}", 1)[0]
+    assert "transparent" in upcoming
+    assert "var(--text-primary)" in upcoming
+    assert "var(--border-strong)" in upcoming
+    assert upcoming.split("{", 1)[1] != ended.split("{", 1)[1]
+
+
 def test_portal_course_toolbar_matches_the_compact_prototype(tmp_path):
     client, _, _ = _client(tmp_path)
     html = client.get("/portal").text
@@ -260,12 +276,12 @@ def test_portal_my_courses_shows_one_card_per_class_session(tmp_path):
     assert "renderCourseCards(" in loader
     assert "renderSessionTable(" not in loader
     card = html[html.index("function courseCardHtml("):html.index("function renderCourseCards(")]
-    assert "sessionFieldsHtml(classId, session, { courseStatus, allowOwnerActions: true, showRedemptions: true, showHead: false })" in card
+    assert "sessionFieldsHtml(classId, session, { course, allowOwnerActions: true, showRedemptions: true, showHead: false })" in card
     # The rename pencil and status tag come before the toggle button opens, so they sit beside it.
     summary = card[card.index('class="course-card-summary"'):card.index("${body}")]
     toggle_at = summary.index('class="course-card-toggle"')
     assert summary.index("sessionNameCell(classId, session, true, { withTime: false })") < toggle_at
-    assert summary.index("sessionStatusCell(classId, session, courseStatus)") < toggle_at
+    assert summary.index("sessionStatusCell(classId, session, course)") < toggle_at
     assert summary.index("${escapeHtml(when)}") > toggle_at
     # The admin list's inspector keeps its name and status head row.
     admin = html[html.index("function renderSessionTable("):html.index("function sessionInProgressAt(")]

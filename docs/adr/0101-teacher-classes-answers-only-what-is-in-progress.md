@@ -1,6 +1,6 @@
 # Teacher Classes answers only what is in progress
 
-Status: accepted. Amends ADR 0094 (Teacher Classes listed every Class, and an admin got ended Classes too).
+Status: accepted. Amends ADR 0094 (Teacher Classes listed every Class, and an admin got ended Classes too). Amended by ADR 0103 (a Class ends at its end date) and ADR 0104 (each Class lists every Class Session with its status).
 
 `POST /internal/teacher-classes` lists only the Classes in progress. An admin gets every Class in progress. Any other teacher gets the Classes in progress that the teacher owns. Each Class carries `class_sessions`: its Class Sessions in progress, each with `id` and `name`. A Class with no Class Session in progress is still listed, with an empty list. The refusal, the 400, and the 401 do not change.
 

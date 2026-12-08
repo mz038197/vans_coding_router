@@ -1,6 +1,6 @@
 # Class Session Status answers whether a Class Session is in progress
 
-Status: accepted.
+Status: accepted. Amended by ADR 0104 (the answer also carries the Class Session status).
 
 A Partner Service calls `POST /internal/class-session-status` with a Class Session id. The router answers whether that Class Session is in progress. A Class Session in progress is answered with its Class id. The call uses the Service Credential, and its 400 and 401 have the same form as Teacher Classes (ADR 0094). The contract is in `docs/contracts/class-session-status/`.
 

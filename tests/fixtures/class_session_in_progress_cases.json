@@ -1,14 +1,23 @@
 {
   "now": "2026-11-05T10:00:00Z",
   "cases": [
-    {"name": "inside its window", "class_status": "active", "session_at": "2026-11-05T09:00:00Z", "expires_at": "2026-11-05T11:00:00Z", "in_progress": true},
-    {"name": "starts exactly now", "class_status": "active", "session_at": "2026-11-05T10:00:00Z", "expires_at": "2026-11-05T11:00:00Z", "in_progress": true},
-    {"name": "not started (未開始)", "class_status": "active", "session_at": "2026-11-05T10:00:01Z", "expires_at": "2026-11-05T11:00:00Z", "in_progress": false},
-    {"name": "ends exactly now", "class_status": "active", "session_at": "2026-11-05T09:00:00Z", "expires_at": "2026-11-05T10:00:00Z", "in_progress": false},
-    {"name": "ended earlier", "class_status": "active", "session_at": "2026-10-29T09:00:00Z", "expires_at": "2026-10-29T11:00:00Z", "in_progress": false},
-    {"name": "inside its window but the Class has ended", "class_status": "ended", "session_at": "2026-11-05T09:00:00Z", "expires_at": "2026-11-05T11:00:00Z", "in_progress": false},
-    {"name": "no session_at (ADR 0091: every sitting has a start)", "class_status": "active", "session_at": null, "expires_at": "2026-11-05T11:00:00Z", "in_progress": false},
-    {"name": "unparseable session_at fails closed", "class_status": "active", "session_at": "not-a-time", "expires_at": "2026-11-05T11:00:00Z", "in_progress": false},
-    {"name": "unparseable expires_at fails closed", "class_status": "active", "session_at": "2026-11-05T09:00:00Z", "expires_at": "not-a-time", "in_progress": false}
+    {"name": "inside its window", "class_status": "active", "session_at": "2026-11-05T09:00:00Z", "expires_at": "2026-11-05T11:00:00Z", "in_progress": true, "status": "in_progress"},
+    {"name": "starts exactly now", "class_status": "active", "session_at": "2026-11-05T10:00:00Z", "expires_at": "2026-11-05T11:00:00Z", "in_progress": true, "status": "in_progress"},
+    {"name": "not started (未開始)", "class_status": "active", "session_at": "2026-11-05T10:00:01Z", "expires_at": "2026-11-05T11:00:00Z", "in_progress": false, "status": "upcoming"},
+    {"name": "ends exactly now", "class_status": "active", "session_at": "2026-11-05T09:00:00Z", "expires_at": "2026-11-05T10:00:00Z", "in_progress": false, "status": "ended"},
+    {"name": "ended earlier", "class_status": "active", "session_at": "2026-10-29T09:00:00Z", "expires_at": "2026-10-29T11:00:00Z", "in_progress": false, "status": "ended"},
+    {"name": "inside its window but the Class has ended", "class_status": "ended", "session_at": "2026-11-05T09:00:00Z", "expires_at": "2026-11-05T11:00:00Z", "in_progress": false, "status": "ended"},
+    {"name": "no session_at (ADR 0091: every sitting has a start)", "class_status": "active", "session_at": null, "expires_at": "2026-11-05T11:00:00Z", "in_progress": false, "status": "ended"},
+    {"name": "unparseable session_at fails closed", "class_status": "active", "session_at": "not-a-time", "expires_at": "2026-11-05T11:00:00Z", "in_progress": false, "status": "ended"},
+    {"name": "unparseable expires_at fails closed", "class_status": "active", "session_at": "2026-11-05T09:00:00Z", "expires_at": "not-a-time", "in_progress": false, "status": "ended"},
+    {"name": "unparseable expires_at, start still ahead (ADR 0104)", "class_status": "active", "session_at": "2026-11-05T10:00:01Z", "expires_at": "not-a-time", "in_progress": false, "status": "upcoming"},
+    {"name": "start still ahead but the Class has ended (ADR 0104)", "class_status": "ended", "session_at": "2026-11-06T09:00:00Z", "expires_at": "2026-11-06T11:00:00Z", "in_progress": false, "status": "ended"},
+    {"name": "start still ahead but the Class end date has passed (ADR 0104)", "class_status": "active", "class_ends_at": "2026-11-04T23:59:59Z", "session_at": "2026-11-06T09:00:00Z", "expires_at": "2026-11-06T11:00:00Z", "in_progress": false, "status": "ended"},
+    {"name": "start still ahead, the Class end date has not come (ADR 0104)", "class_status": "active", "class_ends_at": "2026-11-07T00:00:00Z", "session_at": "2026-11-06T09:00:00Z", "expires_at": "2026-11-06T11:00:00Z", "in_progress": false, "status": "upcoming"},
+    {"name": "the Class has no end date", "class_status": "active", "class_ends_at": null, "session_at": "2026-11-05T09:00:00Z", "expires_at": "2026-11-05T11:00:00Z", "in_progress": true, "status": "in_progress"},
+    {"name": "the Class end date has not come (ADR 0103)", "class_status": "active", "class_ends_at": "2026-11-05T10:00:01Z", "session_at": "2026-11-05T09:00:00Z", "expires_at": "2026-11-05T11:00:00Z", "in_progress": true, "status": "in_progress"},
+    {"name": "the Class ends exactly now (ADR 0103)", "class_status": "active", "class_ends_at": "2026-11-05T10:00:00Z", "session_at": "2026-11-05T09:00:00Z", "expires_at": "2026-11-05T11:00:00Z", "in_progress": false, "status": "ended"},
+    {"name": "the Class end date has passed, status still active (ADR 0103)", "class_status": "active", "class_ends_at": "2026-11-04T23:59:59Z", "session_at": "2026-11-05T09:00:00Z", "expires_at": "2026-11-05T11:00:00Z", "in_progress": false, "status": "ended"},
+    {"name": "unparseable Class end date fails closed", "class_status": "active", "class_ends_at": "not-a-time", "session_at": "2026-11-05T09:00:00Z", "expires_at": "2026-11-05T11:00:00Z", "in_progress": false, "status": "ended"}
   ]
 }

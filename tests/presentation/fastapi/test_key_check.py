@@ -178,6 +178,22 @@ def test_key_of_an_ended_class_is_refused_as_expired(tmp_path):
     assert _key_check(client, {"api_key": api_key}).json() == EXPIRED
 
 
+def test_key_of_a_class_past_its_end_date_is_refused_as_teacher_classes_drops_the_class(tmp_path):
+    # ADR 0103: the Key Check and Teacher Classes use one Class rule, so they agree.
+    client, repo = _client(tmp_path)
+    api_key, _, klass, _ = _redeemed_key(repo)
+    with repo._connect() as conn:
+        conn.execute(
+            "UPDATE classes SET ends_at = ? WHERE id = ?",
+            ((datetime.now(UTC) - timedelta(minutes=1)).isoformat(), klass["id"]),
+        )
+    teacher_classes = KeyCheckUseCase(repo).teacher_classes(klass["teacher_id"])
+
+    assert repo.get_class(klass["id"])["status"] == "active"
+    assert _key_check(client, {"api_key": api_key}).json() == EXPIRED
+    assert teacher_classes["classes"] == []
+
+
 def test_key_of_a_class_session_not_yet_started_is_refused_as_not_started(tmp_path):
     client, repo = _client(tmp_path)
     tomorrow = (datetime.now(UTC) + timedelta(days=1)).isoformat()
