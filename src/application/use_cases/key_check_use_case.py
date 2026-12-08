@@ -15,7 +15,7 @@ from typing import Any
 
 from src.domain.class_session_in_progress import (
     class_in_progress,
-    class_session_status,
+    class_session_status as status_of_class_session,
     session_start,
 )
 from src.domain.entities.auth import AuthContext
@@ -128,7 +128,7 @@ class KeyCheckUseCase:
         """
         session = self.api_key_repo.get_class_session(class_session_id)
         klass = self.api_key_repo.get_class(int(session["class_id"])) if session is not None else None
-        status = "ended" if klass is None else class_session_status(klass, session, self.clock())
+        status = "ended" if klass is None else status_of_class_session(klass, session, self.clock())
         if status != "in_progress":
             return {"in_progress": False, "status": status, "class_session_id": class_session_id}
         return {
@@ -155,7 +155,7 @@ class KeyCheckUseCase:
                         "id": int(session["id"]),
                         "name": str(session.get("name") or ""),
                         "session_at": session.get("session_at"),
-                        "status": class_session_status(row, session, now),
+                        "status": status_of_class_session(row, session, now),
                     }
                     for session in sorted(sessions_by_class[int(row["id"])], key=_start_order)
                 ],
