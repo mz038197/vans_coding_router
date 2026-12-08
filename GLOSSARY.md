@@ -229,7 +229,7 @@ A Partner Service's question to this router about one user id: which Classes in 
 _Avoid_: class roster, a teacher's key held by a Partner Service, standing from `users.role`, ended Classes in the answer, a Partner Service deciding 進行中 itself
 
 **Class Session Status**:
-A Partner Service's question to this router about one Class Session id: whether that Class Session is in progress now. A Class Session in progress is answered with its Class id. Any other Class Session, and an id that does not exist, gets the same "not in progress" answer with no Class id. It uses the In Progress rule, not the Key Check rule, so it agrees with Teacher Classes.
+A Partner Service's question to this router about one Class Session id: whether that Class Session is in progress now, and its status: 未開始, in progress, or ended. A Class Session in progress is answered with its Class id. Any other Class Session is answered with no Class id. An id that does not exist gets the same answer as an ended Class Session. It uses the In Progress rule, not the Key Check rule, so it agrees with Teacher Classes.
 _Avoid_: telling an unknown id from an ended one, the Key Check verdict, a Partner Service deciding 進行中 itself
 
 **In Progress** (Portal: 進行中):

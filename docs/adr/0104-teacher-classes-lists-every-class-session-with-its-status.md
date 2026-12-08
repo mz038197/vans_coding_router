@@ -12,6 +12,8 @@ The status comes from the same rule as the Portal tag (`sessionStatusAt` in `por
 
 A teacher usually creates a Class Session in the Portal before the class starts and wants to prepare for it in club-booking-board. A list with only the Class Sessions in progress hid it until the start. The teacher also wants to look back at the last sitting.
 
+Class Session Status (ADR 0102) also answers this `status`, from the same rule. Its `in_progress` field does not change. A Class Session that does not exist is answered `ended`, with no Class id, so the answer still does not tell whether the id exists. club-booking-board uses it to tell an upcoming Class Session in a Class that is not the teacher's from an ended one (its ADR 0008).
+
 The Class Sessions of a Class come from one query for all the listed Classes, not one query per Class.
 
 ## Considered Options

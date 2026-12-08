@@ -1,4 +1,5 @@
-"""Class Session Status over HTTP: a Partner Service asks whether one Class Session is in progress (ADR 0102)."""
+"""Class Session Status over HTTP: a Partner Service asks whether one Class Session is in progress,
+and its status (ADR 0102, ADR 0104)."""
 
 from __future__ import annotations
 
@@ -82,33 +83,42 @@ def test_a_class_session_in_progress_is_answered_yes_with_its_class(tmp_path):
     response = _ask(client, {"class_session_id": live["id"]})
 
     assert response.status_code == 200
-    assert response.json() == {"in_progress": True, "class_session_id": live["id"], "class_id": klass["id"]}
+    assert response.json() == {
+        "in_progress": True,
+        "status": "in_progress",
+        "class_session_id": live["id"],
+        "class_id": klass["id"],
+    }
 
 
 @pytest.mark.parametrize(
-    ("starts_in_hours", "ends_in_hours"),
-    [(1, 3), (-3, -1), (-2, 0)],
+    ("starts_in_hours", "ends_in_hours", "status"),
+    [(1, 3, "upcoming"), (-3, -1, "ended"), (-2, 0, "ended")],
     ids=["not started (未開始)", "ended", "ends exactly now"],
 )
-def test_a_class_session_outside_its_window_is_answered_no(tmp_path, starts_in_hours, ends_in_hours):
+def test_a_class_session_outside_its_window_is_answered_no_with_its_status(
+    tmp_path, starts_in_hours, ends_in_hours, status
+):
     client, repo = _client(tmp_path)
     sitting = _sitting(repo, _class(repo), starts_in_hours, ends_in_hours)
 
     response = _ask(client, {"class_session_id": sitting["id"]})
 
     assert response.status_code == 200
-    assert response.json() == {"in_progress": False, "class_session_id": sitting["id"]}
+    assert response.json() == {"in_progress": False, "status": status, "class_session_id": sitting["id"]}
 
 
-def test_a_class_session_in_its_window_is_answered_no_when_its_class_has_ended(tmp_path):
+@pytest.mark.parametrize(("starts_in_hours", "ends_in_hours"), [(-1, 1), (1, 3)], ids=["in its window", "未開始"])
+def test_a_class_session_is_ended_when_its_class_has_ended(tmp_path, starts_in_hours, ends_in_hours):
     client, repo = _client(tmp_path)
     klass = _class(repo)
-    live = _sitting(repo, klass, -1, 1)
+    sitting = _sitting(repo, klass, starts_in_hours, ends_in_hours)
     repo.set_class_status(klass["id"], "ended")
 
-    assert _ask(client, {"class_session_id": live["id"]}).json() == {
+    assert _ask(client, {"class_session_id": sitting["id"]}).json() == {
         "in_progress": False,
-        "class_session_id": live["id"],
+        "status": "ended",
+        "class_session_id": sitting["id"],
     }
 
 
@@ -125,11 +135,12 @@ def test_a_class_session_in_its_window_is_answered_no_after_its_class_end_date(t
     assert repo.get_class(klass["id"])["status"] == "active"
     assert _ask(client, {"class_session_id": live["id"]}).json() == {
         "in_progress": False,
+        "status": "ended",
         "class_session_id": live["id"],
     }
 
 
-def test_an_unknown_class_session_gets_the_same_answer_as_one_not_in_progress(tmp_path):
+def test_an_unknown_class_session_gets_the_same_answer_as_an_ended_one(tmp_path):
     client, repo = _client(tmp_path)
     over = _sitting(repo, _class(repo), -3, -1)
 
@@ -137,8 +148,8 @@ def test_an_unknown_class_session_gets_the_same_answer_as_one_not_in_progress(tm
     ended = _ask(client, {"class_session_id": over["id"]})
 
     assert unknown.status_code == ended.status_code == 200
-    assert unknown.json() == {"in_progress": False, "class_session_id": 99999}
-    assert set(unknown.json()) == set(ended.json())
+    assert unknown.json() == {"in_progress": False, "status": "ended", "class_session_id": 99999}
+    assert {**unknown.json(), "class_session_id": over["id"]} == ended.json()
 
 
 def test_the_answer_agrees_with_teacher_classes_for_the_same_class_session(tmp_path):
@@ -151,11 +162,16 @@ def test_the_answer_agrees_with_teacher_classes_for_the_same_class_session(tmp_p
         json={"user_id": klass["teacher_id"]},
         headers={"Authorization": f"Bearer {CREDENTIAL}"},
     ).json()
-    listed = {s["id"] for c in teacher_classes["classes"] for s in c["class_sessions"] if s["status"] == "in_progress"}
+    listed = {s["id"]: s["status"] for c in teacher_classes["classes"] for s in c["class_sessions"]}
 
-    answered = {s["id"] for s in sittings if _ask(client, {"class_session_id": s["id"]}).json()["in_progress"]}
+    answered = {s["id"]: _ask(client, {"class_session_id": s["id"]}).json() for s in sittings}
 
-    assert answered == listed == {sittings[1]["id"]}
+    assert {i: a["status"] for i, a in answered.items()} == listed == {
+        sittings[0]["id"]: "ended",
+        sittings[1]["id"]: "in_progress",
+        sittings[2]["id"]: "upcoming",
+    }
+    assert {i for i, a in answered.items() if a["in_progress"]} == {sittings[1]["id"]}
 
 
 @pytest.mark.parametrize(
@@ -209,13 +225,15 @@ def _shape(value):
 def test_answers_match_the_contract_examples(tmp_path):
     client, repo = _client(tmp_path)
     klass = _class(repo)
-    live = _sitting(repo, klass, -1, 1)
-    over = _sitting(repo, klass, -3, -1)
+    sittings = {
+        "in-progress.json": _sitting(repo, klass, -1, 1),
+        "upcoming.json": _sitting(repo, klass, 1, 3),
+        "ended.json": _sitting(repo, klass, -3, -1),
+    }
 
-    in_progress = _ask(client, {"class_session_id": live["id"]}).json()
-    not_in_progress = _ask(client, {"class_session_id": over["id"]}).json()
-
-    assert _shape(in_progress) == _shape(_example("in-progress.json"))
-    assert in_progress["in_progress"] is _example("in-progress.json")["in_progress"] is True
-    assert _shape(not_in_progress) == _shape(_example("not-in-progress.json"))
-    assert not_in_progress["in_progress"] is _example("not-in-progress.json")["in_progress"] is False
+    for name, sitting in sittings.items():
+        answer = _ask(client, {"class_session_id": sitting["id"]}).json()
+        example = _example(name)
+        assert _shape(answer) == _shape(example), name
+        assert answer["in_progress"] is example["in_progress"], name
+        assert answer["status"] == example["status"], name

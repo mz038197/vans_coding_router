@@ -15,7 +15,6 @@ from typing import Any
 
 from src.domain.class_session_in_progress import (
     class_in_progress,
-    class_session_in_progress,
     class_session_status,
     session_start,
 )
@@ -122,16 +121,22 @@ class KeyCheckUseCase:
         }
 
     def class_session_status(self, class_session_id: int) -> dict[str, Any]:
-        """Whether one Class Session is in progress, by the one rule (ADR 0101, 0102).
+        """Whether one Class Session is in progress, and its status, by the one rule (ADR 0101, 0102, 0104).
 
-        A Class Session that does not exist gets the same answer as one not in progress,
+        A Class Session that does not exist gets the same answer as an ended one,
         so the answer does not tell whether the id exists.
         """
         session = self.api_key_repo.get_class_session(class_session_id)
         klass = self.api_key_repo.get_class(int(session["class_id"])) if session is not None else None
-        if klass is None or not class_session_in_progress(klass, session, self.clock()):
-            return {"in_progress": False, "class_session_id": class_session_id}
-        return {"in_progress": True, "class_session_id": class_session_id, "class_id": int(klass["id"])}
+        status = "ended" if klass is None else class_session_status(klass, session, self.clock())
+        if status != "in_progress":
+            return {"in_progress": False, "status": status, "class_session_id": class_session_id}
+        return {
+            "in_progress": True,
+            "status": status,
+            "class_session_id": class_session_id,
+            "class_id": int(klass["id"]),
+        }
 
     def _classes_in_progress(self, user_id: int, is_admin: bool) -> list[dict[str, Any]]:
         # Only Classes in progress (ADR 0101, ADR 0103). An admin gets every such Class;
