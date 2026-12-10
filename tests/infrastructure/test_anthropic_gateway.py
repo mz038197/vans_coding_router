@@ -464,6 +464,26 @@ async def test_instructions_and_message_items_become_system_and_turns(monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_a_codex_configuration_update_item_is_skipped(monkeypatch):
+    fake = _FakeAnthropic()
+    gateway = _gateway(monkeypatch, fake)
+
+    await gateway.responses_create(
+        {
+            "model": "claude-opus-5-5",
+            "input": [
+                {"type": "message", "role": "user", "content": "Hi"},
+                {"type": "configuration_update", "reasoning": {"effort": "medium"}},
+                {"type": "message", "role": "user", "content": "How are you?"},
+            ],
+        }
+    )
+
+    assert [message["role"] for message in fake.sent["messages"]] == ["user"]
+    assert [block["text"] for block in fake.sent["messages"][0]["content"]] == ["Hi", "How are you?"]
+
+
+@pytest.mark.asyncio
 async def test_usage_maps_to_openai_usage_with_cache_tokens_counted_as_input(monkeypatch):
     fake = _FakeAnthropic(
         _text_reply(
