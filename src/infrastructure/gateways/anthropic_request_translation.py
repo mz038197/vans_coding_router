@@ -147,11 +147,6 @@ class _BlocksTurn:
 # A turn is a system or user turn, or one assistant round (rebuilt from its envelope on replay).
 _Turn = _BlocksTurn | AssistantRound
 
-# Input items that only record a settings change and carry no conversation text. Codex 0.169 adds
-# `configuration_update` when the student changes the reasoning effort; the request's own
-# `reasoning` field already carries the current value, so the item is skipped.
-_SETTINGS_ONLY_ITEMS = frozenset({"configuration_update"})
-
 
 def _responses_turns(items: list[Any]) -> list[_Turn]:
     """Responses input items as turns.
@@ -162,8 +157,6 @@ def _responses_turns(items: list[Any]) -> list[_Turn]:
     """
     turns: list[_Turn] = []
     for item in items:
-        if isinstance(item, dict) and item.get("type") in _SETTINGS_ONLY_ITEMS:
-            continue
         if isinstance(item, dict) and item.get("type") == "reasoning":
             turns.append(AssistantRound(envelope=item.get("encrypted_content")))
             continue
