@@ -677,7 +677,7 @@ def test_refresh_needs_the_clients_secret(h):
     assert response.json()["error"] == "invalid_client"
 
 
-@pytest.mark.parametrize("refresh_token", ["", "not-a-token", "eyJ9.c2ln"])
+@pytest.mark.parametrize("refresh_token", ["", "not-a-token", "eyJ9.c2ln", "eyJ9.é"])
 def test_missing_or_forged_refresh_token_is_refused(h, refresh_token):
     response = _refresh(h, refresh_token)
 
@@ -1637,7 +1637,7 @@ def test_changed_registered_client_id_is_refused_on_the_page(h):
     assert "無法完成授權" in response.text
 
 
-@pytest.mark.parametrize("client_id", ["rc_", "rc_nonsense", "rc_e30.c2ln"])
+@pytest.mark.parametrize("client_id", ["rc_", "rc_nonsense", "rc_e30.c2ln", "rc_e30.é", "rc_é.é"])
 def test_forged_registered_client_id_is_refused_on_the_page(h, client_id):
     response = h.client.get("/oauth/authorize", params=_authorize_params(**_registered_params(client_id)))
 
@@ -1656,8 +1656,9 @@ def test_client_id_signed_with_another_secret_is_refused(h, tmp_path):
     assert "location" not in response.headers
 
 
-def test_forged_registered_client_is_unknown_at_the_token_endpoint(h):
-    response = _token(h, "code", redirect_uri=VSCODE_LOOPBACK, auth=None, client_id="rc_e30.c2ln")
+@pytest.mark.parametrize("client_id", ["rc_e30.c2ln", "rc_e30.é"])
+def test_forged_registered_client_is_unknown_at_the_token_endpoint(h, client_id):
+    response = _token(h, "code", redirect_uri=VSCODE_LOOPBACK, auth=None, client_id=client_id)
 
     assert response.status_code == 401
     assert response.json()["error"] == "invalid_client"

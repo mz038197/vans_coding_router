@@ -8,10 +8,10 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
+from src.application.use_cases.oauth_clients import ClientRegistrationError
 from src.application.use_cases.oauth_use_case import (
     AuthorizationRequest,
     AuthorizationRequestError,
-    ClientRegistrationError,
     OAuthUseCase,
     PENDING_AUTHORIZATION_TTL,
     TeacherOnlyError,

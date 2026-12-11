@@ -16,17 +16,13 @@ that `OAuthClients.register` calls them. Each one reads the RFC 7591 metadata an
 
 from __future__ import annotations
 
-import base64
-import binascii
-import hashlib
-import hmac
-import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
+from src.application.use_cases.oauth_seals import derive_key, open_seal, seal
 from src.infrastructure.config import REGISTERED_CLIENT_ID_PREFIX, OAuthClientSettings, OAuthSettings
 
 REGISTERED_CLIENT_SCOPE = "classroom"
@@ -48,12 +44,40 @@ class ClientRegistrationError(Exception):
         self.description = description
 
 
+# The keys of the signed registration in a Registered Client's client_id. Short, to keep
+# the client_id short. Changing one makes every issued client_id unknown.
+_PAYLOAD_REDIRECT_URIS = "r"
+_PAYLOAD_SCOPE = "s"
+_PAYLOAD_ISSUED_AT = "i"
+_PAYLOAD_NAME = "n"
+
+
 @dataclass(frozen=True)
 class _Registration:
-    """What a registration request asks for, after its checks."""
+    """What a registration request asks for, after its checks; the client_id carries it signed."""
 
     redirect_uris: tuple[str, ...]
     client_name: str | None
+
+    def to_payload(self, issued_at: int) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            _PAYLOAD_REDIRECT_URIS: list(self.redirect_uris),
+            _PAYLOAD_SCOPE: REGISTERED_CLIENT_SCOPE,
+            _PAYLOAD_ISSUED_AT: issued_at,
+        }
+        if self.client_name is not None:
+            payload[_PAYLOAD_NAME] = self.client_name
+        return payload
+
+    @classmethod
+    def from_payload(cls, payload: dict[str, Any]) -> _Registration | None:
+        redirect_uris = payload.get(_PAYLOAD_REDIRECT_URIS)
+        name = payload.get(_PAYLOAD_NAME)
+        if not isinstance(redirect_uris, list) or not all(isinstance(uri, str) for uri in redirect_uris):
+            return None
+        if payload.get(_PAYLOAD_SCOPE) != REGISTERED_CLIENT_SCOPE or not isinstance(name, str | None):
+            return None
+        return cls(redirect_uris=tuple(redirect_uris), client_name=name)
 
 
 class OAuthClients:
@@ -62,9 +86,7 @@ class OAuthClients:
     def __init__(self, settings: OAuthSettings, session_secret: str, clock: Callable[[], datetime]):
         self.settings = settings
         self.clock = clock
-        self._key = hmac.new(
-            session_secret.encode("utf-8"), b"vcr-oauth-registered-client", hashlib.sha256
-        ).digest()
+        self._key = derive_key(session_secret, b"vcr-oauth-registered-client")
 
     def find(self, client_id: str | None) -> OAuthClientSettings | None:
         if not client_id:
@@ -83,63 +105,34 @@ class OAuthClients:
         )
         _check_scope(metadata)
         _check_auth_method(metadata)
-        _check_inside(metadata, "grant_types", REGISTERED_CLIENT_GRANT_TYPES)
-        _check_inside(metadata, "response_types", REGISTERED_CLIENT_RESPONSE_TYPES)
+        _check_subset_of(metadata, "grant_types", REGISTERED_CLIENT_GRANT_TYPES)
+        _check_subset_of(metadata, "response_types", REGISTERED_CLIENT_RESPONSE_TYPES)
         issued_at = int(self.clock().timestamp())
-        payload: dict[str, Any] = {
-            "r": list(registration.redirect_uris),
-            "s": REGISTERED_CLIENT_SCOPE,
-            "i": issued_at,
-        }
-        if registration.client_name is not None:
-            payload["n"] = registration.client_name
+        # The signed registration in the client_id has no expiry.
         body: dict[str, Any] = {
-            "client_id": REGISTERED_CLIENT_ID_PREFIX + self._seal(payload),
+            "client_id": REGISTERED_CLIENT_ID_PREFIX + seal(self._key, registration.to_payload(issued_at)),
             "client_id_issued_at": issued_at,
         }
         if registration.client_name is not None:
             body["client_name"] = registration.client_name
-        body.update(
-            {
-                "redirect_uris": list(registration.redirect_uris),
-                "scope": REGISTERED_CLIENT_SCOPE,
-                "token_endpoint_auth_method": REGISTERED_CLIENT_AUTH_METHOD,
-                "grant_types": list(REGISTERED_CLIENT_GRANT_TYPES),
-                "response_types": list(REGISTERED_CLIENT_RESPONSE_TYPES),
-            }
-        )
-        return body
-
-    # The signed registration in the client_id. It has no expiry.
-
-    def _seal(self, payload: dict[str, Any]) -> str:
-        body = _b64url(json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
-        return f"{body}.{_b64url(hmac.new(self._key, body.encode('ascii'), hashlib.sha256).digest())}"
+        return body | {
+            "redirect_uris": list(registration.redirect_uris),
+            "scope": REGISTERED_CLIENT_SCOPE,
+            "token_endpoint_auth_method": REGISTERED_CLIENT_AUTH_METHOD,
+            "grant_types": list(REGISTERED_CLIENT_GRANT_TYPES),
+            "response_types": list(REGISTERED_CLIENT_RESPONSE_TYPES),
+        }
 
     def _open(self, client_id: str) -> OAuthClientSettings | None:
-        body, _, signature = client_id.removeprefix(REGISTERED_CLIENT_ID_PREFIX).partition(".")
-        if not body or not signature:
-            return None
-        expected = _b64url(hmac.new(self._key, body.encode("ascii", "replace"), hashlib.sha256).digest())
-        if not hmac.compare_digest(expected, signature):
-            return None
-        try:
-            payload = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
-        except (ValueError, binascii.Error):
-            return None
-        if not isinstance(payload, dict):
-            return None
-        redirect_uris = payload.get("r")
-        name = payload.get("n", "")
-        if not isinstance(redirect_uris, list) or not all(isinstance(uri, str) for uri in redirect_uris):
-            return None
-        if payload.get("s") != REGISTERED_CLIENT_SCOPE or not isinstance(name, str):
+        payload = open_seal(self._key, client_id.removeprefix(REGISTERED_CLIENT_ID_PREFIX))
+        registration = _Registration.from_payload(payload) if payload is not None else None
+        if registration is None:
             return None
         return OAuthClientSettings(
             client_id=client_id,
-            redirect_uris=tuple(redirect_uris),
+            redirect_uris=registration.redirect_uris,
             scopes=(REGISTERED_CLIENT_SCOPE,),
-            name=name,
+            name=registration.client_name or "",
             registered=True,
         )
 
@@ -151,7 +144,7 @@ def _check_redirect_uris(metadata: dict[str, Any], allowed: tuple[str, ...]) -> 
             "invalid_redirect_uri", f"redirect_uris must list from 1 to {MAX_REDIRECT_URIS} URIs"
         )
     for uri in uris:
-        if not isinstance(uri, str) or not (uri in allowed or _is_loopback(uri)):
+        if not isinstance(uri, str) or not (uri in allowed or is_loopback_redirect_uri(uri)):
             raise ClientRegistrationError(
                 "invalid_redirect_uri",
                 f"each redirect URI must be an http loopback URI or one of {list(allowed)}: {uri!r}",
@@ -189,7 +182,7 @@ def _check_auth_method(metadata: dict[str, Any]) -> None:
         )
 
 
-def _check_inside(metadata: dict[str, Any], field: str, values: tuple[str, ...]) -> None:
+def _check_subset_of(metadata: dict[str, Any], field: str, values: tuple[str, ...]) -> None:
     """A list field, when given, may hold only the values that every Registered Client gets."""
     given = metadata.get(field)
     if given is None:
@@ -198,8 +191,11 @@ def _check_inside(metadata: dict[str, Any], field: str, values: tuple[str, ...])
         raise ClientRegistrationError("invalid_client_metadata", f"{field} must be a list inside {list(values)}")
 
 
-def _is_loopback(uri: str) -> bool:
-    """An `http` URI on 127.0.0.1 or localhost, with no user info and no fragment (RFC 8252 §7.3)."""
+def is_loopback_redirect_uri(uri: str) -> bool:
+    """An `http` URI on 127.0.0.1 or localhost, with no user info and no fragment (RFC 8252 §7.3).
+
+    The one loopback test of the authorization server: such a redirect URI may use any port.
+    """
     try:
         parts = urlsplit(uri)
         parts.port  # noqa: B018 - a malformed port raises here
@@ -213,7 +209,3 @@ def _is_loopback(uri: str) -> bool:
         and not parts.fragment
         and "#" not in uri
     )
-
-
-def _b64url(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")

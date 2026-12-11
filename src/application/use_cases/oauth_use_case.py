@@ -38,7 +38,6 @@ import base64
 import binascii
 import hashlib
 import hmac
-import json
 import os
 import re
 import secrets
@@ -48,7 +47,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, get_args
 from urllib.parse import parse_qsl, unquote_plus, urlencode, urlsplit, urlunsplit
 
-from src.application.use_cases.oauth_clients import ClientRegistrationError, OAuthClients
+from src.application.use_cases.oauth_clients import OAuthClients, is_loopback_redirect_uri
+from src.application.use_cases.oauth_seals import b64url, derive_key, open_seal, seal
 from src.application.use_cases.portal_use_case import PortalUseCase
 from src.domain.ports.router_repository import RouterRepositoryPort
 from src.infrastructure.auth.oauth_signing import OAuthSigningKey
@@ -83,7 +83,6 @@ SCOPE_SHAPES: dict[str, ScopeShape] = {
     )
 }
 _SCOPES = {shape.tokens: shape.scope for shape in SCOPE_SHAPES.values()}
-_LOOPBACK_HOSTS = ("127.0.0.1", "localhost")
 # The name the Authorization Page shows for a Registered Client that gave no name (ADR 0106).
 UNNAMED_REGISTERED_CLIENT = "未命名的程式"
 
@@ -126,14 +125,6 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-def _b64url(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
-
-
-def _b64url_decode(text: str) -> bytes:
-    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
-
-
 @dataclass(frozen=True)
 class AuthorizationRequest:
     client: OAuthClientSettings
@@ -156,8 +147,7 @@ class AuthorizationRequest:
     @property
     def redirects_to_this_computer(self) -> bool:
         """The redirect URI in use is an `http` loopback URI, so the client runs on this computer."""
-        uri = urlsplit(self.redirect_uri)
-        return uri.scheme == "http" and uri.hostname in _LOOPBACK_HOSTS
+        return is_loopback_redirect_uri(self.redirect_uri)
 
     def parameters(self) -> dict[str, str]:
         params = {
@@ -238,10 +228,10 @@ class OAuthUseCase:
         self.clock = clock
         self.environ = environ
         self.issuer = settings.public_url.rstrip("/")
-        secret = settings.auth.session_secret.encode("utf-8")
-        self._code_key = hmac.new(secret, b"vcr-oauth-authorization-code", hashlib.sha256).digest()
-        self._pending_key = hmac.new(secret, b"vcr-oauth-pending-authorization", hashlib.sha256).digest()
-        self._refresh_key = hmac.new(secret, b"vcr-oauth-classroom-refresh", hashlib.sha256).digest()
+        secret = settings.auth.session_secret
+        self._code_key = derive_key(secret, b"vcr-oauth-authorization-code")
+        self._pending_key = derive_key(secret, b"vcr-oauth-pending-authorization")
+        self._refresh_key = derive_key(secret, b"vcr-oauth-classroom-refresh")
         self.clients = OAuthClients(settings.oauth, settings.auth.session_secret, clock)
 
     # Discovery
@@ -473,7 +463,7 @@ class OAuthUseCase:
             raise TokenRequestError("invalid_grant", "the code was already used")
         if form.get("redirect_uri") != grant.get("r"):
             raise TokenRequestError("invalid_grant", "redirect_uri does not match the authorization request")
-        challenge = _b64url(hashlib.sha256(verifier.encode("ascii", "replace")).digest())
+        challenge = b64url(hashlib.sha256(verifier.encode("ascii", "replace")).digest())
         if _PKCE_VALUE.fullmatch(verifier) is None or not hmac.compare_digest(challenge, str(grant.get("p"))):
             raise TokenRequestError("invalid_grant", "code_verifier does not match the code_challenge")
         nonce = grant.get("o") if isinstance(grant.get("o"), str) else None
@@ -635,21 +625,12 @@ class OAuthUseCase:
     # Signed payloads
 
     def _seal(self, key: bytes, payload: dict[str, Any]) -> str:
-        body = _b64url(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
-        return f"{body}.{_b64url(hmac.new(key, body.encode('ascii'), hashlib.sha256).digest())}"
+        return seal(key, payload)
 
     def _open(self, key: bytes, sealed: str) -> dict[str, Any] | None:
-        body, _, signature = sealed.partition(".")
-        if not body or not signature:
-            return None
-        expected = _b64url(hmac.new(key, body.encode("ascii", "replace"), hashlib.sha256).digest())
-        if not hmac.compare_digest(expected, signature):
-            return None
-        try:
-            payload = json.loads(_b64url_decode(body))
-        except (ValueError, binascii.Error):
-            return None
-        if not isinstance(payload, dict) or not isinstance(payload.get("e"), int):
+        """The payload of a sealed text (oauth_seals.py), or None once it has expired."""
+        payload = open_seal(key, sealed)
+        if payload is None or not isinstance(payload.get("e"), int):
             return None
         if self.clock().timestamp() >= payload["e"]:
             return None
@@ -673,27 +654,14 @@ def _redirect_uri_registered(requested: str, registered: tuple[str, ...]) -> boo
     """Exact match, except that an `http` loopback URI may carry any port (RFC 8252 §7.3)."""
     if requested in registered:
         return True
-    try:
-        asked = urlsplit(requested)
-        asked.port  # noqa: B018 - a malformed port raises here
-    except ValueError:
+    if not is_loopback_redirect_uri(requested):
         return False
-    if asked.scheme != "http" or asked.hostname not in _LOOPBACK_HOSTS:
-        return False
-    if asked.username is not None or asked.password is not None:
-        return False
+    asked = urlsplit(requested)
     for uri in registered:
-        known = urlsplit(uri)
-        if known.scheme != "http" or known.hostname not in _LOOPBACK_HOSTS:
+        if not is_loopback_redirect_uri(uri):
             continue
-        if (
-            known.hostname == asked.hostname
-            and known.path == asked.path
-            and known.query == asked.query
-            and known.fragment == asked.fragment
-            and known.username is None
-            and known.password is None
-        ):
+        known = urlsplit(uri)
+        if (known.hostname, known.path, known.query) == (asked.hostname, asked.path, asked.query):
             return True
     return False
 
