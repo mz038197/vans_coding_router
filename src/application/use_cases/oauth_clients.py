@@ -33,6 +33,8 @@ REGISTERED_CLIENT_SCOPE = "classroom"
 REGISTERED_CLIENT_GRANT_TYPES = ("authorization_code", "refresh_token")
 REGISTERED_CLIENT_RESPONSE_TYPES = ("code",)
 REGISTERED_CLIENT_AUTH_METHOD = "none"
+MAX_CLIENT_NAME_LENGTH = 64
+MAX_REDIRECT_URIS = 5
 
 _LOOPBACK_HOSTS = ("127.0.0.1", "localhost")
 
@@ -79,6 +81,10 @@ class OAuthClients:
             redirect_uris=_check_redirect_uris(metadata, self.settings.registered_client_redirect_uris),
             client_name=_check_client_name(metadata),
         )
+        _check_scope(metadata)
+        _check_auth_method(metadata)
+        _check_inside(metadata, "grant_types", REGISTERED_CLIENT_GRANT_TYPES)
+        _check_inside(metadata, "response_types", REGISTERED_CLIENT_RESPONSE_TYPES)
         issued_at = int(self.clock().timestamp())
         payload: dict[str, Any] = {
             "r": list(registration.redirect_uris),
@@ -140,8 +146,10 @@ class OAuthClients:
 
 def _check_redirect_uris(metadata: dict[str, Any], allowed: tuple[str, ...]) -> tuple[str, ...]:
     uris = metadata.get("redirect_uris")
-    if not isinstance(uris, list) or not uris:
-        raise ClientRegistrationError("invalid_redirect_uri", "redirect_uris must list at least one URI")
+    if not isinstance(uris, list) or not 1 <= len(uris) <= MAX_REDIRECT_URIS:
+        raise ClientRegistrationError(
+            "invalid_redirect_uri", f"redirect_uris must list from 1 to {MAX_REDIRECT_URIS} URIs"
+        )
     for uri in uris:
         if not isinstance(uri, str) or not (uri in allowed or _is_loopback(uri)):
             raise ClientRegistrationError(
@@ -157,7 +165,37 @@ def _check_client_name(metadata: dict[str, Any]) -> str | None:
         return None
     if not isinstance(name, str):
         raise ClientRegistrationError("invalid_client_metadata", "client_name must be a string")
+    if len(name) > MAX_CLIENT_NAME_LENGTH:
+        raise ClientRegistrationError(
+            "invalid_client_metadata", f"client_name must be at most {MAX_CLIENT_NAME_LENGTH} characters"
+        )
     return name
+
+
+def _check_scope(metadata: dict[str, Any]) -> None:
+    """No scope means `classroom`, the only scope a Registered Client may ask for."""
+    if metadata.get("scope") not in (None, REGISTERED_CLIENT_SCOPE):
+        raise ClientRegistrationError(
+            "invalid_client_metadata", f"scope must be absent or {REGISTERED_CLIENT_SCOPE!r}"
+        )
+
+
+def _check_auth_method(metadata: dict[str, Any]) -> None:
+    """A Registered Client is a public client: it has no secret to authenticate with."""
+    if metadata.get("token_endpoint_auth_method") not in (None, REGISTERED_CLIENT_AUTH_METHOD):
+        raise ClientRegistrationError(
+            "invalid_client_metadata",
+            f"token_endpoint_auth_method must be absent or {REGISTERED_CLIENT_AUTH_METHOD!r}",
+        )
+
+
+def _check_inside(metadata: dict[str, Any], field: str, values: tuple[str, ...]) -> None:
+    """A list field, when given, may hold only the values that every Registered Client gets."""
+    given = metadata.get(field)
+    if given is None:
+        return
+    if not isinstance(given, list) or not all(isinstance(value, str) and value in values for value in given):
+        raise ClientRegistrationError("invalid_client_metadata", f"{field} must be a list inside {list(values)}")
 
 
 def _is_loopback(uri: str) -> bool:

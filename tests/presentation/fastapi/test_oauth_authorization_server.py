@@ -1433,6 +1433,118 @@ def test_registration_needs_a_json_object(h, content):
     assert response.json()["error"] == "invalid_client_metadata"
 
 
+@pytest.mark.parametrize("scope", [None, "classroom"])
+def test_registration_without_scope_or_with_classroom_gets_classroom(h, scope):
+    response = _register(h, scope=scope)
+
+    assert response.status_code == 201, response.text
+    assert response.json()["scope"] == "classroom"
+
+
+def _assert_invalid_client_metadata(response):
+    assert response.status_code == 400
+    assert set(response.json()) == {"error", "error_description"}
+    assert response.json()["error"] == "invalid_client_metadata"
+    assert response.json()["error_description"]
+
+
+@pytest.mark.parametrize("scope", ["teacher", "openid classroom", "classroom openid", "", 5])
+def test_registration_refuses_a_scope_other_than_classroom(h, scope):
+    _assert_invalid_client_metadata(_register(h, scope=scope))
+
+
+@pytest.mark.parametrize("method", [None, "none"])
+def test_registration_without_an_auth_method_or_with_none_is_a_public_client(h, method):
+    response = _register(h, token_endpoint_auth_method=method)
+
+    assert response.status_code == 201, response.text
+    assert response.json()["token_endpoint_auth_method"] == "none"
+    assert "client_secret" not in response.json()
+
+
+@pytest.mark.parametrize("method", ["client_secret_basic", "client_secret_post", "private_key_jwt", ""])
+def test_registration_refuses_an_auth_method_other_than_none(h, method):
+    _assert_invalid_client_metadata(_register(h, token_endpoint_auth_method=method))
+
+
+@pytest.mark.parametrize(
+    ("grant_types", "response_types"),
+    [
+        (["authorization_code"], ["code"]),
+        (["authorization_code", "refresh_token"], None),
+        (None, ["code"]),
+        ([], []),
+    ],
+)
+def test_registration_accepts_grant_and_response_types_inside_the_router_values(h, grant_types, response_types):
+    response = _register(h, grant_types=grant_types, response_types=response_types)
+
+    assert response.status_code == 201, response.text
+    assert response.json()["grant_types"] == ["authorization_code", "refresh_token"]
+    assert response.json()["response_types"] == ["code"]
+
+
+@pytest.mark.parametrize(
+    "grant_types",
+    [["client_credentials"], ["authorization_code", "implicit"], ["urn:ietf:params:oauth:grant-type:device_code"], "authorization_code", [5]],
+)
+def test_registration_refuses_other_grant_types(h, grant_types):
+    _assert_invalid_client_metadata(_register(h, grant_types=grant_types))
+
+
+@pytest.mark.parametrize("response_types", [["token"], ["code", "id_token"], ["code id_token"], "code", [None]])
+def test_registration_refuses_other_response_types(h, response_types):
+    _assert_invalid_client_metadata(_register(h, response_types=response_types))
+
+
+def test_registration_accepts_a_client_name_of_64_characters(h):
+    response = _register(h, client_name="程" * 64)
+
+    assert response.status_code == 201, response.text
+    assert response.json()["client_name"] == "程" * 64
+
+
+@pytest.mark.parametrize("client_name", ["x" * 65, "程" * 65, 5], ids=["ascii-65", "cjk-65", "not-a-string"])
+def test_registration_refuses_a_client_name_longer_than_64_characters(h, client_name):
+    _assert_invalid_client_metadata(_register(h, client_name=client_name))
+
+
+def test_registration_accepts_5_redirect_uris(h):
+    uris = [f"http://127.0.0.1:{port}/" for port in range(33410, 33415)]
+
+    response = _register(h, redirect_uris=uris)
+
+    assert response.status_code == 201, response.text
+    assert response.json()["redirect_uris"] == uris
+
+
+def test_registration_refuses_more_than_5_redirect_uris(h):
+    response = _register(h, redirect_uris=[f"http://127.0.0.1:{port}/" for port in range(33410, 33416)])
+
+    assert response.status_code == 400
+    assert set(response.json()) == {"error", "error_description"}
+    assert response.json()["error"] == "invalid_redirect_uri"
+
+
+def test_registration_ignores_other_fields(h):
+    extra = {
+        "logo_uri": "https://example.com/logo.png",
+        "client_uri": "https://example.com/",
+        "software_id": "vscode-mcp-software-id",
+        "software_version": "1.99.0",
+        "contacts": ["someone@example.com"],
+    }
+
+    response = _register(h, **extra)
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert not set(extra) & set(body)
+    payload = body["client_id"].removeprefix("rc_").partition(".")[0]
+    decoded = base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)).decode("utf-8")
+    assert not any(value in decoded for value in ("example.com", "vscode-mcp-software-id", "1.99.0"))
+
+
 def _registered_params(client_id: str, redirect_uri: str = VSCODE_LOOPBACK, **extra) -> dict:
     return {"client_id": client_id, "redirect_uri": redirect_uri, "scope": "classroom", **extra}
 
