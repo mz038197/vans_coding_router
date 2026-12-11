@@ -213,7 +213,7 @@ An OAuth Client that the router's configuration names, such as MiTAC Agent Build
 _Avoid_: static client, pre-registered client, built-in client
 
 **Registered Client**:
-An OAuth Client that a program registered for itself, without a person, such as VS Code when an MCP Server asks it to sign in. It runs on the student's computer or returns through `https://vscode.dev/redirect`, it never has a secret, and it may ask only for `classroom`. Nobody vouches for the name it gives itself.
+An OAuth Client that a program registered for itself, without a person, such as VS Code when an MCP Server asks it to sign in. It runs on the student's computer or returns through `https://vscode.dev/redirect` or `https://insiders.vscode.dev/redirect`, it never has a secret, and it may ask only for `classroom`. Nobody vouches for the name it gives itself.
 _Avoid_: dynamic client, DCR client, guest client, a trusted name
 
 **Classroom API Key**:
