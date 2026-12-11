@@ -84,6 +84,8 @@ SCOPE_SHAPES: dict[str, ScopeShape] = {
 }
 _SCOPES = {shape.tokens: shape.scope for shape in SCOPE_SHAPES.values()}
 _LOOPBACK_HOSTS = ("127.0.0.1", "localhost")
+# The name the Authorization Page shows for a Registered Client that gave no name (ADR 0106).
+UNNAMED_REGISTERED_CLIENT = "未命名的程式"
 
 # How the student joined the sitting on the Authorization Page; the Student ID Token names it.
 LoginMethod = Literal["nickname", "google"]
@@ -147,7 +149,15 @@ class AuthorizationRequest:
 
     @property
     def client_name(self) -> str:
+        if self.client.registered:
+            return self.client.name or UNNAMED_REGISTERED_CLIENT
         return self.client.name or self.client.client_id
+
+    @property
+    def redirects_to_this_computer(self) -> bool:
+        """The redirect URI in use is an `http` loopback URI, so the client runs on this computer."""
+        uri = urlsplit(self.redirect_uri)
+        return uri.scheme == "http" and uri.hostname in _LOOPBACK_HOSTS
 
     def parameters(self) -> dict[str, str]:
         params = {

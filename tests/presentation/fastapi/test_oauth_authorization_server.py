@@ -1684,3 +1684,100 @@ def test_registered_client_may_ask_only_for_classroom(h, scope):
 
     assert response.status_code == 302
     assert _query(response.headers["location"])["error"] == "invalid_scope"
+
+
+# The Authorization Page does not trust a Registered Client's name (ADR 0106).
+
+REGISTERED_NOTE = "這個程式是自己登記的，VCRouter 沒有確認它的名字。"
+
+
+def _page_text(response) -> str:
+    return html.unescape(re.sub(r"<[^>]+>", " ", response.text))
+
+
+def test_registered_client_page_says_the_name_is_not_checked_and_runs_on_this_computer(h):
+    client_id = _registered_client_id(h)
+
+    response = h.client.get("/oauth/authorize", params=_authorize_params(**_registered_params(client_id)))
+
+    assert response.status_code == 200
+    text = _page_text(response)
+    assert "「Visual Studio Code」" in text
+    assert REGISTERED_NOTE in text
+    assert "在這台電腦上執行" in text
+    assert "VS Code 網頁版" not in text
+
+
+def test_registered_client_page_says_it_runs_in_vscode_for_the_web(h):
+    client_id = _registered_client_id(h)
+
+    response = h.client.get(
+        "/oauth/authorize", params=_authorize_params(**_registered_params(client_id, VSCODE_WEB_CALLBACK))
+    )
+
+    text = _page_text(response)
+    assert REGISTERED_NOTE in text
+    assert "VS Code 網頁版" in text
+    assert "在這台電腦上執行" not in text
+
+
+def test_registered_client_with_a_configured_clients_name_still_gets_the_note(h):
+    client_id = _registered_client_id(h, client_name="VansPod")
+
+    text = _page_text(h.client.get("/oauth/authorize", params=_authorize_params(**_registered_params(client_id))))
+
+    assert "「VansPod」" in text
+    assert REGISTERED_NOTE in text
+
+
+def test_registered_client_without_a_name_is_an_unnamed_program(h):
+    client_id = _registered_client_id(h, client_name=None)
+
+    response = h.client.get("/oauth/authorize", params=_authorize_params(**_registered_params(client_id)))
+
+    text = _page_text(response)
+    assert "「未命名的程式」" in text
+    assert REGISTERED_NOTE in text
+    assert f"「{client_id}」" not in text
+
+
+def test_unnamed_registered_client_keeps_its_name_rule_on_the_refusal_page(h):
+    h.live_session()
+    client_id = _registered_client_id(h, client_name=None)
+
+    response = _nickname_post(h, "WRONG-CODE", "Ada", **_registered_params(client_id))
+
+    text = _page_text(response)
+    assert "「未命名的程式」" in text
+    assert REGISTERED_NOTE in text
+    assert f"「{client_id}」" not in text
+
+
+def test_registered_client_name_is_html_escaped(h):
+    client_id = _registered_client_id(h, client_name='<script>alert("x")</script>')
+
+    response = h.client.get("/oauth/authorize", params=_authorize_params(**_registered_params(client_id)))
+
+    assert "<script>alert" not in response.text
+    assert "&lt;script&gt;alert" in response.text
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {},
+        {"client_id": "vanspod", "redirect_uri": VANSPOD_CALLBACK, "scope": "openid classroom"},
+        {"client_id": "env-client"},
+    ],
+)
+def test_configured_client_page_has_no_registered_note(h, params):
+    text = _page_text(h.client.get("/oauth/authorize", params=_authorize_params(**params)))
+
+    assert "自己登記" not in text
+    assert "未命名的程式" not in text
+
+
+def test_configured_client_without_a_name_still_shows_its_client_id(h):
+    text = _page_text(h.client.get("/oauth/authorize", params=_authorize_params(client_id="env-client")))
+
+    assert "「env-client」" in text
