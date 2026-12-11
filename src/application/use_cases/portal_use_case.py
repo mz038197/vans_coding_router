@@ -710,6 +710,19 @@ class PortalUseCase:
         public_items = [{key: value for key, value in item.items() if key != "raw_prompt"} for item in items]
         return {"items": public_items, "limit": limit, "has_filter": has_filter}
 
+    def personal_prompt_logs(
+        self,
+        user_id: int,
+        keyword: str | None = None,
+        start_at: str | None = None,
+        end_at: str | None = None,
+    ) -> dict[str, Any]:
+        has_filter = any([keyword, start_at, end_at])
+        limit = 100 if has_filter else 10
+        items = self.repo.list_personal_prompt_logs(user_id, keyword, start_at, end_at, limit=limit)
+        public_items = [{key: value for key, value in item.items() if key != "raw_prompt"} for item in items]
+        return {"items": public_items, "limit": limit, "has_filter": has_filter}
+
     def prompt_log_detail(self, teacher_id: int, class_id: int, log_id: int) -> dict[str, Any] | None:
         self._assert_class_owner(teacher_id, class_id)
         return self.repo.get_prompt_log(teacher_id, class_id, log_id)

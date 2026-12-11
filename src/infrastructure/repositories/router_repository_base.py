@@ -1903,6 +1903,50 @@ class RouterRepositoryBase(ABC):
         with self._connect() as conn:
             return [dict(row) for row in conn.execute(self._sql(sql), params).fetchall()]
 
+    def list_personal_prompt_logs(
+        self,
+        user_id: int,
+        keyword: str | None = None,
+        start_at: str | None = None,
+        end_at: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """The caller's own Personal Prompt Logs: user_id matches and session_id is NULL. No Class join."""
+        params: list[Any] = [user_id]
+        sql = """
+            SELECT
+                l.id,
+                l.raw_prompt,
+                l.model,
+                l.status,
+                l.prompt_tokens,
+                l.completion_tokens,
+                l.total_tokens,
+                l.client_ip,
+                l.created_at,
+                l.message_preview,
+                l.response_preview,
+                l.api_endpoint,
+                l.tier_name,
+                l.tier_confidence
+            FROM prompt_logs l
+            WHERE l.user_id = ? AND l.session_id IS NULL
+        """
+        if keyword:
+            sql += " AND (l.raw_prompt LIKE ? OR l.message_preview LIKE ? OR l.response_preview LIKE ?)"
+            like = f"%{keyword}%"
+            params.extend([like, like, like])
+        if start_at:
+            sql += " AND l.created_at >= ?"
+            params.append(start_at)
+        if end_at:
+            sql += " AND l.created_at <= ?"
+            params.append(end_at)
+        sql += " ORDER BY l.created_at DESC LIMIT ?"
+        params.append(limit)
+        with self._connect() as conn:
+            return [dict(row) for row in conn.execute(self._sql(sql), params).fetchall()]
+
     def get_prompt_log(self, teacher_id: int, class_id: int, log_id: int) -> dict[str, Any] | None:
         with self._connect() as conn:
             row = conn.execute(
