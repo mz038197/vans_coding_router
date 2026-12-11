@@ -205,8 +205,16 @@ A signed statement of who a student is in one sitting: the Display Name, the Cla
 _Avoid_: access token, a key, proof that the key is valid, teacher ID token
 
 **OAuth Client**:
-A registered caller of the Authorization Page, such as MiTAC Agent Builder, a Partner Service's teacher surface, VansPod, or the Vans VS Code extension, with its own redirect URIs and the scopes it may ask for. A client on a student's computer has no secret. It is not a Partner Service's Service Credential.
+A known caller of the Authorization Page, with its own redirect URIs and the scopes it may ask for. It is a Configured Client or a Registered Client. A client on a student's computer has no secret. It is not a Partner Service's Service Credential.
 _Avoid_: app, integration, Partner Service as the client
+
+**Configured Client**:
+An OAuth Client that the router's configuration names, such as MiTAC Agent Builder, a Partner Service's teacher surface, VansPod, or the Vans VS Code extension. Only the router's owner adds or removes one. It may have a secret, and it may ask for any scope that its configuration allows.
+_Avoid_: static client, pre-registered client, built-in client
+
+**Registered Client**:
+An OAuth Client that a program registered for itself, without a person, such as VS Code when an MCP Server asks it to sign in. It runs on the student's computer or returns through `https://vscode.dev/redirect`, it never has a secret, and it may ask only for `classroom`. Nobody vouches for the name it gives itself.
+_Avoid_: dynamic client, DCR client, guest client, a trusted name
 
 **Classroom API Key**:
 A per-student credential the router issues for one Class Session. It is an opaque `vcr_sk_` secret that only the router verifies, and the router stores only its hash. One student has one key for that sitting; redeeming again with the same identity returns it. It expires at that sitting's expiry; a later change to the sitting's start or expiry applies to it without a new redeem. Before that expiry it also ends when that student is disabled, or when its Class is not active or past the Class end. The Class being active with its end still ahead accepts an unexpired key again without a new redeem; enabling a disabled student does not, and the student redeems again. No Partner Service opens this router's database to accept it; each asks the Key Check, which answers an accepted key with its student, Class, and Class Session integer ids and the student's Display Name, and not with an email or the key id. It answers as a student of its Class even when its holder is a teacher or an admin. It does not carry a nickname, an email, or a personal name. It is distinct from a Personal API Key.
