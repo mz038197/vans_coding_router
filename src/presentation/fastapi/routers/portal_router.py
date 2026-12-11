@@ -766,6 +766,22 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
             logger.exception("Portal quarantine release failed")
             raise HTTPException(status_code=500, detail="伺服器錯誤，請稍後再試") from None
 
+    @router.get("/me/prompt-logs")
+    async def my_prompt_logs(
+        keyword: str | None = None,
+        start_at: str | None = None,
+        end_at: str | None = None,
+        session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
+    ):
+        return portal_call(
+            lambda: portal_use_case.personal_prompt_logs(
+                current_user_id(session_user_id),
+                keyword,
+                start_at,
+                end_at,
+            )
+        )
+
     @router.get("/teacher/classes/{class_id}/prompt-logs")
     async def prompt_logs(
         class_id: int,

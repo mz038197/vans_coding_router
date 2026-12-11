@@ -442,3 +442,44 @@ def test_postgres_class_sessions_of_many_classes_in_one_call(postgres_repo):
         {"id": b["id"], "class_id": second["id"], "name": "Week 1", "session_at": b["session_at"], "expires_at": b["expires_at"]},
     ]
     assert repo.list_class_sessions_of_classes([]) == []
+
+
+def test_postgres_personal_prompt_logs_list_own_rows_with_no_session_and_apply_filters(postgres_repo):
+    from src.domain.entities.auth import AuthContext
+
+    repo = postgres_repo
+    teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")
+    other = repo.upsert_google_user("other@school.edu", "Other")
+    student = repo.upsert_google_user("student@gmail.com", "Student")
+    klass = repo.create_class(teacher["id"], "AI", None)
+    session = repo.create_class_session(klass["id"], teacher["id"], "Sitting")
+    classroom = repo.verify_api_key_context(repo.redeem_invite(session["invite_code"], student["id"])["api_key"])
+
+    def personal(user, prompt, **kwargs):
+        repo.log_prompt(AuthContext(user_id=user["id"], email=None, name=None), prompt, prompt, "m", "ok", None, **kwargs)
+
+    personal(teacher, "alpha", message_preview="needle-msg")
+    personal(teacher, "beta", response_preview="needle-reply")
+    personal(teacher, "gamma")
+    personal(other, "other alpha")
+    repo.log_prompt(classroom, "classroom alpha", "classroom alpha", "m", "ok", None)
+    with repo._connect() as conn:
+        for day, prompt in enumerate(["alpha", "beta", "gamma"], start=1):
+            conn.execute(
+                "UPDATE prompt_logs SET created_at = %s WHERE raw_prompt = %s",
+                (f"2026-06-0{day}T00:00:00+00:00", prompt),
+            )
+
+    own = repo.list_personal_prompt_logs(teacher["id"])
+    keyword = repo.list_personal_prompt_logs(teacher["id"], keyword="needle")
+    by_name = repo.list_personal_prompt_logs(teacher["id"], keyword="Teacher")
+    ranged = repo.list_personal_prompt_logs(
+        teacher["id"], start_at="2026-06-02T00:00:00+00:00", end_at="2026-06-02T23:00:00+00:00"
+    )
+
+    assert [row["raw_prompt"] for row in own] == ["gamma", "beta", "alpha"]
+    assert sorted(row["raw_prompt"] for row in keyword) == ["alpha", "beta"]
+    assert by_name == []
+    assert [row["raw_prompt"] for row in ranged] == ["beta"]
+    assert repo.list_personal_prompt_logs(student["id"]) == []
+    assert len(repo.list_personal_prompt_logs(teacher["id"], limit=2)) == 2
