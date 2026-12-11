@@ -1340,6 +1340,19 @@ def test_token_redirect_uri_must_be_the_requested_one_port_included(h):
 
 VSCODE_LOOPBACK = "http://127.0.0.1:33418/"
 DEVICE_CODE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
+VSCODE_PORTLESS_LOOPBACK = "http://127.0.0.1/"
+VSCODE_LOOPBACK_OTHER_PORT = "http://127.0.0.1:50123/"
+# The registration that VS Code desktop sends (microsoft/vscode src/vs/base/common/oauth.ts, VC-136).
+VSCODE_REGISTRATION = {
+    "client_name": "Visual Studio Code",
+    "client_uri": "https://code.visualstudio.com",
+    "grant_types": ["authorization_code", "refresh_token", DEVICE_CODE_GRANT],
+    "response_types": ["code"],
+    "redirect_uris": [VSCODE_INSIDERS_CALLBACK, VSCODE_WEB_CALLBACK, VSCODE_PORTLESS_LOOPBACK, VSCODE_LOOPBACK],
+    "token_endpoint_auth_method": "none",
+    "application_type": "native",
+    "scope": "classroom",
+}
 
 
 def _register(h: "Harness", **metadata):
@@ -1583,48 +1596,17 @@ def test_registered_client_gets_the_students_classroom_key_and_refreshes_it(h):
     assert refreshed.json()["access_token"] == first["access_token"]
 
 
-def test_vscode_registration_with_device_code_signs_in_and_refreshes(h):
-    # The metadata that VS Code desktop sends (VC-135).
-    _, _, session = h.live_session()
-    response = _register(
-        h,
-        grant_types=["authorization_code", "refresh_token", DEVICE_CODE_GRANT],
-        response_types=["code"],
-        token_endpoint_auth_method="none",
-    )
-    assert response.status_code == 201, response.text
-    assert response.json()["grant_types"] == ["authorization_code", "refresh_token"]
-    client_id = response.json()["client_id"]
-    assert client_id.startswith("rc_")
-
-    code = _nickname_code(h, session["invite_code"], "Ada", **_registered_params(client_id))
-    tokens = _token(h, code, redirect_uri=VSCODE_LOOPBACK, auth=None, client_id=client_id)
-
-    assert tokens.status_code == 200, tokens.text
-    refreshed = _refresh(h, tokens.json()["refresh_token"], auth=None, client_id=client_id)
-    assert refreshed.status_code == 200, refreshed.text
-    assert refreshed.json()["access_token"] == tokens.json()["access_token"]
-
-
-# The registration that VS Code desktop sends (microsoft/vscode src/vs/base/common/oauth.ts, VC-136).
-VSCODE_REGISTRATION = {
-    "client_name": "Visual Studio Code",
-    "client_uri": "https://code.visualstudio.com",
-    "grant_types": ["authorization_code", "refresh_token", DEVICE_CODE_GRANT],
-    "response_types": ["code"],
-    "redirect_uris": [VSCODE_INSIDERS_CALLBACK, VSCODE_WEB_CALLBACK, "http://127.0.0.1/", VSCODE_LOOPBACK],
-    "token_endpoint_auth_method": "none",
-    "application_type": "native",
-    "scope": "classroom",
-}
-
-
-@pytest.mark.parametrize("redirect_uri", [VSCODE_LOOPBACK, "http://127.0.0.1:50123/", VSCODE_INSIDERS_CALLBACK])
+@pytest.mark.parametrize(
+    "redirect_uri",
+    [*VSCODE_REGISTRATION["redirect_uris"], VSCODE_LOOPBACK_OTHER_PORT],
+)
 def test_vscode_desktop_registration_signs_in_and_refreshes(h, redirect_uri):
     _, _, session = h.live_session()
     response = h.client.post("/oauth/register", json=VSCODE_REGISTRATION)
     assert response.status_code == 201, response.text
     assert response.json()["redirect_uris"] == VSCODE_REGISTRATION["redirect_uris"]
+    # The router ignores the device_code grant (VC-135).
+    assert response.json()["grant_types"] == ["authorization_code", "refresh_token"]
     client_id = response.json()["client_id"]
 
     code = _nickname_code(h, session["invite_code"], "Ada", **_registered_params(client_id, redirect_uri))
