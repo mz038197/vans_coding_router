@@ -114,7 +114,7 @@ def _registered_note(request: AuthorizationRequest) -> str:
     host = urlsplit(request.redirect_uri).hostname
     if request.redirects_to_this_computer:
         where = "它在這台電腦上執行。"
-    elif host == "vscode.dev":
+    elif host in ("vscode.dev", "insiders.vscode.dev"):
         where = "它在 VS Code 網頁版執行。"
     else:
         where = f"完成後會回到 {host or request.redirect_uri}。"
