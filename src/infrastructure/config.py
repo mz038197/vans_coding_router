@@ -76,6 +76,9 @@ class OAuthClientSettings:
     A client with a secret names either the secret's SHA-256 hex (`client_secret_sha256`)
     or the env var that holds it (`client_secret_env`), never the secret itself. A client
     with neither is a public client and proves itself by PKCE alone.
+
+    A Registered Client (ADR 0106) has the same shape with `registered` set: the router
+    builds it from its signed `client_id`, never from the configuration.
     """
 
     client_id: str
@@ -84,6 +87,7 @@ class OAuthClientSettings:
     name: str = ""
     client_secret_sha256: str = ""
     client_secret_env: str = ""
+    registered: bool = False
 
     @property
     def has_secret(self) -> bool:
@@ -93,6 +97,12 @@ class OAuthClientSettings:
 @dataclass(frozen=True)
 class OAuthSettings:
     clients: dict[str, OAuthClientSettings] = field(default_factory=dict)
+    # Non-loopback redirect URIs that a Registered Client may register (ADR 0106). Exact match.
+    registered_client_redirect_uris: tuple[str, ...] = ()
+
+
+# A Registered Client's client_id starts with this prefix (ADR 0106); a Configured Client's must not.
+REGISTERED_CLIENT_ID_PREFIX = "rc_"
 
 
 def _parse_oauth_settings(raw: dict[str, Any] | None) -> OAuthSettings:
@@ -105,6 +115,11 @@ def _parse_oauth_settings(raw: dict[str, Any] | None) -> OAuthSettings:
         client_id = str(raw_id).strip()
         if not client_id or not isinstance(item, dict):
             raise ValueError("oauth.clients entries need a client id and a mapping")
+        if client_id.startswith(REGISTERED_CLIENT_ID_PREFIX):
+            raise ValueError(
+                f"oauth.clients.{client_id}: a Configured Client id must not start with "
+                f"{REGISTERED_CLIENT_ID_PREFIX!r}, which marks a Registered Client"
+            )
         redirect_uris = item.get("redirect_uris") or []
         if not isinstance(redirect_uris, list) or not redirect_uris:
             raise ValueError(f"oauth.clients.{client_id}.redirect_uris must be a non-empty list")
@@ -130,7 +145,13 @@ def _parse_oauth_settings(raw: dict[str, Any] | None) -> OAuthSettings:
             client_secret_sha256=secret_sha256,
             client_secret_env=secret_env,
         )
-    return OAuthSettings(clients=clients)
+    raw_registered = data.get("registered_client_redirect_uris") or []
+    if not isinstance(raw_registered, list) or not all(isinstance(uri, str) and uri.strip() for uri in raw_registered):
+        raise ValueError("oauth.registered_client_redirect_uris must be a list of URIs")
+    return OAuthSettings(
+        clients=clients,
+        registered_client_redirect_uris=tuple(uri.strip() for uri in raw_registered),
+    )
 
 
 CAPABILITY_AUDIO_SPEECH = "audio_speech"

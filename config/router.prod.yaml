@@ -76,6 +76,10 @@ web_search:
 # with a client registered and no signing key, production refuses to start.
 # See guide/DEPLOYMENT.md (OAuth authorization server).
 oauth:
+  # Registered Clients (ADR 0106) register themselves at POST /oauth/register. Each redirect URI
+  # must be an http 127.0.0.1 or localhost URI (any port), or match one entry here exactly.
+  registered_client_redirect_uris:
+    - "https://vscode.dev/redirect"
   clients:
     # MiTAC Agent Builder instances: 172.16.36.62 is MiTAC's test instance (reached over
     # VPN); the 台南一中 instance is 192.168.7.97 on the school network and

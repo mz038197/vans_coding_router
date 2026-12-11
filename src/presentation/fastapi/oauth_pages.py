@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 from html import escape
+from urllib.parse import urlsplit
 
 from src.application.use_cases.oauth_use_case import AuthorizationRequest
 
@@ -106,6 +107,20 @@ def _hidden(request: AuthorizationRequest) -> str:
     )
 
 
+def _registered_note(request: AuthorizationRequest) -> str:
+    """For a Registered Client: nobody checked its name, and where it runs (ADR 0106)."""
+    if not request.client.registered:
+        return ""
+    host = urlsplit(request.redirect_uri).hostname
+    if request.redirects_to_this_computer:
+        where = "它在這台電腦上執行。"
+    elif host == "vscode.dev":
+        where = "它在 VS Code 網頁版執行。"
+    else:
+        where = f"完成後會回到 {host or request.redirect_uri}。"
+    return f'    <p class="hint">這個程式是自己登記的，VCRouter 沒有確認它的名字。{escape(where)}</p>\n'
+
+
 def classroom_page(
     request: AuthorizationRequest,
     *,
@@ -116,7 +131,7 @@ def classroom_page(
     client = escape(request.client_name)
     body = f"""    <h1>加入課堂</h1>
     <p class="muted">「{client}」要取得你在這堂課的 Classroom API Key。請輸入老師給的邀請碼，再用暱稱加入。</p>
-{_error(error)}    <form method="post" action="/oauth/authorize">
+{_registered_note(request)}{_error(error)}    <form method="post" action="/oauth/authorize">
 {_hidden(request)}
       <label for="invite_code">邀請碼</label>
       <input id="invite_code" class="code" type="text" name="invite_code" value="{escape(invite_code)}"

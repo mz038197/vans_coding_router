@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import importlib.util
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -178,6 +179,23 @@ def test_production_without_clients_starts_with_the_authorization_server_off(tmp
     assert container.oauth_use_case is None
 
 
+def test_registration_endpoint_is_absent_when_the_authorization_server_is_off(tmp_path, monkeypatch):
+    monkeypatch.setenv("FLY_APP_NAME", "vans-coding-router")
+    monkeypatch.setenv("VCR_SERVICE_TOKENS", '{"%s": "road-test"}' % SECRET_HASH)
+    monkeypatch.setenv("VCR_CONFIG", _config(tmp_path, public_url="https://router.example"))
+    # app.py builds its app on import; load a fresh copy so the shared `app` module stays as it is.
+    spec = importlib.util.spec_from_file_location("app_without_oauth", "app.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.container.oauth_use_case is None
+
+    response = TestClient(module.app).post(
+        "/oauth/register", json={"redirect_uris": ["http://127.0.0.1/callback"]}
+    )
+
+    assert response.status_code == 404
+
+
 def test_production_serves_with_the_configured_signing_key(tmp_path, monkeypatch):
     monkeypatch.setenv("FLY_APP_NAME", "vans-coding-router")
     monkeypatch.setenv("VCR_SERVICE_TOKENS", '{"%s": "road-test"}' % SECRET_HASH)
@@ -243,3 +261,17 @@ def test_configs_register_vanspod_and_the_extension_as_public_student_clients(na
     for client_id in ("vanspod", "vans-classroom-extension"):
         assert clients[client_id].scopes == ("openid", "classroom")
         assert not clients[client_id].has_secret
+
+
+def test_configured_client_named_like_a_registered_client_refuses_to_start(tmp_path):
+    lines = ["oauth:", "  clients:", "    rc_vanspod:", '      redirect_uris: ["http://127.0.0.1/cb"]', "      scopes: [classroom]"]
+
+    with pytest.raises(ValueError, match="rc_"):
+        build_container(request_timeout=1.0, config_path=_config(tmp_path, oauth=lines))
+
+
+@pytest.mark.parametrize("name", ["router.example.yaml", "router.prod.yaml"])
+def test_configs_let_registered_clients_return_only_through_vscode_dev(name):
+    oauth = load_router_settings(f"config/{name}").oauth
+
+    assert oauth.registered_client_redirect_uris == ("https://vscode.dev/redirect",)

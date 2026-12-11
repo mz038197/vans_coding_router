@@ -50,7 +50,10 @@ _PEM = (
 )
 
 
-def _settings(tmp_path) -> RouterSettings:
+VSCODE_WEB_CALLBACK = "https://vscode.dev/redirect"
+
+
+def _settings(tmp_path, *, session_secret: str = "test-session-secret") -> RouterSettings:
     return RouterSettings(
         path=str(tmp_path / "router.yaml"),
         public_url=PUBLIC_URL,
@@ -58,7 +61,7 @@ def _settings(tmp_path) -> RouterSettings:
         auth=AuthSettings(
             teacher_domain="school.edu",
             admin_emails=("admin@gmail.com",),
-            session_secret="test-session-secret",
+            session_secret=session_secret,
             dev_auth_enabled=True,
         ),
         oauth=OAuthSettings(
@@ -94,14 +97,15 @@ def _settings(tmp_path) -> RouterSettings:
                     redirect_uris=(BOOKING_CALLBACK,),
                     scopes=("openid", "teacher"),
                 ),
-            }
+            },
+            registered_client_redirect_uris=(VSCODE_WEB_CALLBACK,),
         ),
     )
 
 
 class Harness:
-    def __init__(self, tmp_path, *, google: bool = False):
-        self.settings = _settings(tmp_path)
+    def __init__(self, tmp_path, *, google: bool = False, session_secret: str = "test-session-secret"):
+        self.settings = _settings(tmp_path, session_secret=session_secret)
         if google:
             self.settings = replace(
                 self.settings,
@@ -673,7 +677,7 @@ def test_refresh_needs_the_clients_secret(h):
     assert response.json()["error"] == "invalid_client"
 
 
-@pytest.mark.parametrize("refresh_token", ["", "not-a-token", "eyJ9.c2ln"])
+@pytest.mark.parametrize("refresh_token", ["", "not-a-token", "eyJ9.c2ln", "eyJ9.é"])
 def test_missing_or_forged_refresh_token_is_refused(h, refresh_token):
     response = _refresh(h, refresh_token)
 
@@ -1329,3 +1333,452 @@ def test_token_redirect_uri_must_be_the_requested_one_port_included(h):
 
     assert response.status_code == 400
     assert response.json()["error"] == "invalid_grant"
+
+
+# Registered Clients (ADR 0106): Dynamic Client Registration with the registration in the client_id.
+
+VSCODE_LOOPBACK = "http://127.0.0.1:33418/"
+
+
+def _register(h: "Harness", **metadata):
+    body = {"client_name": "Visual Studio Code", "redirect_uris": [VSCODE_LOOPBACK, VSCODE_WEB_CALLBACK]}
+    body.update(metadata)
+    return h.client.post("/oauth/register", json={k: v for k, v in body.items() if v is not None})
+
+
+def _registered_client_id(h: "Harness", **metadata) -> str:
+    response = _register(h, **metadata)
+    assert response.status_code == 201, response.text
+    return response.json()["client_id"]
+
+
+@pytest.mark.parametrize("path", ["/.well-known/oauth-authorization-server", "/.well-known/openid-configuration"])
+def test_discovery_names_the_registration_endpoint(h, path):
+    assert h.client.get(path).json()["registration_endpoint"] == f"{PUBLIC_URL}/oauth/register"
+
+
+def test_registration_answers_201_with_a_public_classroom_client(h):
+    before = int(datetime.now(UTC).timestamp())
+
+    response = _register(h)
+
+    assert response.status_code == 201, response.text
+    assert response.headers["cache-control"] == "no-store"
+    body = response.json()
+    assert body["client_id"].startswith("rc_")
+    assert before <= body["client_id_issued_at"] <= int(datetime.now(UTC).timestamp())
+    assert body["client_name"] == "Visual Studio Code"
+    assert body["redirect_uris"] == [VSCODE_LOOPBACK, VSCODE_WEB_CALLBACK]
+    assert body["scope"] == "classroom"
+    assert body["token_endpoint_auth_method"] == "none"
+    assert body["grant_types"] == ["authorization_code", "refresh_token"]
+    assert body["response_types"] == ["code"]
+    assert not {"client_secret", "registration_access_token", "registration_client_uri"} & set(body)
+
+
+def test_registration_without_a_name_answers_without_client_name(h):
+    body = _register(h, client_name=None).json()
+
+    assert "client_name" not in body
+    assert body["client_id"].startswith("rc_")
+
+
+@pytest.mark.parametrize(
+    "redirect_uris",
+    [
+        ["http://localhost/callback"],
+        ["http://127.0.0.1:8123/oauth/callback"],
+        [VSCODE_WEB_CALLBACK],
+    ],
+)
+def test_registration_accepts_loopback_and_the_configured_list(h, redirect_uris):
+    response = _register(h, redirect_uris=redirect_uris)
+
+    assert response.status_code == 201, response.text
+    assert response.json()["redirect_uris"] == redirect_uris
+
+
+@pytest.mark.parametrize(
+    "redirect_uris",
+    [
+        ["https://evil.example/callback"],
+        ["https://vscode.dev/redirect/other"],
+        ["https://vscode.dev/redirect?x=1"],
+        ["https://127.0.0.1:8123/callback"],
+        ["http://127.0.0.2/callback"],
+        ["http://evil@127.0.0.1/callback"],
+        ["http://127.0.0.1:notaport/callback"],
+        ["http://127.0.0.1/callback#frag"],
+        ["vscode://vans-coding.vans-classroom-install/oauth/callback"],
+        [VSCODE_LOOPBACK, "https://evil.example/callback"],
+        [VSCODE_LOOPBACK, 5],
+        "http://127.0.0.1/callback",
+        [],
+        None,
+    ],
+)
+def test_registration_refuses_other_redirect_uris(h, redirect_uris):
+    response = _register(h, redirect_uris=redirect_uris)
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_redirect_uri"
+    assert response.json()["error_description"]
+
+
+@pytest.mark.parametrize("content", [b"not json", b"[]", b'"x"'])
+def test_registration_needs_a_json_object(h, content):
+    response = h.client.post("/oauth/register", content=content, headers={"Content-Type": "application/json"})
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_client_metadata"
+
+
+@pytest.mark.parametrize("scope", [None, "classroom"])
+def test_registration_without_scope_or_with_classroom_gets_classroom(h, scope):
+    response = _register(h, scope=scope)
+
+    assert response.status_code == 201, response.text
+    assert response.json()["scope"] == "classroom"
+
+
+def _assert_invalid_client_metadata(response):
+    assert response.status_code == 400
+    assert set(response.json()) == {"error", "error_description"}
+    assert response.json()["error"] == "invalid_client_metadata"
+    assert response.json()["error_description"]
+
+
+@pytest.mark.parametrize("scope", ["teacher", "openid classroom", "classroom openid", "", 5])
+def test_registration_refuses_a_scope_other_than_classroom(h, scope):
+    _assert_invalid_client_metadata(_register(h, scope=scope))
+
+
+@pytest.mark.parametrize("method", [None, "none"])
+def test_registration_without_an_auth_method_or_with_none_is_a_public_client(h, method):
+    response = _register(h, token_endpoint_auth_method=method)
+
+    assert response.status_code == 201, response.text
+    assert response.json()["token_endpoint_auth_method"] == "none"
+    assert "client_secret" not in response.json()
+
+
+@pytest.mark.parametrize("method", ["client_secret_basic", "client_secret_post", "private_key_jwt", ""])
+def test_registration_refuses_an_auth_method_other_than_none(h, method):
+    _assert_invalid_client_metadata(_register(h, token_endpoint_auth_method=method))
+
+
+@pytest.mark.parametrize(
+    ("grant_types", "response_types"),
+    [
+        (["authorization_code"], ["code"]),
+        (["authorization_code", "refresh_token"], None),
+        (None, ["code"]),
+        ([], []),
+    ],
+)
+def test_registration_accepts_grant_and_response_types_inside_the_router_values(h, grant_types, response_types):
+    response = _register(h, grant_types=grant_types, response_types=response_types)
+
+    assert response.status_code == 201, response.text
+    assert response.json()["grant_types"] == ["authorization_code", "refresh_token"]
+    assert response.json()["response_types"] == ["code"]
+
+
+@pytest.mark.parametrize(
+    "grant_types",
+    [["client_credentials"], ["authorization_code", "implicit"], ["urn:ietf:params:oauth:grant-type:device_code"], "authorization_code", [5]],
+)
+def test_registration_refuses_other_grant_types(h, grant_types):
+    _assert_invalid_client_metadata(_register(h, grant_types=grant_types))
+
+
+@pytest.mark.parametrize("response_types", [["token"], ["code", "id_token"], ["code id_token"], "code", [None]])
+def test_registration_refuses_other_response_types(h, response_types):
+    _assert_invalid_client_metadata(_register(h, response_types=response_types))
+
+
+def test_registration_accepts_a_client_name_of_64_characters(h):
+    response = _register(h, client_name="程" * 64)
+
+    assert response.status_code == 201, response.text
+    assert response.json()["client_name"] == "程" * 64
+
+
+@pytest.mark.parametrize("client_name", ["x" * 65, "程" * 65, 5], ids=["ascii-65", "cjk-65", "not-a-string"])
+def test_registration_refuses_a_client_name_longer_than_64_characters(h, client_name):
+    _assert_invalid_client_metadata(_register(h, client_name=client_name))
+
+
+def test_registration_accepts_5_redirect_uris(h):
+    uris = [f"http://127.0.0.1:{port}/" for port in range(33410, 33415)]
+
+    response = _register(h, redirect_uris=uris)
+
+    assert response.status_code == 201, response.text
+    assert response.json()["redirect_uris"] == uris
+
+
+def test_registration_refuses_more_than_5_redirect_uris(h):
+    response = _register(h, redirect_uris=[f"http://127.0.0.1:{port}/" for port in range(33410, 33416)])
+
+    assert response.status_code == 400
+    assert set(response.json()) == {"error", "error_description"}
+    assert response.json()["error"] == "invalid_redirect_uri"
+
+
+def test_registration_ignores_other_fields(h):
+    extra = {
+        "logo_uri": "https://example.com/logo.png",
+        "client_uri": "https://example.com/",
+        "software_id": "vscode-mcp-software-id",
+        "software_version": "1.99.0",
+        "contacts": ["someone@example.com"],
+    }
+
+    response = _register(h, **extra)
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert not set(extra) & set(body)
+    payload = body["client_id"].removeprefix("rc_").partition(".")[0]
+    decoded = base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)).decode("utf-8")
+    assert not any(value in decoded for value in ("example.com", "vscode-mcp-software-id", "1.99.0"))
+
+
+def _registered_params(client_id: str, redirect_uri: str = VSCODE_LOOPBACK, **extra) -> dict:
+    return {"client_id": client_id, "redirect_uri": redirect_uri, "scope": "classroom", **extra}
+
+
+def test_registered_client_gets_the_students_classroom_key_and_refreshes_it(h):
+    _, _, session = h.live_session()
+    client_id = _registered_client_id(h)
+
+    code = _nickname_code(h, session["invite_code"], "Ada", **_registered_params(client_id))
+    response = _token(h, code, redirect_uri=VSCODE_LOOPBACK, auth=None, client_id=client_id)
+
+    assert response.status_code == 200, response.text
+    first = response.json()
+    assert first["access_token"].startswith("vcr_sk_")
+    assert first["scope"] == "classroom"
+    assert "id_token" not in first
+    # The same key that a second redeem by the same student returns.
+    again = _token(h, _nickname_code(h, session["invite_code"], "Ada"))
+    assert again.json()["access_token"] == first["access_token"]
+
+    refreshed = _refresh(h, first["refresh_token"], auth=None, client_id=client_id)
+
+    assert refreshed.status_code == 200, refreshed.text
+    assert refreshed.json()["access_token"] == first["access_token"]
+
+
+def test_registered_client_needs_pkce_at_the_token_endpoint(h):
+    _, _, session = h.live_session()
+    client_id = _registered_client_id(h)
+    code = _nickname_code(h, session["invite_code"], "Ada", **_registered_params(client_id))
+
+    response = _token(h, code, verifier=_pkce(b"w")[0], redirect_uri=VSCODE_LOOPBACK, auth=None, client_id=client_id)
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_grant"
+
+
+def test_registered_clients_refresh_token_belongs_to_that_client(h):
+    _, _, session = h.live_session()
+    client_id = _registered_client_id(h)
+    other_id = _registered_client_id(h, client_name="Other")
+    code = _nickname_code(h, session["invite_code"], "Ada", **_registered_params(client_id))
+    tokens = _token(h, code, redirect_uri=VSCODE_LOOPBACK, auth=None, client_id=client_id).json()
+
+    response = _refresh(h, tokens["refresh_token"], auth=None, client_id=other_id)
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_grant"
+
+
+@pytest.mark.parametrize("redirect_uri", ["http://127.0.0.1:50123/", "http://127.0.0.1:1/"])
+def test_registered_loopback_redirect_uri_may_use_another_port(h, redirect_uri):
+    _, _, session = h.live_session()
+    client_id = _registered_client_id(h)
+
+    code = _nickname_code(h, session["invite_code"], "Ada", **_registered_params(client_id, redirect_uri))
+    response = _token(h, code, redirect_uri=redirect_uri, auth=None, client_id=client_id)
+
+    assert response.status_code == 200, response.text
+
+
+def test_registered_client_may_use_its_vscode_web_redirect(h):
+    _, _, session = h.live_session()
+    client_id = _registered_client_id(h)
+
+    response = _nickname_post(h, session["invite_code"], "Ada", **_registered_params(client_id, VSCODE_WEB_CALLBACK))
+
+    assert response.status_code == 303
+    assert response.headers["location"].startswith(VSCODE_WEB_CALLBACK + "?")
+
+
+def _tamper(client_id: str) -> str:
+    """Swap every list in the signed registration for an attacker's redirect URI, and keep the signature."""
+    body, _, signature = client_id.removeprefix("rc_").partition(".")
+    payload = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+    payload = {k: (["https://evil.example/callback"] if isinstance(v, list) else v) for k, v in payload.items()}
+    forged = base64.urlsafe_b64encode(json.dumps(payload).encode()).rstrip(b"=").decode()
+    return f"rc_{forged}.{signature}"
+
+
+def test_changed_registered_client_id_is_refused_on_the_page(h):
+    client_id = _tamper(_registered_client_id(h))
+
+    response = h.client.get(
+        "/oauth/authorize", params=_authorize_params(**_registered_params(client_id, "https://evil.example/callback"))
+    )
+
+    assert response.status_code == 400
+    assert "location" not in response.headers
+    assert "無法完成授權" in response.text
+
+
+@pytest.mark.parametrize("client_id", ["rc_", "rc_nonsense", "rc_e30.c2ln", "rc_e30.é", "rc_é.é"])
+def test_forged_registered_client_id_is_refused_on_the_page(h, client_id):
+    response = h.client.get("/oauth/authorize", params=_authorize_params(**_registered_params(client_id)))
+
+    assert response.status_code == 400
+    assert "location" not in response.headers
+
+
+def test_client_id_signed_with_another_secret_is_refused(h, tmp_path):
+    (tmp_path / "other").mkdir()
+    other = Harness(tmp_path / "other", session_secret="another-session-secret")
+    client_id = _registered_client_id(other)
+
+    response = h.client.get("/oauth/authorize", params=_authorize_params(**_registered_params(client_id)))
+
+    assert response.status_code == 400
+    assert "location" not in response.headers
+
+
+@pytest.mark.parametrize("client_id", ["rc_e30.c2ln", "rc_e30.é"])
+def test_forged_registered_client_is_unknown_at_the_token_endpoint(h, client_id):
+    response = _token(h, "code", redirect_uri=VSCODE_LOOPBACK, auth=None, client_id=client_id)
+
+    assert response.status_code == 401
+    assert response.json()["error"] == "invalid_client"
+
+
+@pytest.mark.parametrize(
+    "redirect_uri",
+    ["https://evil.example/callback", "http://127.0.0.1:8123/other", "http://localhost:33418/"],
+)
+def test_redirect_uri_outside_the_registration_is_refused_on_the_page(h, redirect_uri):
+    client_id = _registered_client_id(h, redirect_uris=[VSCODE_LOOPBACK])
+
+    response = h.client.get("/oauth/authorize", params=_authorize_params(**_registered_params(client_id, redirect_uri)))
+
+    assert response.status_code == 400
+    assert "location" not in response.headers
+
+
+@pytest.mark.parametrize("scope", ["openid classroom", "openid teacher", "openid"])
+def test_registered_client_may_ask_only_for_classroom(h, scope):
+    client_id = _registered_client_id(h)
+
+    response = h.client.get("/oauth/authorize", params=_authorize_params(**_registered_params(client_id, scope=scope)))
+
+    assert response.status_code == 302
+    assert _query(response.headers["location"])["error"] == "invalid_scope"
+
+
+# The Authorization Page does not trust a Registered Client's name (ADR 0106).
+
+REGISTERED_NOTE = "這個程式是自己登記的，VCRouter 沒有確認它的名字。"
+
+
+def _page_text(response) -> str:
+    return html.unescape(re.sub(r"<[^>]+>", " ", response.text))
+
+
+def test_registered_client_page_says_the_name_is_not_checked_and_runs_on_this_computer(h):
+    client_id = _registered_client_id(h)
+
+    response = h.client.get("/oauth/authorize", params=_authorize_params(**_registered_params(client_id)))
+
+    assert response.status_code == 200
+    text = _page_text(response)
+    assert "「Visual Studio Code」" in text
+    assert REGISTERED_NOTE in text
+    assert "在這台電腦上執行" in text
+    assert "VS Code 網頁版" not in text
+
+
+def test_registered_client_page_says_it_runs_in_vscode_for_the_web(h):
+    client_id = _registered_client_id(h)
+
+    response = h.client.get(
+        "/oauth/authorize", params=_authorize_params(**_registered_params(client_id, VSCODE_WEB_CALLBACK))
+    )
+
+    text = _page_text(response)
+    assert REGISTERED_NOTE in text
+    assert "VS Code 網頁版" in text
+    assert "在這台電腦上執行" not in text
+
+
+def test_registered_client_with_a_configured_clients_name_still_gets_the_note(h):
+    client_id = _registered_client_id(h, client_name="VansPod")
+
+    text = _page_text(h.client.get("/oauth/authorize", params=_authorize_params(**_registered_params(client_id))))
+
+    assert "「VansPod」" in text
+    assert REGISTERED_NOTE in text
+
+
+def test_registered_client_without_a_name_is_an_unnamed_program(h):
+    client_id = _registered_client_id(h, client_name=None)
+
+    response = h.client.get("/oauth/authorize", params=_authorize_params(**_registered_params(client_id)))
+
+    text = _page_text(response)
+    assert "「未命名的程式」" in text
+    assert REGISTERED_NOTE in text
+    assert f"「{client_id}」" not in text
+
+
+def test_unnamed_registered_client_keeps_its_name_rule_on_the_refusal_page(h):
+    h.live_session()
+    client_id = _registered_client_id(h, client_name=None)
+
+    response = _nickname_post(h, "WRONG-CODE", "Ada", **_registered_params(client_id))
+
+    text = _page_text(response)
+    assert "「未命名的程式」" in text
+    assert REGISTERED_NOTE in text
+    assert f"「{client_id}」" not in text
+
+
+def test_registered_client_name_is_html_escaped(h):
+    client_id = _registered_client_id(h, client_name='<script>alert("x")</script>')
+
+    response = h.client.get("/oauth/authorize", params=_authorize_params(**_registered_params(client_id)))
+
+    assert "<script>alert" not in response.text
+    assert "&lt;script&gt;alert" in response.text
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {},
+        {"client_id": "vanspod", "redirect_uri": VANSPOD_CALLBACK, "scope": "openid classroom"},
+        {"client_id": "env-client"},
+    ],
+)
+def test_configured_client_page_has_no_registered_note(h, params):
+    text = _page_text(h.client.get("/oauth/authorize", params=_authorize_params(**params)))
+
+    assert "自己登記" not in text
+    assert "未命名的程式" not in text
+
+
+def test_configured_client_without_a_name_still_shows_its_client_id(h):
+    text = _page_text(h.client.get("/oauth/authorize", params=_authorize_params(client_id="env-client")))
+
+    assert "「env-client」" in text
