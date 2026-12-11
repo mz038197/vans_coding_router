@@ -187,7 +187,7 @@ def _check_includes(metadata: dict[str, Any], field: str, required: str) -> None
 
     The router ignores every other value, such as the device_code grant that VS Code asks
     for (VC-135). RFC 7591 §3.2.1 lets the server replace the metadata that a client asks
-    for: the response always gives the values that every Registered Client gets.
+    for. The response always gives the values that every Registered Client gets.
     """
     given = metadata.get(field)
     if given is None:

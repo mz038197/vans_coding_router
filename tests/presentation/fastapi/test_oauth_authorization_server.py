@@ -1338,6 +1338,7 @@ def test_token_redirect_uri_must_be_the_requested_one_port_included(h):
 # Registered Clients (ADR 0106): Dynamic Client Registration with the registration in the client_id.
 
 VSCODE_LOOPBACK = "http://127.0.0.1:33418/"
+DEVICE_CODE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 
 
 def _register(h: "Harness", **metadata):
@@ -1473,7 +1474,7 @@ def test_registration_refuses_an_auth_method_other_than_none(h, method):
         (["authorization_code"], ["code"]),
         (["authorization_code", "refresh_token"], None),
         (None, ["code"]),
-        (["authorization_code", "implicit", "urn:ietf:params:oauth:grant-type:device_code"], ["code", "id_token"]),
+        (["authorization_code", "implicit", DEVICE_CODE_GRANT], ["code", "id_token"]),
     ],
 )
 def test_registration_ignores_grant_and_response_types_that_the_router_does_not_support(
@@ -1492,7 +1493,7 @@ def test_registration_ignores_grant_and_response_types_that_the_router_does_not_
         [],
         ["refresh_token"],
         ["client_credentials"],
-        ["urn:ietf:params:oauth:grant-type:device_code"],
+        [DEVICE_CODE_GRANT],
         "authorization_code",
         [5],
         ["authorization_code", 5],
@@ -1579,9 +1580,6 @@ def test_registered_client_gets_the_students_classroom_key_and_refreshes_it(h):
 
     assert refreshed.status_code == 200, refreshed.text
     assert refreshed.json()["access_token"] == first["access_token"]
-
-
-DEVICE_CODE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 
 
 def test_vscode_registration_with_device_code_signs_in_and_refreshes(h):
