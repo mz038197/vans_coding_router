@@ -1960,15 +1960,33 @@ class RouterRepositoryBase(ABC):
                 ),
                 (teacher_id, class_id, log_id),
             ).fetchone()
-            if not row:
-                return None
-            item = dict(row)
-            messages = prompt_log_messages(item.get("messages_json"), item.get("raw_prompt"))
-            return {
-                "messages": messages,
-                "api_endpoint": item.get("api_endpoint") or "",
-                "response_preview": item.get("response_preview") or "",
-            }
+            return self._prompt_log_detail(row)
+
+    def get_personal_prompt_log(self, user_id: int, log_id: int) -> dict[str, Any] | None:
+        """Detail of one Personal Prompt Log. Missing, other user's and session-bound rows all return None."""
+        with self._connect() as conn:
+            row = conn.execute(
+                self._sql(
+                    """
+                    SELECT l.messages_json, l.raw_prompt, l.api_endpoint, l.response_preview
+                    FROM prompt_logs l
+                    WHERE l.user_id = ? AND l.session_id IS NULL AND l.id = ?
+                    """
+                ),
+                (user_id, log_id),
+            ).fetchone()
+            return self._prompt_log_detail(row)
+
+    @staticmethod
+    def _prompt_log_detail(row: Any) -> dict[str, Any] | None:
+        if not row:
+            return None
+        item = dict(row)
+        return {
+            "messages": prompt_log_messages(item.get("messages_json"), item.get("raw_prompt")),
+            "api_endpoint": item.get("api_endpoint") or "",
+            "response_preview": item.get("response_preview") or "",
+        }
 
     def get_runtime_settings(self) -> dict[str, str]:
         with self._connect() as conn:

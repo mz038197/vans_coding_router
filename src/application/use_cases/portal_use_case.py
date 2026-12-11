@@ -723,6 +723,9 @@ class PortalUseCase:
         public_items = [{key: value for key, value in item.items() if key != "raw_prompt"} for item in items]
         return {"items": public_items, "limit": limit, "has_filter": has_filter}
 
+    def personal_prompt_log_detail(self, user_id: int, log_id: int) -> dict[str, Any] | None:
+        return self.repo.get_personal_prompt_log(user_id, log_id)
+
     def prompt_log_detail(self, teacher_id: int, class_id: int, log_id: int) -> dict[str, Any] | None:
         self._assert_class_owner(teacher_id, class_id)
         return self.repo.get_prompt_log(teacher_id, class_id, log_id)

@@ -341,6 +341,9 @@ class RouterRepositoryPort(Protocol):
     ) -> list[dict[str, Any]]:
         ...
 
+    def get_personal_prompt_log(self, user_id: int, log_id: int) -> dict[str, Any] | None:
+        ...
+
     def get_prompt_log(self, teacher_id: int, class_id: int, log_id: int) -> dict[str, Any] | None:
         ...
 

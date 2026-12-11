@@ -2712,3 +2712,55 @@ def test_me_prompt_logs_omits_archived_logs_and_leaves_the_class_list_unchanged(
     assert len(mine) == 1
     assert len(class_list) == 1
     assert class_list[0]["user_name"] == "Student"
+
+
+def _personal_log_id(repo, user):
+    return repo.list_personal_prompt_logs(user["id"], limit=1)[0]["id"]
+
+
+def test_me_prompt_log_detail_returns_the_same_shape_as_the_class_detail(tmp_path):
+    client, repo, teacher, _other, _student = _me_logs_setup(tmp_path)
+    from src.domain.entities.auth import AuthContext
+
+    repo.log_prompt(
+        AuthContext(user_id=teacher["id"], email=teacher["email"], name=teacher["name"]),
+        "ignored",
+        "ignored",
+        "fake-model",
+        "ok",
+        None,
+        message_preview="detail me",
+        response_preview="agent says hi",
+        api_endpoint="/v1/chat/completions",
+        messages_json='[{"role":"user","content":"detail me"},{"role":"assistant","content":"agent says hi"}]',
+    )
+
+    response = client.get(
+        f"/me/prompt-logs/{_personal_log_id(repo, teacher)}", cookies=_portal_cookie(repo, teacher)
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "messages": [
+            {"role": "user", "content": "detail me"},
+            {"role": "assistant", "content": "agent says hi"},
+        ],
+        "api_endpoint": "/v1/chat/completions",
+        "response_preview": "agent says hi",
+    }
+
+
+def test_me_prompt_log_detail_returns_one_404_for_missing_other_and_classroom_logs(tmp_path):
+    client, repo, teacher, other, student = _me_logs_setup(tmp_path)
+    _personal_log(repo, other, "theirs")
+    other_id = _personal_log_id(repo, other)
+    klass = _classroom_log(repo, teacher, student, "classroom")
+    classroom_id = repo.list_prompt_logs(teacher["id"], klass["id"], limit=1)[0]["id"]
+    cookies = _portal_cookie(repo, teacher)
+
+    responses = [client.get(f"/me/prompt-logs/{log_id}", cookies=cookies) for log_id in (other_id, classroom_id, 99999)]
+
+    for response in responses:
+        assert response.status_code == 404
+        assert response.json() == {"detail": "prompt log not found"}
+    assert client.get(f"/me/prompt-logs/{other_id}").status_code == 401
