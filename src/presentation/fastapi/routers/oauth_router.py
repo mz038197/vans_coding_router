@@ -11,6 +11,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from src.application.use_cases.oauth_use_case import (
     AuthorizationRequest,
     AuthorizationRequestError,
+    ClientRegistrationError,
     OAuthUseCase,
     PENDING_AUTHORIZATION_TTL,
     TeacherOnlyError,
@@ -147,6 +148,22 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
     @router.get("/.well-known/openid-configuration")
     async def discovery():
         return JSONResponse(oauth.discovery(), headers={"Access-Control-Allow-Origin": "*"})
+
+    @router.post("/oauth/register")
+    async def register(http_request: Request):
+        try:
+            metadata = await http_request.json()
+        except ValueError:
+            metadata = None
+        try:
+            answer = oauth.register_client(metadata)
+        except ClientRegistrationError as exc:
+            return JSONResponse(
+                {"error": exc.error, "error_description": exc.description},
+                status_code=400,
+                headers=_TOKEN_HEADERS,
+            )
+        return JSONResponse(answer, status_code=201, headers=_TOKEN_HEADERS)
 
     @router.get("/oauth/jwks")
     async def jwks():

@@ -26,6 +26,10 @@ A registered `http` loopback redirect URI (`127.0.0.1` or `localhost`) matches a
 on any port (RFC 8252 §7.3); every other part must match. Other redirect URIs match
 exactly. The code keeps the requested URI, port included, and the token endpoint
 requires that same URI.
+
+`OAuthClients.find` (oauth_clients.py) is the one lookup of a `client_id`: a Configured
+Client from the configuration, or a Registered Client (ADR 0106) from its signed
+`rc_` client_id. After the lookup, authorize, token and refresh treat both kinds alike.
 """
 
 from __future__ import annotations
@@ -44,6 +48,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, get_args
 from urllib.parse import parse_qsl, unquote_plus, urlencode, urlsplit, urlunsplit
 
+from src.application.use_cases.oauth_clients import ClientRegistrationError, OAuthClients
 from src.application.use_cases.portal_use_case import PortalUseCase
 from src.domain.ports.router_repository import RouterRepositoryPort
 from src.infrastructure.auth.oauth_signing import OAuthSigningKey
@@ -227,6 +232,7 @@ class OAuthUseCase:
         self._code_key = hmac.new(secret, b"vcr-oauth-authorization-code", hashlib.sha256).digest()
         self._pending_key = hmac.new(secret, b"vcr-oauth-pending-authorization", hashlib.sha256).digest()
         self._refresh_key = hmac.new(secret, b"vcr-oauth-classroom-refresh", hashlib.sha256).digest()
+        self.clients = OAuthClients(settings.oauth, settings.auth.session_secret, clock)
 
     # Discovery
 
@@ -236,6 +242,7 @@ class OAuthUseCase:
             "authorization_endpoint": f"{self.issuer}/oauth/authorize",
             "token_endpoint": f"{self.issuer}/oauth/token",
             "jwks_uri": f"{self.issuer}/oauth/jwks",
+            "registration_endpoint": f"{self.issuer}/oauth/register",
             "scopes_supported": list(SUPPORTED_SCOPES),
             "response_types_supported": ["code"],
             "response_modes_supported": ["query"],
@@ -268,6 +275,12 @@ class OAuthUseCase:
     def jwks(self) -> dict[str, Any]:
         return self.signing_key.jwks()
 
+    # Dynamic Client Registration (ADR 0106)
+
+    def register_client(self, metadata: Any) -> dict[str, Any]:
+        """Register a Registered Client. A refusal raises ClientRegistrationError."""
+        return self.clients.register(metadata)
+
     # Authorization request
 
     def parse_authorization_request(
@@ -284,7 +297,7 @@ class OAuthUseCase:
             params[name] = value
 
         client_id = params.get("client_id", "")
-        client = self.settings.oauth.clients.get(client_id) if client_id else None
+        client = self.clients.find(client_id)
         if client is None or "client_id" in duplicated:
             raise AuthorizationRequestError("invalid_client", "這個應用程式沒有登記在 VCRouter。")
         redirect_uri = params.get("redirect_uri", "")
@@ -591,7 +604,7 @@ class OAuthUseCase:
         if basic_id is not None and form_id is not None and form_id != basic_id:
             raise TokenRequestError("invalid_client", "client_id does not match the credentials", 401)
         client_id = basic_id if basic_id is not None else form_id
-        client = self.settings.oauth.clients.get(client_id or "")
+        client = self.clients.find(client_id)
         if client is None:
             raise TokenRequestError("invalid_client", "unknown client", 401)
         if client.has_secret:
