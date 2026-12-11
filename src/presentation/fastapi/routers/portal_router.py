@@ -782,6 +782,18 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
             )
         )
 
+    @router.get("/me/prompt-logs/{log_id}")
+    async def my_prompt_log_detail(
+        log_id: int,
+        session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
+    ):
+        detail = portal_call(
+            lambda: portal_use_case.personal_prompt_log_detail(current_user_id(session_user_id), log_id)
+        )
+        if detail is None:
+            raise HTTPException(status_code=404, detail="prompt log not found")
+        return detail
+
     @router.get("/teacher/classes/{class_id}/prompt-logs")
     async def prompt_logs(
         class_id: int,

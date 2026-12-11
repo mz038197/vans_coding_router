@@ -2166,10 +2166,10 @@
       document.getElementById('logsHint').textContent = '';
     }
 
-    // Shared by the Class list and 我的對話紀錄. personal drops the student column and the detail button.
+    // Shared by the Class list and 我的對話紀錄. personal drops the student column; both open the same detail view.
     function renderPromptLogTable(items, personal) {
       return `<table>
-          <tr><th>時間</th>${personal ? '' : '<th>學生</th>'}<th>端點</th><th>模型</th><th>狀態</th><th>使用者預覽</th>${personal ? '' : '<th>操作</th>'}</tr>
+          <tr><th>時間</th>${personal ? '' : '<th>學生</th>'}<th>端點</th><th>模型</th><th>狀態</th><th>使用者預覽</th><th>操作</th></tr>
           ${items.map(item => `
             <tr>
               <td>${escapeHtml(formatLocalDateTime(item.created_at))}</td>
@@ -2178,7 +2178,7 @@
               <td>${renderLogModel(item)}</td>
               <td>${renderStatusTag('prompt', item.status === 'rejected' ? 'rejected' : 'ok')}</td>
               <td><div class="logs-message-preview">${escapeHtml(formatLogPreview(item))}</div></td>
-              ${personal ? '' : `<td><button class="btn-secondary btn-sm" onclick="showPromptDetail(${item.id})">查看詳情</button></td>`}
+              <td><button class="btn-secondary btn-sm" onclick="showPromptDetail(${item.id}${personal ? ', true' : ''})">查看詳情</button></td>
             </tr>
           `).join('')}
         </table>`;
@@ -2198,10 +2198,10 @@
         : '未篩選，顯示最新 10 筆';
     }
 
-    async function showPromptDetail(logId) {
+    async function showPromptDetail(logId, personal = false) {
       const classId = document.getElementById('monitorClassId').value;
-      if (!classId) return;
-      const detail = await api(`/teacher/classes/${classId}/prompt-logs/${logId}`);
+      if (!personal && !classId) return;
+      const detail = await api(personal ? `/me/prompt-logs/${logId}` : `/teacher/classes/${classId}/prompt-logs/${logId}`);
       renderPromptDetail(detail);
       document.getElementById('promptDetailModal').classList.add('show');
     }

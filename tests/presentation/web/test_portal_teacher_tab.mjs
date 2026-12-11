@@ -361,7 +361,7 @@ test("upload asks the Portal to merge the file into the open draft", async () =>
   assert.equal(calls.length, 1);
 });
 
-test("我的對話紀錄 table drops the student column and the detail button", () => {
+test("我的對話紀錄 table drops the student column and keeps the detail button", () => {
   const code = [
     "escapeHtml", "renderLogModel", "formatLogPreview", "renderPromptLogTable",
   ].map((name) => extractNamedFunction(portalHtml, name)).join("\n");
@@ -374,7 +374,8 @@ test("我的對話紀錄 table drops the student column and the detail button", 
   const item = { id: 1, created_at: "2026-06-01T00:00:00+00:00", user_name: "Stu", model: "m", status: "ok", message_preview: "hi" };
   const personal = sandbox.renderPromptLogTable([item], true);
   const classList = sandbox.renderPromptLogTable([item], false);
-  assert.doesNotMatch(personal, /學生|操作|查看詳情|Stu/);
+  assert.doesNotMatch(personal, /學生|Stu/);
+  assert.match(personal, /showPromptDetail\(1, true\)/);
   assert.match(classList, /學生/);
-  assert.match(classList, /查看詳情/);
+  assert.match(classList, /showPromptDetail\(1\)/);
 });

@@ -483,3 +483,39 @@ def test_postgres_personal_prompt_logs_list_own_rows_with_no_session_and_apply_f
     assert [row["raw_prompt"] for row in ranged] == ["beta"]
     assert repo.list_personal_prompt_logs(student["id"]) == []
     assert len(repo.list_personal_prompt_logs(teacher["id"], limit=2)) == 2
+
+
+def test_postgres_get_personal_prompt_log_hits_own_row_and_misses_other_classroom_and_absent(postgres_repo):
+    from src.domain.entities.auth import AuthContext
+
+    repo = postgres_repo
+    teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")
+    other = repo.upsert_google_user("other@school.edu", "Other")
+    student = repo.upsert_google_user("student@gmail.com", "Student")
+    klass = repo.create_class(teacher["id"], "AI", None)
+    session = repo.create_class_session(klass["id"], teacher["id"], "Sitting")
+    classroom = repo.verify_api_key_context(repo.redeem_invite(session["invite_code"], student["id"])["api_key"])
+
+    repo.log_prompt(
+        AuthContext(user_id=teacher["id"], email=None, name=None), "mine", "mine", "m", "ok", None,
+        response_preview="reply", api_endpoint="/v1/chat/completions",
+        messages_json='[{"role":"user","content":"mine"}]',
+    )
+    repo.log_prompt(AuthContext(user_id=other["id"], email=None, name=None), "theirs", "theirs", "m", "ok", None)
+    repo.log_prompt(classroom, "classroom", "classroom", "m", "ok", None)
+    with repo._connect() as conn:
+        ids = {
+            row["raw_prompt"]: row["id"]
+            for row in conn.execute("SELECT id, raw_prompt FROM prompt_logs").fetchall()
+        }
+
+    hit = repo.get_personal_prompt_log(teacher["id"], ids["mine"])
+
+    assert hit == {
+        "messages": [{"role": "user", "content": "mine"}],
+        "api_endpoint": "/v1/chat/completions",
+        "response_preview": "reply",
+    }
+    assert repo.get_personal_prompt_log(teacher["id"], ids["theirs"]) is None
+    assert repo.get_personal_prompt_log(student["id"], ids["classroom"]) is None
+    assert repo.get_personal_prompt_log(teacher["id"], 999999) is None
