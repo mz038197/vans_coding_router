@@ -105,8 +105,8 @@ class OAuthClients:
         )
         _check_scope(metadata)
         _check_auth_method(metadata)
-        _check_subset_of(metadata, "grant_types", REGISTERED_CLIENT_GRANT_TYPES)
-        _check_subset_of(metadata, "response_types", REGISTERED_CLIENT_RESPONSE_TYPES)
+        _check_includes(metadata, "grant_types", "authorization_code")
+        _check_includes(metadata, "response_types", "code")
         issued_at = int(self.clock().timestamp())
         # The signed registration in the client_id has no expiry.
         body: dict[str, Any] = {
@@ -182,13 +182,20 @@ def _check_auth_method(metadata: dict[str, Any]) -> None:
         )
 
 
-def _check_subset_of(metadata: dict[str, Any], field: str, values: tuple[str, ...]) -> None:
-    """A list field, when given, may hold only the values that every Registered Client gets."""
+def _check_includes(metadata: dict[str, Any], field: str, required: str) -> None:
+    """A list field, when given, must be a list of strings that holds `required`.
+
+    The router ignores every other value, such as the device_code grant that VS Code asks
+    for (VC-135). RFC 7591 §3.2.1 lets the server replace the metadata that a client asks
+    for: the response always gives the values that every Registered Client gets.
+    """
     given = metadata.get(field)
     if given is None:
         return
-    if not isinstance(given, list) or not all(isinstance(value, str) and value in values for value in given):
-        raise ClientRegistrationError("invalid_client_metadata", f"{field} must be a list inside {list(values)}")
+    if not isinstance(given, list) or not all(isinstance(value, str) for value in given) or required not in given:
+        raise ClientRegistrationError(
+            "invalid_client_metadata", f"{field} must be a list of strings that includes {required!r}"
+        )
 
 
 def is_loopback_redirect_uri(uri: str) -> bool:
