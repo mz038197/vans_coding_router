@@ -1338,6 +1338,7 @@ def test_token_redirect_uri_must_be_the_requested_one_port_included(h):
 # Registered Clients (ADR 0106): Dynamic Client Registration with the registration in the client_id.
 
 VSCODE_LOOPBACK = "http://127.0.0.1:33418/"
+DEVICE_CODE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 
 
 def _register(h: "Harness", **metadata):
@@ -1473,10 +1474,12 @@ def test_registration_refuses_an_auth_method_other_than_none(h, method):
         (["authorization_code"], ["code"]),
         (["authorization_code", "refresh_token"], None),
         (None, ["code"]),
-        ([], []),
+        (["authorization_code", "implicit", DEVICE_CODE_GRANT], ["code", "id_token"]),
     ],
 )
-def test_registration_accepts_grant_and_response_types_inside_the_router_values(h, grant_types, response_types):
+def test_registration_ignores_grant_and_response_types_that_the_router_does_not_support(
+    h, grant_types, response_types
+):
     response = _register(h, grant_types=grant_types, response_types=response_types)
 
     assert response.status_code == 201, response.text
@@ -1486,14 +1489,22 @@ def test_registration_accepts_grant_and_response_types_inside_the_router_values(
 
 @pytest.mark.parametrize(
     "grant_types",
-    [["client_credentials"], ["authorization_code", "implicit"], ["urn:ietf:params:oauth:grant-type:device_code"], "authorization_code", [5]],
+    [
+        [],
+        ["refresh_token"],
+        ["client_credentials"],
+        [DEVICE_CODE_GRANT],
+        "authorization_code",
+        [5],
+        ["authorization_code", 5],
+    ],
 )
-def test_registration_refuses_other_grant_types(h, grant_types):
+def test_registration_refuses_grant_types_without_authorization_code(h, grant_types):
     _assert_invalid_client_metadata(_register(h, grant_types=grant_types))
 
 
-@pytest.mark.parametrize("response_types", [["token"], ["code", "id_token"], ["code id_token"], "code", [None]])
-def test_registration_refuses_other_response_types(h, response_types):
+@pytest.mark.parametrize("response_types", [[], ["token"], ["code id_token"], "code", [None], ["code", None]])
+def test_registration_refuses_response_types_without_code(h, response_types):
     _assert_invalid_client_metadata(_register(h, response_types=response_types))
 
 
@@ -1569,6 +1580,29 @@ def test_registered_client_gets_the_students_classroom_key_and_refreshes_it(h):
 
     assert refreshed.status_code == 200, refreshed.text
     assert refreshed.json()["access_token"] == first["access_token"]
+
+
+def test_vscode_registration_with_device_code_signs_in_and_refreshes(h):
+    # The metadata that VS Code desktop sends (VC-135).
+    _, _, session = h.live_session()
+    response = _register(
+        h,
+        grant_types=["authorization_code", "refresh_token", DEVICE_CODE_GRANT],
+        response_types=["code"],
+        token_endpoint_auth_method="none",
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["grant_types"] == ["authorization_code", "refresh_token"]
+    client_id = response.json()["client_id"]
+    assert client_id.startswith("rc_")
+
+    code = _nickname_code(h, session["invite_code"], "Ada", **_registered_params(client_id))
+    tokens = _token(h, code, redirect_uri=VSCODE_LOOPBACK, auth=None, client_id=client_id)
+
+    assert tokens.status_code == 200, tokens.text
+    refreshed = _refresh(h, tokens.json()["refresh_token"], auth=None, client_id=client_id)
+    assert refreshed.status_code == 200, refreshed.text
+    assert refreshed.json()["access_token"] == tokens.json()["access_token"]
 
 
 def test_registered_client_needs_pkce_at_the_token_endpoint(h):
