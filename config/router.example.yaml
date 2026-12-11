@@ -88,6 +88,10 @@ key_check:
 # (client_secret_env), never the secret itself. Without one the client is public (PKCE only).
 # ID tokens are signed with VCR_OAUTH_SIGNING_KEY; on a loopback public_url a key is made at start.
 oauth:
+  # Registered Clients (ADR 0106) register themselves at POST /oauth/register. Each redirect URI
+  # must be an http 127.0.0.1 or localhost URI (any port), or match one entry here exactly.
+  registered_client_redirect_uris:
+    - "https://vscode.dev/redirect"
   clients:
     agent-builder:
       name: "MiTAC Agent Builder"

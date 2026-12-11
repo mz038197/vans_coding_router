@@ -243,3 +243,17 @@ def test_configs_register_vanspod_and_the_extension_as_public_student_clients(na
     for client_id in ("vanspod", "vans-classroom-extension"):
         assert clients[client_id].scopes == ("openid", "classroom")
         assert not clients[client_id].has_secret
+
+
+def test_configured_client_named_like_a_registered_client_refuses_to_start(tmp_path):
+    lines = ["oauth:", "  clients:", "    rc_vanspod:", '      redirect_uris: ["http://127.0.0.1/cb"]', "      scopes: [classroom]"]
+
+    with pytest.raises(ValueError, match="rc_"):
+        build_container(request_timeout=1.0, config_path=_config(tmp_path, oauth=lines))
+
+
+@pytest.mark.parametrize("name", ["router.example.yaml", "router.prod.yaml"])
+def test_configs_let_registered_clients_return_only_through_vscode_dev(name):
+    oauth = load_router_settings(f"config/{name}").oauth
+
+    assert oauth.registered_client_redirect_uris == ("https://vscode.dev/redirect",)
