@@ -271,7 +271,10 @@ def test_configured_client_named_like_a_registered_client_refuses_to_start(tmp_p
 
 
 @pytest.mark.parametrize("name", ["router.example.yaml", "router.prod.yaml"])
-def test_configs_let_registered_clients_return_only_through_vscode_dev(name):
+def test_configs_let_registered_clients_return_only_through_vscode_for_the_web(name):
     oauth = load_router_settings(f"config/{name}").oauth
 
-    assert oauth.registered_client_redirect_uris == ("https://vscode.dev/redirect",)
+    assert oauth.registered_client_redirect_uris == (
+        "https://vscode.dev/redirect",
+        "https://insiders.vscode.dev/redirect",
+    )

@@ -92,6 +92,7 @@ oauth:
   # must be an http 127.0.0.1 or localhost URI (any port), or match one entry here exactly.
   registered_client_redirect_uris:
     - "https://vscode.dev/redirect"
+    - "https://insiders.vscode.dev/redirect"
   clients:
     agent-builder:
       name: "MiTAC Agent Builder"

@@ -80,6 +80,7 @@ oauth:
   # must be an http 127.0.0.1 or localhost URI (any port), or match one entry here exactly.
   registered_client_redirect_uris:
     - "https://vscode.dev/redirect"
+    - "https://insiders.vscode.dev/redirect"
   clients:
     # MiTAC Agent Builder instances: 172.16.36.62 is MiTAC's test instance (reached over
     # VPN); the 台南一中 instance is 192.168.7.97 on the school network and
