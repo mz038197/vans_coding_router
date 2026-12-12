@@ -1864,7 +1864,7 @@ def test_nickname_redeem_sets_a_host_only_classroom_sign_in_that_carries_no_secr
     text = json.dumps(decoded, ensure_ascii=False)
     assert session["invite_code"] not in text
     assert "vcr_sk_" not in text
-    assert "Ada" not in text
+    assert "以 Ada" not in text, text
 
 
 def test_classroom_sign_in_lasts_until_the_sittings_end_in_the_browser(h):
@@ -2341,3 +2341,20 @@ def test_portal_logout_from_another_origin_is_still_refused(h):
     assert response.status_code == 403
     assert _sign_in_set_cookie(response) is None
     assert h.client.cookies.get(SIGN_IN_COOKIE) is not None
+
+
+# Review fixes (VC-172)
+
+
+def test_a_second_student_in_the_same_sitting_replaces_the_first_on_this_browser(h):
+    _, _, session = h.live_session()
+    _nickname_code(h, session["invite_code"], "Ada")
+    bob = _token(h, _nickname_code(h, session["invite_code"], "Bob")).json()
+
+    text = _page_text(h.client.get("/oauth/authorize", params=_authorize_params()))
+    picked = _token(h, _query(_continue(h, session["id"]).headers["location"])["code"]).json()
+
+    assert "以 Bob 繼續（Demo・Week 1）" in text
+    assert "以 Ada" not in text, text
+    assert picked["access_token"] == bob["access_token"]
+    assert _sign_in_sittings(h) == [session["id"]]

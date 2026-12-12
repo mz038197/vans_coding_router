@@ -100,12 +100,10 @@ class ClassroomSignIns:
         return SignInReview(offered=tuple(offered), cookie=self._seal(kept))
 
     def remember(self, sealed: str | None, sign_in: ClassroomSignIn) -> SealedSignIns:
-        """Add one Classroom Sign-in to the cookie. One entry per student and sitting."""
-        entries = [
-            e
-            for e in self._open(sealed)
-            if (e.sign_in.user_id, e.sign_in.session_id) != (sign_in.user_id, sign_in.session_id)
-        ]
+        """Add one Classroom Sign-in to the cookie. One entry per sitting: a new redeem for a
+        sitting replaces the entry of any student already there, because a confirmation
+        button names only the sitting."""
+        entries = [e for e in self._open(sealed) if e.sign_in.session_id != sign_in.session_id]
         ends = self._sitting_end(sign_in.session_id)
         if ends is not None:
             entries.append(_Entry(sign_in, ends))
