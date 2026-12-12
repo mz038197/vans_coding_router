@@ -83,16 +83,19 @@ class ClassroomSignIns:
     def review(self, sealed: str | None) -> SignInReview:
         """Check each Classroom Sign-in in the cookie and rewrite the cookie.
 
-        An entry that passes is offered and gets the sitting's current end. An entry
-        that fails is not offered and is removed from the cookie.
+        An entry that passes is offered. An entry whose sitting has not started (the
+        teacher moved the start later) is not offered, but it stays in the cookie. An
+        entry that fails for any other reason is not offered and is removed. Each entry
+        that stays gets the sitting's current end, so an extended sitting moves the expiry.
         """
         offered: list[SignInChoice] = []
         kept: list[_Entry] = []
         for entry in self._open(sealed):
-            choice = self._choice(entry.sign_in)
-            if choice is None:
+            choice, failure = self._choice(entry.sign_in)
+            if choice is not None:
+                offered.append(choice)
+            elif failure != "not_started":
                 continue
-            offered.append(choice)
             kept.append(_Entry(entry.sign_in, self._sitting_end(entry.sign_in.session_id) or entry.ends))
         return SignInReview(offered=tuple(offered), cookie=self._seal(kept))
 
@@ -108,14 +111,15 @@ class ClassroomSignIns:
             entries.append(_Entry(sign_in, ends))
         return self._seal(entries)
 
-    def _choice(self, sign_in: ClassroomSignIn) -> SignInChoice | None:
-        """The button for a Classroom Sign-in whose key passes the Key Check, else None."""
+    def _choice(self, sign_in: ClassroomSignIn) -> tuple[SignInChoice | None, str | None]:
+        """The button for a Classroom Sign-in whose key passes the Key Check and no failure,
+        else no button and the Key Check's failure reason."""
         api_key = self.repo.classroom_api_key(sign_in.user_id, sign_in.session_id)
-        context, _reason = self.repo.verify_api_key_with_reason(
+        context, failure = self.repo.verify_api_key_with_reason(
             api_key, now=self.clock(), last_used_write_interval=_KEY_CHECK_WRITE_INTERVAL
         )
         if context is None or context.session_id != sign_in.session_id or context.class_id is None:
-            return None
+            return None, failure or "invalid"
         sitting = self.repo.get_class_session(sign_in.session_id) or {}
         klass = self.repo.get_class(int(context.class_id)) or {}
         user = self.repo.get_user(sign_in.user_id) or {}
@@ -124,7 +128,7 @@ class ClassroomSignIns:
             display_name=str(user.get("name") or ""),
             class_name=str(klass.get("name") or ""),
             session_name=str(sitting.get("name") or ""),
-        )
+        ), None
 
     def _sitting_end(self, session_id: int) -> int | None:
         sitting = self.repo.get_class_session(session_id)

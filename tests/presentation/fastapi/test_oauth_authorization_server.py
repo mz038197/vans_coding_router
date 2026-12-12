@@ -2023,3 +2023,126 @@ def test_registered_client_name_is_marked_unverified_on_the_confirmation_page(h)
     assert "以 Ada 繼續（Demo・Week 1）" in text
     assert "「Visual Studio Code」（未經驗證的名稱）" in text
     assert REGISTERED_NOTE in text
+
+
+# Classroom Sign-in validity (ADR 0108): each read applies the Key Check rules to the student's key.
+
+
+def _sign_in_sittings(h: "Harness") -> list[int]:
+    """The Class Session ids that the browser's Classroom Sign-in cookie still holds."""
+    value = h.client.cookies.get(SIGN_IN_COOKIE)
+    return [] if value is None else [entry["k"] for entry in _b64json(value.partition(".")[0])["v"]]
+
+
+def _deletes_sign_in(response) -> bool:
+    header = (_sign_in_set_cookie(response) or "").lower()
+    return "max-age=0" in header or "expires=thu, 01 jan 1970" in header
+
+
+def _end_early(h: "Harness", klass: dict, session: dict) -> None:
+    h.repo.update_class_session(klass["id"], session["id"], status="ended")
+
+
+def _disable_student(h: "Harness", klass: dict, session: dict) -> None:
+    h.repo.update_user(h.repo.list_session_redemptions(klass["id"])[0]["user_id"], status="inactive")
+
+
+def _end_class(h: "Harness", klass: dict, session: dict) -> None:
+    h.repo.set_class_status(klass["id"], "ended")
+
+
+def _invalid_sign_in_case(h: "Harness", invalidate) -> tuple[dict, dict]:
+    _, klass, session = h.live_session()
+    _nickname_code(h, session["invite_code"], "Ada")
+    invalidate(h, klass, session)
+    return klass, session
+
+
+@pytest.mark.parametrize("invalidate", [_end_early, _disable_student, _end_class])
+def test_invalid_classroom_sign_in_shows_the_invite_code_form_and_is_removed(h, invalidate):
+    _invalid_sign_in_case(h, invalidate)
+
+    response = h.client.get("/oauth/authorize", params=_authorize_params())
+
+    assert response.status_code == 200
+    assert 'name="invite_code"' in response.text
+    assert NOT_ME not in _page_text(response)
+    assert _deletes_sign_in(response)
+    assert h.client.cookies.get(SIGN_IN_COOKIE) is None
+
+
+@pytest.mark.parametrize("invalidate", [_end_early, _disable_student, _end_class])
+def test_invalid_classroom_sign_in_cannot_continue(h, invalidate):
+    _, session = _invalid_sign_in_case(h, invalidate)
+
+    response = _continue(h, session["id"])
+
+    assert response.status_code == 400
+    assert "location" not in response.headers
+    assert _deletes_sign_in(response)
+
+
+def test_classroom_sign_in_stops_after_the_class_end_date(h):
+    teacher = h.repo.upsert_google_user("teacher@school.edu", "Teacher")
+    klass = h.repo.create_class(teacher["id"], "Demo", (datetime.now(UTC) + timedelta(hours=1)).isoformat())
+    session = h.repo.create_class_session(klass["id"], teacher["id"], "Week 1")
+    _nickname_code(h, session["invite_code"], "Ada")
+    h.clock_offset = timedelta(minutes=90)
+
+    response = h.client.get("/oauth/authorize", params=_authorize_params())
+
+    assert 'name="invite_code"' in response.text
+    assert _deletes_sign_in(response)
+
+
+def test_sitting_moved_later_hides_its_classroom_sign_in_but_keeps_it(h):
+    _, klass, session = h.live_session()
+    key = _token(h, _nickname_code(h, session["invite_code"], "Ada")).json()["access_token"]
+    starts = datetime.now(UTC) + timedelta(hours=3)
+    h.repo.update_class_session(
+        klass["id"], session["id"], session_at=starts.isoformat(), expires_at=(starts + timedelta(hours=2)).isoformat()
+    )
+
+    hidden = h.client.get("/oauth/authorize", params=_authorize_params())
+    refused = _continue(h, session["id"])
+    h.clock_offset = timedelta(hours=4)
+    shown = h.client.get("/oauth/authorize", params=_authorize_params())
+    again = _token(h, _query(_continue(h, session["id"]).headers["location"])["code"]).json()
+
+    assert 'name="invite_code"' in hidden.text
+    assert NOT_ME not in _page_text(hidden)
+    assert not _deletes_sign_in(hidden)
+    assert refused.status_code == 400
+    assert not _deletes_sign_in(refused)
+    assert "以 Ada 繼續（Demo・Week 1）" in _page_text(shown)
+    assert again["access_token"] == key
+
+
+def test_only_the_invalid_one_of_two_classroom_sign_ins_is_removed(h):
+    teacher, klass, week1 = h.live_session()
+    week2 = h.repo.create_class_session(klass["id"], teacher["id"], "Week 2")
+    _nickname_code(h, week1["invite_code"], "Ada")
+    _nickname_code(h, week2["invite_code"], "Ada")
+    _end_early(h, klass, week1)
+
+    response = h.client.get("/oauth/authorize", params=_authorize_params())
+
+    text = _page_text(response)
+    assert "以 Ada 繼續（Demo・Week 2）" in text
+    assert "Week 1" not in text
+    assert _sign_in_sittings(h) == [week2["id"]]
+
+
+def test_extended_sitting_moves_the_classroom_sign_in_expiry_on_the_next_use(h):
+    _, klass, session = h.live_session()
+    _nickname_code(h, session["invite_code"], "Ada")
+    extended = h.repo.update_class_session(
+        klass["id"], session["id"], expires_at=(datetime.now(UTC) + timedelta(hours=5)).isoformat()
+    )
+
+    response = _continue(h, session["id"])
+
+    header = _sign_in_set_cookie(response)
+    expires = next(p.strip()[len("expires="):] for p in header.split(";") if p.strip().lower().startswith("expires="))
+    browser_expiry = datetime.strptime(expires, "%a, %d %b %Y %H:%M:%S GMT").replace(tzinfo=UTC)
+    assert int(browser_expiry.timestamp()) == _sitting_expiry(extended)
