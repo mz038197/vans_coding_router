@@ -54,10 +54,10 @@ VSCODE_WEB_CALLBACK = "https://vscode.dev/redirect"
 VSCODE_INSIDERS_CALLBACK = "https://insiders.vscode.dev/redirect"
 
 
-def _settings(tmp_path, *, session_secret: str = "test-session-secret") -> RouterSettings:
+def _settings(tmp_path, *, session_secret: str = "test-session-secret", public_url: str = PUBLIC_URL) -> RouterSettings:
     return RouterSettings(
         path=str(tmp_path / "router.yaml"),
-        public_url=PUBLIC_URL,
+        public_url=public_url,
         database=DatabaseSettings(path=str(tmp_path / "router.db"), archive_dir=str(tmp_path / "archive")),
         auth=AuthSettings(
             teacher_domain="school.edu",
@@ -105,8 +105,10 @@ def _settings(tmp_path, *, session_secret: str = "test-session-secret") -> Route
 
 
 class Harness:
-    def __init__(self, tmp_path, *, google: bool = False, session_secret: str = "test-session-secret"):
-        self.settings = _settings(tmp_path, session_secret=session_secret)
+    def __init__(
+        self, tmp_path, *, google: bool = False, session_secret: str = "test-session-secret", public_url: str = PUBLIC_URL
+    ):
+        self.settings = _settings(tmp_path, session_secret=session_secret, public_url=public_url)
         if google:
             self.settings = replace(
                 self.settings,
@@ -127,8 +129,8 @@ class Harness:
         app.include_router(create_oauth_router(oauth, self.settings))
         self.client = TestClient(
             app,
-            base_url=PUBLIC_URL,
-            headers={"Origin": PUBLIC_URL},
+            base_url=public_url,
+            headers={"Origin": public_url},
             follow_redirects=False,
         )
 
@@ -2380,3 +2382,41 @@ def test_sitting_moved_later_in_an_ended_class_removes_its_classroom_sign_in(h, 
     assert 'name="invite_code"' in response.text
     assert _deletes_sign_in(response)
     assert h.client.cookies.get(SIGN_IN_COOKIE) is None
+
+
+def _last_used_at(h: "Harness", api_key: str) -> str | None:
+    with h.repo._connect() as conn:
+        row = conn.execute(
+            "SELECT last_used_at FROM api_keys WHERE key_hash = ?", (hashlib.sha256(api_key.encode()).hexdigest(),)
+        ).fetchone()
+    return row["last_used_at"]
+
+
+def test_viewing_the_confirmation_page_does_not_record_a_use_of_the_key(h):
+    _, _, session = h.live_session()
+    key = _token(h, _nickname_code(h, session["invite_code"], "Ada")).json()["access_token"]
+    before = _last_used_at(h, key)
+    h.clock_offset = timedelta(minutes=5)
+
+    response = h.client.get("/oauth/authorize", params=_authorize_params())
+
+    assert "以 Ada 繼續（Demo・Week 1）" in _page_text(response)
+    assert _last_used_at(h, key) == before
+
+
+def test_https_classroom_sign_in_cookie_is_host_prefixed_and_secure(tmp_path):
+    h = Harness(tmp_path, public_url="https://router.example")
+    _, _, session = h.live_session()
+
+    joined = _nickname_post(h, session["invite_code"], "Ada")
+    page = h.client.get("/oauth/authorize", params=_authorize_params())
+    left = _not_me(h)
+
+    header = next(c for c in joined.headers.get_list("set-cookie") if c.startswith("__Host-vcr_classroom_sign_in="))
+    attributes = {part.strip().lower() for part in header.split(";")[1:]}
+    assert {"secure", "httponly", "path=/", "samesite=lax"} <= attributes
+    assert not any(a.startswith("domain=") for a in attributes)
+    assert "以 Ada 繼續（Demo・Week 1）" in _page_text(page)
+    deleted = next(c for c in left.headers.get_list("set-cookie") if c.startswith("__Host-vcr_classroom_sign_in="))
+    assert "secure" in deleted.lower()
+    assert h.client.cookies.get("__Host-vcr_classroom_sign_in") is None

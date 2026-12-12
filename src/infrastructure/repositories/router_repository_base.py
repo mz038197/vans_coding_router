@@ -774,12 +774,14 @@ class RouterRepositoryBase(ABC):
         *,
         now: datetime | None = None,
         last_used_write_interval: timedelta | None = None,
+        record_use: bool = True,
     ) -> tuple[AuthContext | None, str | None]:
-        """Check one key. A pass writes `last_used_at`.
+        """Check one key. A pass writes `last_used_at`, unless `record_use` is False.
 
         `/v1/*` leaves `last_used_write_interval` unset and writes on every pass. The
         Key Check passes a minute, so a key's `last_used_at` is written at most once
-        in that interval (ADR 0077). `now` is the moment the check is made.
+        in that interval (ADR 0077). `now` is the moment the check is made. A check
+        that only looks, such as the Classroom Sign-in review, sets `record_use=False`.
         """
         from src.infrastructure.auth.client_api_key import normalize_api_key
 
@@ -830,7 +832,7 @@ class RouterRepositoryBase(ABC):
             ):
                 return None, "expired"
             last_used_at = parse_dt(row["last_used_at"])
-            if (
+            if record_use and (
                 last_used_write_interval is None
                 or last_used_at is None
                 or now - last_used_at >= last_used_write_interval

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any, Literal, get_args
 
 from src.application.use_cases.oauth_seals import derive_key, open_seal, seal
@@ -25,9 +25,6 @@ LoginMethod = Literal["nickname", "google"]
 LOGIN_NICKNAME: LoginMethod = "nickname"
 LOGIN_GOOGLE: LoginMethod = "google"
 LOGIN_METHODS: frozenset[str] = frozenset(get_args(LoginMethod))
-
-# The Key Check writes `last_used_at` at most once in this interval (ADR 0077).
-_KEY_CHECK_WRITE_INTERVAL = timedelta(seconds=60)
 
 # The Key Check's reason for a key whose sitting has not started yet.
 KEY_NOT_STARTED = "not_started"
@@ -91,7 +88,8 @@ class ClassroomSignIns:
         teacher moved the start later) is not offered, but it stays in the cookie while
         its Class is in progress. An entry that fails for any other reason is not offered
         and is removed. Each entry that stays gets the sitting's current end, so an
-        extended sitting moves the expiry.
+        extended sitting moves the expiry. The review only looks: it does not record a use
+        of the key. The token exchange after "以 … 繼續" records it.
         """
         now = self.clock()
         offered: list[SignInChoice] = []
@@ -102,9 +100,7 @@ class ClassroomSignIns:
             if sitting is None:
                 continue
             api_key = self.repo.classroom_api_key(sign_in.user_id, sign_in.session_id)
-            context, failure = self.repo.verify_api_key_with_reason(
-                api_key, now=now, last_used_write_interval=_KEY_CHECK_WRITE_INTERVAL
-            )
+            context, failure = self.repo.verify_api_key_with_reason(api_key, now=now, record_use=False)
             if context is not None and context.session_id == sign_in.session_id and context.class_id is not None:
                 offered.append(self._choice(sign_in, sitting, int(context.class_id)))
             elif failure != KEY_NOT_STARTED or not self._class_in_progress(sitting, now):
