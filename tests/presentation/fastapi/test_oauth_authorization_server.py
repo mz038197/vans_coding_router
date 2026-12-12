@@ -9,6 +9,7 @@ import json
 import re
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -2469,6 +2470,36 @@ def test_openid_student_gives_only_a_student_id_token(h):
     assert claims["class_session_id"] == session["id"]
     assert claims["login_method"] == "nickname"
     assert claims["exp"] == _sitting_expiry(session)
+
+
+CONTRACT_DIR = Path(__file__).resolve().parents[3] / "docs" / "contracts"
+
+
+def _contract_example(path: str):
+    return json.loads((CONTRACT_DIR / path).read_text(encoding="utf-8"))
+
+
+def _shape(value):
+    if isinstance(value, dict):
+        return {key: _shape(item) for key, item in value.items()}
+    return type(value).__name__
+
+
+def test_openid_student_token_and_claims_match_the_contract_examples(h):
+    _, _, session = h.live_session()
+
+    code = _nickname_code(h, session["invite_code"], "07王小明", **ROAD_TEST_STUDENT)
+    body = _road_test_token(h, code).json()
+    claims = _verify_rs256(body["id_token"], h.client.get("/oauth/jwks").json())
+
+    token_example = _contract_example("oauth-token/student-accepted.json")
+    claims_example = _contract_example("id-token/student-claims.json")
+    assert _shape(body) == _shape(token_example)
+    assert (body["token_type"], body["scope"]) == (token_example["token_type"], token_example["scope"])
+    assert _shape(claims) == _shape(claims_example)
+    for name in ("aud", "name", "login_method"):
+        assert claims[name] == claims_example[name]
+    assert abs(claims["exp"] - claims["iat"] - body["expires_in"]) <= 5
 
 
 def test_openid_student_refuses_a_student_who_fails_the_key_check_rule(h):
