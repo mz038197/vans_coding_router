@@ -28,6 +28,7 @@ class RouterRepositoryPort(Protocol):
         *,
         now: datetime | None = None,
         last_used_write_interval: timedelta | None = None,
+        record_use: bool = True,
     ) -> tuple[AuthContext | None, str | None]:
         ...
 

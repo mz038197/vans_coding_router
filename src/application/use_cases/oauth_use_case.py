@@ -44,9 +44,17 @@ import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal, get_args
+from typing import Any
 from urllib.parse import parse_qsl, unquote_plus, urlencode, urlsplit, urlunsplit
 
+from src.application.use_cases.classroom_sign_in import (
+    LOGIN_GOOGLE,
+    LOGIN_METHODS,
+    LOGIN_NICKNAME,
+    ClassroomSignIn,
+    ClassroomSignIns,
+    LoginMethod,
+)
 from src.application.use_cases.oauth_clients import OAuthClients, is_loopback_redirect_uri
 from src.application.use_cases.oauth_seals import b64url, derive_key, open_seal, seal
 from src.application.use_cases.portal_use_case import PortalUseCase
@@ -86,11 +94,6 @@ _SCOPES = {shape.tokens: shape.scope for shape in SCOPE_SHAPES.values()}
 # The name the Authorization Page shows for a Registered Client that gave no name (ADR 0106).
 UNNAMED_REGISTERED_CLIENT = "未命名的程式"
 
-# How the student joined the sitting on the Authorization Page; the Student ID Token names it.
-LoginMethod = Literal["nickname", "google"]
-LOGIN_NICKNAME: LoginMethod = "nickname"
-LOGIN_GOOGLE: LoginMethod = "google"
-LOGIN_METHODS: frozenset[str] = frozenset(get_args(LoginMethod))
 SUPPORTED_SCOPES = ("classroom", "openid", "teacher")
 
 AUTHORIZATION_CODE_TTL = timedelta(seconds=60)
@@ -165,6 +168,14 @@ class AuthorizationRequest:
         return params
 
 
+@dataclass(frozen=True)
+class AuthorizationOutcome:
+    """Where the Authorization Page sends the browser, and the Classroom Sign-in it keeps, if any."""
+
+    url: str
+    sign_in: ClassroomSignIn | None = None
+
+
 class AuthorizationRequestError(Exception):
     """An authorization request the router refuses (RFC 6749 §4.1.2.1).
 
@@ -232,6 +243,7 @@ class OAuthUseCase:
         self._code_key = derive_key(secret, b"vcr-oauth-authorization-code")
         self._pending_key = derive_key(secret, b"vcr-oauth-pending-authorization")
         self._refresh_key = derive_key(secret, b"vcr-oauth-classroom-refresh")
+        self.sign_ins = ClassroomSignIns(repo, secret, clock)
         self.clients = OAuthClients(settings.oauth, settings.auth.session_secret, clock)
 
     # Discovery
@@ -355,8 +367,13 @@ class OAuthUseCase:
 
     # Authorization Page outcomes
 
-    def authorize_with_nickname(self, request: AuthorizationRequest, invite_code: str, nickname: str) -> str:
-        """Nickname Redeem on the Authorization Page. A refusal raises ValueError with its notice."""
+    def authorize_with_nickname(
+        self, request: AuthorizationRequest, invite_code: str, nickname: str
+    ) -> AuthorizationOutcome:
+        """Nickname Redeem on the Authorization Page. A refusal raises ValueError with its notice.
+
+        The outcome names the Classroom Sign-in that the browser keeps (ADR 0108).
+        """
         if not request.is_classroom:
             raise ValueError("這個登入只接受 Google 帳號。")
         if not (invite_code or "").strip():
@@ -365,14 +382,29 @@ class OAuthUseCase:
             result = self.portal.redeem_with_nickname(invite_code, nickname)
         except ValueError as exc:
             raise ValueError(redeem_notice(exc)) from None
-        return self._code_redirect(
-            request, int(self._redeemed_user_id(result)), int(result["session"]["id"]), LOGIN_NICKNAME
+        sign_in = ClassroomSignIn(
+            user_id=int(self._redeemed_user_id(result)),
+            session_id=int(result["session"]["id"]),
+            login_method=LOGIN_NICKNAME,
         )
+        return AuthorizationOutcome(url=self.continue_with_classroom_sign_in(request, sign_in), sign_in=sign_in)
+
+    def continue_with_classroom_sign_in(self, request: AuthorizationRequest, sign_in: ClassroomSignIn) -> str:
+        """The code redirect for a Classroom Sign-in: the same key, no new seat (ADR 0108).
+
+        The caller takes ``sign_in`` only from ``sign_ins.review`` or from a redeem, never from a form.
+        """
+        if not request.is_classroom:
+            raise ValueError("這個登入只接受 Google 帳號。")
+        return self._code_redirect(request, sign_in.user_id, sign_in.session_id, sign_in.login_method)
 
     def authorize_with_google_user(
         self, request: AuthorizationRequest, user_id: int, invite_code: str | None
-    ) -> str:
-        """The Google path: a Portal Session redeem, or a teacher sign-in."""
+    ) -> AuthorizationOutcome:
+        """The Google path: a Portal Session redeem, or a teacher sign-in.
+
+        A classroom redeem names the Classroom Sign-in that the browser keeps (ADR 0108).
+        """
         if request.is_classroom:
             if not (invite_code or "").strip():
                 raise ValueError("請輸入邀請碼。")
@@ -380,11 +412,24 @@ class OAuthUseCase:
                 result = self.portal.redeem(user_id, invite_code or "")
             except ValueError as exc:
                 raise ValueError(redeem_notice(exc)) from None
-            return self._code_redirect(request, user_id, int(result["session"]["id"]), LOGIN_GOOGLE)
+            sign_in = ClassroomSignIn(
+                user_id=int(user_id), session_id=int(result["session"]["id"]), login_method=LOGIN_GOOGLE
+            )
+            return AuthorizationOutcome(url=self.continue_with_classroom_sign_in(request, sign_in), sign_in=sign_in)
         user = self.repo.get_user(user_id)
         if user is None or not _may_teach(user):
             raise TeacherOnlyError(str((user or {}).get("name") or ""))
-        return self._code_redirect(request, user_id, None, None)
+        return AuthorizationOutcome(url=self._code_redirect(request, user_id, None, None))
+
+    def teacher_name(self, user_id: int) -> str | None:
+        """The Display Name of a user who may sign in with ``openid teacher``, else None (ADR 0108).
+
+        The Display Name is the user's name and never the email, as in the teacher's ID token.
+        """
+        user = self.repo.get_user(user_id)
+        if user is None or not _may_teach(user):
+            return None
+        return str(user.get("name") or "")
 
     def _redeemed_user_id(self, result: dict[str, Any]) -> int:
         context = self.repo.verify_api_key_context(result["api_key"])

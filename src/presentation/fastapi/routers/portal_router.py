@@ -26,6 +26,8 @@ from src.infrastructure.vscode.install_vscode_models_script import (
     render_install_vscode_models_command,
     render_install_vscode_models_script,
 )
+from src.presentation.fastapi.classroom_sign_in_cookie import forget_classroom_sign_ins
+from src.presentation.fastapi.cookie_security import serves_https
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 PORTAL_HTML_PATH = WEB_DIR / "portal.html"
@@ -165,7 +167,7 @@ class QuarantineReleaseRequest(BaseModel):
 
 def portal_session_cookie_name(public_url: str) -> str:
     """The Portal Session cookie; `__Host-` on HTTPS."""
-    if public_url.lower().startswith("https://"):
+    if serves_https(public_url):
         return "__Host-vcr_portal_session"
     return "vcr_portal_session"
 
@@ -184,7 +186,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         redirect_uri=f"{settings.public_url.rstrip('/')}/auth/google/callback",
         session_secret=settings.auth.session_secret,
     )
-    secure_cookie = settings.public_url.lower().startswith("https://")
+    secure_cookie = serves_https(settings.public_url)
     portal_session_cookie = portal_session_cookie_name(settings.public_url)
 
     def portal_call(fn):
@@ -460,6 +462,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
             samesite="lax",
         )
         response.delete_cookie("session_user_id", path="/")
+        forget_classroom_sign_ins(response, settings.public_url)
         return {"success": True}
 
     @router.get("/auth/sessions")

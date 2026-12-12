@@ -6,9 +6,12 @@ Every value from a request is HTML-escaped. No page carries a key.
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
+from dataclasses import dataclass
 from html import escape
 from urllib.parse import urlsplit
 
+from src.application.use_cases.classroom_sign_in import SignInChoice
 from src.application.use_cases.oauth_use_case import AuthorizationRequest
 
 # The Portal nav wordmark's pixel V (portal.html), so both surfaces carry the same brand.
@@ -146,6 +149,80 @@ def classroom_page(
       <p class="hint">暱稱和 Google 帳號是兩位不同的學生，請每次用同一種方式加入。</p>
     </form>"""
     return _page("加入課堂", body)
+
+
+@dataclass(frozen=True)
+class ConfirmOption:
+    """One "以 … 繼續" button: its label line and the form fields it sends."""
+
+    label: str
+    fields: tuple[tuple[str, str], ...]
+
+
+def classroom_choice_options(choices: Sequence[SignInChoice]) -> list[ConfirmOption]:
+    """One button for each offered Classroom Sign-in (ADR 0108)."""
+    return [
+        ConfirmOption(
+            label=f"以 {c.display_name} 繼續（{c.class_name}・{c.session_name}）",
+            fields=(("method", "continue"), ("class_session_id", str(c.sign_in.session_id))),
+        )
+        for c in choices
+    ]
+
+
+def _client_label(request: AuthorizationRequest) -> str:
+    """The client's name in quotes; a Registered Client's name is marked unverified (ADR 0106, 0108)."""
+    label = f"「{escape(request.client_name)}」"
+    return f"{label}（未經驗證的名稱）" if request.client.registered else label
+
+
+def confirm_page(
+    request: AuthorizationRequest,
+    options: Sequence[ConfirmOption],
+    *,
+    not_me_label: str = "不是我／用邀請碼加入其他課堂",
+    purpose: str = "要取得你在這堂課的 Classroom API Key。",
+    error: str | None = None,
+) -> str:
+    """The confirmation page: continue as a remembered identity, or "not me" (ADR 0108).
+
+    Each option is its own form, so a button sends only its own fields. "不是我" sends
+    ``method=not_me``.
+    """
+    buttons = "\n".join(
+        f"""    <form method="post" action="/oauth/authorize">
+{_hidden(request)}
+{_fields(option.fields)}
+      <button class="primary" type="submit">{escape(option.label)}</button>
+    </form>"""
+        for option in options
+    )
+    body = f"""    <h1>確認身分</h1>
+    <p class="muted">{_client_label(request)}{escape(purpose)}請確認你是誰。</p>
+{_registered_note(request)}{_error(error)}{buttons}
+    <form method="post" action="/oauth/authorize">
+{_hidden(request)}
+      <input type="hidden" name="method" value="not_me" />
+      <button class="secondary" type="submit">{escape(not_me_label)}</button>
+    </form>"""
+    return _page("確認身分", body)
+
+
+def teacher_confirm_page(request: AuthorizationRequest, display_name: str, *, error: str | None = None) -> str:
+    """The confirmation page for ``openid teacher`` when the browser holds a teacher's Portal Session (ADR 0108)."""
+    return confirm_page(
+        request,
+        [ConfirmOption(label=f"以 {display_name} 繼續", fields=(("method", "continue"),))],
+        not_me_label="不是我／用其他 Google 帳號登入",
+        purpose="要確認你是 VCRouter 的教師。",
+        error=error,
+    )
+
+
+def _fields(fields: Sequence[tuple[str, str]]) -> str:
+    return "\n".join(
+        f'      <input type="hidden" name="{escape(name)}" value="{escape(value)}" />' for name, value in fields
+    )
 
 
 def teacher_page(request: AuthorizationRequest, *, error: str | None = None) -> str:
