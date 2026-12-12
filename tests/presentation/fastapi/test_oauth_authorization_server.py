@@ -1831,3 +1831,195 @@ def test_configured_client_without_a_name_still_shows_its_client_id(h):
     text = _page_text(h.client.get("/oauth/authorize", params=_authorize_params(client_id="env-client")))
 
     assert "「env-client」" in text
+
+
+# Classroom Sign-in (ADR 0108): the Authorization Page remembers a student's sitting in this browser.
+
+SIGN_IN_COOKIE = "vcr_classroom_sign_in"
+NOT_ME = "不是我／用邀請碼加入其他課堂"
+
+
+def _sign_in_set_cookie(response) -> str | None:
+    for header in response.headers.get_list("set-cookie"):
+        if header.startswith(f"{SIGN_IN_COOKIE}="):
+            return header
+    return None
+
+
+def test_nickname_redeem_sets_a_host_only_classroom_sign_in_that_carries_no_secret(h):
+    _, _, session = h.live_session()
+
+    response = _nickname_post(h, session["invite_code"], "Ada")
+
+    assert response.status_code == 303
+    header = _sign_in_set_cookie(response)
+    assert header is not None
+    attributes = [part.strip().lower() for part in header.split(";")]
+    assert "httponly" in attributes
+    assert "samesite=lax" in attributes
+    assert "path=/" in attributes
+    assert not any(a.startswith("domain=") for a in attributes)
+    value = h.client.cookies.get(SIGN_IN_COOKIE)
+    decoded = _b64json(value.partition(".")[0])
+    text = json.dumps(decoded, ensure_ascii=False)
+    assert session["invite_code"] not in text
+    assert "vcr_sk_" not in text
+    assert "Ada" not in text
+
+
+def test_classroom_sign_in_lasts_until_the_sittings_end_in_the_browser(h):
+    _, _, session = h.live_session()
+
+    response = _nickname_post(h, session["invite_code"], "Ada")
+
+    header = _sign_in_set_cookie(response)
+    expires = next(p.strip()[len("expires="):] for p in header.split(";") if p.strip().lower().startswith("expires="))
+    browser_expiry = datetime.strptime(expires, "%a, %d %b %Y %H:%M:%S GMT").replace(tzinfo=UTC)
+    assert int(browser_expiry.timestamp()) == _sitting_expiry(session)
+
+
+def test_second_client_shows_the_confirmation_page_instead_of_the_invite_code(h):
+    _, _, session = h.live_session()
+    _nickname_code(h, session["invite_code"], "Ada")
+
+    response = h.client.get("/oauth/authorize", params=_authorize_params(**STUDENT_PARAMS))
+
+    assert response.status_code == 200
+    assert response.headers["x-frame-options"] == "DENY"
+    text = _page_text(response)
+    assert 'name="invite_code"' not in response.text
+    assert "以 Ada 繼續（Demo・Week 1）" in text
+    assert "「VansPod」" in text
+    assert NOT_ME in text
+    assert "未經驗證" not in text
+
+
+def _continue(h: "Harness", session_id, **params):
+    form = {**_authorize_params(**params), "method": "continue", "class_session_id": str(session_id)}
+    return h.client.post("/oauth/authorize", data=form)
+
+
+def _not_me(h: "Harness", **params):
+    return h.client.post("/oauth/authorize", data={**_authorize_params(**params), "method": "not_me"})
+
+
+def test_continue_gives_the_same_classroom_key_without_a_new_seat(h):
+    _, klass, session = h.live_session(seat_limit=1)
+    first = _token(h, _nickname_code(h, session["invite_code"], "Ada")).json()
+
+    response = _continue(h, session["id"], **STUDENT_PARAMS)
+
+    assert response.status_code == 303
+    location = response.headers["location"]
+    assert location.startswith(STUDENT_REDIRECT + "?")
+    assert "vcr_sk_" not in location
+    query = _query(location)
+    assert set(query) == {"code", "state", "iss"}
+    body = _student_token(h, query["code"]).json()
+    assert body["access_token"] == first["access_token"]
+    assert len(h.repo.list_session_redemptions(klass["id"])) == 1
+
+
+def test_openid_classroom_continue_names_the_first_join_method(h):
+    _, _, session = h.live_session()
+    _nickname_code(h, session["invite_code"], "Ada")
+
+    code = _query(_continue(h, session["id"], **STUDENT_PARAMS).headers["location"])["code"]
+    body = _student_token(h, code).json()
+
+    claims = _verify_rs256(body["id_token"], h.client.get("/oauth/jwks").json())
+    assert claims["login_method"] == "nickname"
+    assert claims["name"] == "Ada"
+    assert claims["class_session_id"] == session["id"]
+
+
+def test_two_sittings_show_two_buttons_and_each_gives_its_own_key(h):
+    teacher, klass, week1 = h.live_session()
+    week2 = h.repo.create_class_session(klass["id"], teacher["id"], "Week 2")
+    key1 = _token(h, _nickname_code(h, week1["invite_code"], "Ada")).json()["access_token"]
+    key2 = _token(h, _nickname_code(h, week2["invite_code"], "Ada")).json()["access_token"]
+
+    text = _page_text(h.client.get("/oauth/authorize", params=_authorize_params()))
+    picked = _token(h, _query(_continue(h, week2["id"]).headers["location"])["code"]).json()
+
+    assert "以 Ada 繼續（Demo・Week 1）" in text
+    assert "以 Ada 繼續（Demo・Week 2）" in text
+    assert picked["access_token"] == key2 != key1
+
+
+def test_not_me_removes_every_classroom_sign_in_and_shows_the_invite_code_form(h):
+    teacher, klass, week1 = h.live_session()
+    week2 = h.repo.create_class_session(klass["id"], teacher["id"], "Week 2")
+    _nickname_code(h, week1["invite_code"], "Ada")
+    _nickname_code(h, week2["invite_code"], "Ada")
+
+    response = _not_me(h)
+
+    assert response.status_code == 200
+    assert 'name="invite_code"' in response.text
+    header = _sign_in_set_cookie(response)
+    assert header is not None and ("max-age=0" in header.lower() or "expires=thu, 01 jan 1970" in header.lower())
+    assert h.client.cookies.get(SIGN_IN_COOKIE) is None
+    again = h.client.get("/oauth/authorize", params=_authorize_params())
+    assert 'name="invite_code"' in again.text
+    assert _continue(h, week1["id"]).status_code == 400
+
+
+@pytest.mark.parametrize("action", ["continue", "not_me"])
+def test_continue_or_not_me_from_another_origin_is_refused(h, action):
+    _, _, session = h.live_session()
+    _nickname_code(h, session["invite_code"], "Ada")
+    form = {**_authorize_params(), "method": action, "class_session_id": str(session["id"])}
+
+    response = h.client.post("/oauth/authorize", data=form, headers={"Origin": "https://evil.example"})
+
+    assert response.status_code == 403
+    assert "location" not in response.headers
+    assert _sign_in_set_cookie(response) is None
+
+
+def _replace_sign_in_cookie(h: "Harness", value: str) -> None:
+    h.client.cookies.clear()
+    h.client.cookies.set(SIGN_IN_COOKIE, value)
+
+
+def test_forged_or_changed_classroom_sign_in_is_ignored(h):
+    _, _, session = h.live_session()
+    _nickname_code(h, session["invite_code"], "Ada")
+    bob = _token(h, _nickname_code(h, session["invite_code"], "Bob")).json()
+    body, _, signature = h.client.cookies.get(SIGN_IN_COOKIE).partition(".")
+    payload = _b64json(body)
+    bob_id = h.repo.verify_api_key_context(bob["access_token"]).user_id
+    payload["v"] = [dict(payload["v"][0], u=bob_id + 1)]
+    changed = base64.urlsafe_b64encode(json.dumps(payload).encode()).rstrip(b"=").decode()
+
+    for value in (f"{changed}.{signature}", "not-a-sealed-value", f"{body}.AAAA"):
+        _replace_sign_in_cookie(h, value)
+        response = h.client.get("/oauth/authorize", params=_authorize_params())
+        assert 'name="invite_code"' in response.text
+        assert NOT_ME not in _page_text(response)
+        assert _continue(h, session["id"]).status_code == 400
+
+
+def test_continue_with_a_sitting_not_in_the_cookie_is_refused(h):
+    teacher, klass, week1 = h.live_session()
+    week2 = h.repo.create_class_session(klass["id"], teacher["id"], "Week 2")
+    _nickname_code(h, week1["invite_code"], "Ada")
+
+    for session_id in (week2["id"], "x", ""):
+        response = _continue(h, session_id)
+        assert response.status_code == 400
+        assert "location" not in response.headers
+
+
+def test_registered_client_name_is_marked_unverified_on_the_confirmation_page(h):
+    _, _, session = h.live_session()
+    _nickname_code(h, session["invite_code"], "Ada")
+    client_id = _registered_client_id(h)
+
+    response = h.client.get("/oauth/authorize", params=_authorize_params(**_registered_params(client_id)))
+
+    text = _page_text(response)
+    assert "以 Ada 繼續（Demo・Week 1）" in text
+    assert "「Visual Studio Code」（未經驗證的名稱）" in text
+    assert REGISTERED_NOTE in text

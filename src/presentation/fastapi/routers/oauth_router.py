@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 
 from src.application.use_cases.oauth_clients import ClientRegistrationError
 from src.application.use_cases.oauth_use_case import (
+    AuthorizationOutcome,
     AuthorizationRequest,
     AuthorizationRequestError,
     OAuthUseCase,
@@ -19,6 +20,11 @@ from src.application.use_cases.oauth_use_case import (
 )
 from src.infrastructure.config import RouterSettings
 from src.presentation.fastapi import oauth_pages
+from src.presentation.fastapi.classroom_sign_in_cookie import (
+    forget_classroom_sign_ins,
+    read_classroom_sign_ins,
+    write_classroom_sign_ins,
+)
 from src.presentation.fastapi.routers.portal_router import portal_session_cookie_name
 
 logger = logging.getLogger(__name__)
@@ -121,6 +127,46 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
             content = oauth_pages.teacher_page(request, error=error)
         return _html(content, status_code=status_code, headers=headers)
 
+    def entry_page(
+        http_request: Request, request: AuthorizationRequest, *, error: str | None = None, status_code: int = 200
+    ) -> Response:
+        """The first page of a request: the confirmation page when the browser holds a valid
+        Classroom Sign-in (ADR 0108), else the normal page. A Registered Client always gets
+        the confirmation page; no client skips it. The cookie is written back after the review.
+        """
+        if not request.is_classroom:
+            return page(request, error=error, status_code=status_code)
+        review = oauth.sign_ins.review(read_classroom_sign_ins(http_request, public_url))
+        if review.offered:
+            response = _html(
+                oauth_pages.confirm_page(request, oauth_pages.classroom_choice_options(review.offered), error=error),
+                status_code=status_code,
+                headers=_form_page_headers(request, google=False),
+            )
+        else:
+            response = page(request, error=error, status_code=status_code)
+        if read_classroom_sign_ins(http_request, public_url) is not None:
+            write_classroom_sign_ins(response, public_url, review.cookie)
+        return response
+
+    def continue_as(http_request: Request, request: AuthorizationRequest, session_id: str) -> Response:
+        """"以 … 繼續": the identity comes only from the signed cookie; the form names only the sitting."""
+        review = oauth.sign_ins.review(read_classroom_sign_ins(http_request, public_url))
+        sign_in = review.find(int(session_id)) if request.is_classroom and session_id.isdecimal() else None
+        if sign_in is None:
+            return entry_page(http_request, request, error="找不到這堂課的登入紀錄，請重新選擇或用邀請碼加入。", status_code=400)
+        response = _to_callback(oauth.continue_with_classroom_sign_in(request, sign_in), status_code=303)
+        write_classroom_sign_ins(response, public_url, review.cookie)
+        return response
+
+    def to_callback_remembering(http_request: Request, outcome: AuthorizationOutcome) -> Response:
+        """The callback after a redeem; the browser keeps the outcome's Classroom Sign-in (ADR 0108)."""
+        response = _to_callback(outcome.url, status_code=303)
+        if outcome.sign_in is not None:
+            sealed = oauth.sign_ins.remember(read_classroom_sign_ins(http_request, public_url), outcome.sign_in)
+            write_classroom_sign_ins(response, public_url, sealed)
+        return response
+
     def portal_user_id(http_request: Request) -> int | None:
         token = http_request.cookies.get(portal_cookie, "")
         if not token:
@@ -175,7 +221,7 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
             request = oauth.parse_authorization_request(http_request.query_params.multi_items())
         except AuthorizationRequestError as exc:
             return refused(exc)
-        return page(request)
+        return entry_page(http_request, request)
 
     @router.post("/oauth/authorize", response_class=HTMLResponse)
     async def authorize_submit(http_request: Request):
@@ -192,12 +238,20 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
         invite_code = str(form.get("invite_code") or "").strip()
         nickname = str(form.get("nickname") or "")
 
+        if method == "continue":
+            return continue_as(http_request, request, str(form.get("class_session_id") or ""))
+        if method == "not_me":
+            # The router's "forget me" (ADR 0108): remove every Classroom Sign-in, show the normal page.
+            response = page(request)
+            forget_classroom_sign_ins(response, public_url)
+            return response
+
         if method == "nickname":
             try:
-                url = oauth.authorize_with_nickname(request, invite_code, nickname)
+                outcome = oauth.authorize_with_nickname(request, invite_code, nickname)
             except ValueError as exc:
                 return page(request, error=str(exc), status_code=400, invite_code=invite_code, nickname=nickname)
-            return _to_callback(url, status_code=303)
+            return to_callback_remembering(http_request, outcome)
 
         if method != "google":
             return page(request, error="請選擇加入方式。", status_code=400, invite_code=invite_code, nickname=nickname)
