@@ -81,9 +81,11 @@ key_check:
 # OAuth Clients of the Authorization Page (ADR 0094). Discovery is
 # /.well-known/openid-configuration. redirect_uris match exactly (scheme, host, port, path, query),
 # except that an http 127.0.0.1 or localhost URI accepts any port (RFC 8252, ADR 0100).
-# scopes: what the client may ask for, as scope tokens. `classroom` returns the student's
-# Classroom API Key; `openid classroom` adds a Student ID Token; `openid teacher` returns an
-# ID token for a teacher or admin.
+# scopes: the scope tokens the client may ask for (ADR 0109). A request may be only one of:
+# `openid student` (a Student ID Token only), `openid teacher` (an ID token for a teacher or
+# admin), `student key` (the student's Classroom API Key and a refresh token), or
+# `openid student key` (the key, a refresh token and a Student ID Token). A website never asks
+# for `key`. The old names `classroom` and `openid classroom` still work during the switch.
 # A secret is optional: name its SHA-256 hex (client_secret_sha256) or the env var holding it
 # (client_secret_env), never the secret itself. Without one the client is public (PKCE only).
 # ID tokens are signed with VCR_OAUTH_SIGNING_KEY; on a loopback public_url a key is made at start.
@@ -99,26 +101,26 @@ oauth:
       redirect_uris:
         # Replace with the callback the Agent Builder platform shows for this tool.
         - "https://agent-builder.example/oauth/callback"
-      scopes: [classroom]
+      scopes: [student, key]
       client_secret_env: "VCR_OAUTH_AGENT_BUILDER_SECRET"
     club-booking-admin:
       name: "社團預約板"
       redirect_uris:
         - "http://localhost:3000/auth/callback"
       scopes: [openid, teacher]
-    # 凡思自己的學生端程式（ADR 0100）：public client，只靠 PKCE。scope 是 `openid classroom`，
+    # 凡思自己的學生端程式（ADR 0100、0109）：public client，只靠 PKCE。scope 是 `openid student key`，
     # token 回應多一張 Student ID Token。VansPod 的 http loopback 回程網址接受任何 port。
     vanspod:
       name: "VansPod"
       redirect_uris:
         - "http://127.0.0.1/oauth/callback"
         - "http://localhost/oauth/callback"
-      scopes: [openid, classroom]
+      scopes: [openid, student, key]
     vans-classroom-extension:
       name: "Vans Classroom（VS Code）"
       redirect_uris:
         - "vscode://vans-coding.vans-classroom-install/oauth/callback"
-      scopes: [openid, classroom]
+      scopes: [openid, student, key]
     # vans_quizzes_system 本機開發（flask run，port 5000）。沒有 secret：public client，只靠 PKCE。
     quizzes:
       name: "智慧題庫"
