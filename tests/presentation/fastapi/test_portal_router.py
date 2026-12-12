@@ -237,6 +237,39 @@ def test_portal_teacher_menu_is_a_full_height_rail_and_a_hamburger(tmp_path):
     assert "setTeacherMenuOpen(false)" in html
 
 
+def _phone_css(css: str) -> str:
+    # Every `@media (max-width: 640px)` block, joined. Blocks hold flat rules only.
+    blocks = re.findall(r"@media \(max-width: 640px\) \{(.*?)\n    \}", css, re.S)
+    return "\n".join(blocks)
+
+
+def test_portal_nav_takes_two_rows_on_a_phone_and_the_page_starts_below_it(tmp_path):
+    # VC-151: at phone width the bar wrapped inside its fixed 64px, so the role tags went under
+    # the browser's address bar and 登出 floated over the usage tiles.
+    client, _, _ = _client(tmp_path)
+    css = client.get("/portal/static/portal.css").text
+    phone = _phone_css(css)
+    page_main = css[css.index(".page-main {"):].split("}", 1)[0]
+    assert "padding: calc(var(--nav-height) + 24px) 16px 32px;" in page_main
+    assert "--nav-height: 96px;" in phone
+    assert ".site-nav { flex-wrap: wrap;" in phone
+    assert ".nav-user { display: contents; }" in phone
+    assert "#navWho { order: 1; flex: 1 0 100%;" in phone
+    assert "max-width: 60%" not in phone
+    # The Lobby shares the bar, so it starts below it too, and drops its page name to fit one row.
+    lobby_shell = css[css.index(".lobby-shell {"):].split("}", 1)[0]
+    assert "padding-top: var(--nav-height);" in lobby_shell
+    assert ".nav-page-name { display: none; }" in phone
+
+
+def test_portal_upstream_tiles_wrap_on_a_phone(tmp_path):
+    # VC-151: the tiles keep their sideways scroll on a tablet, but wrap in two columns on a phone.
+    client, _, _ = _client(tmp_path)
+    phone = _phone_css(client.get("/portal/static/portal.css").text)
+    assert ".upstream-kpi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); overflow-x: visible; }" in phone
+    assert ".upstream-kpi { flex: none; }" in phone
+
+
 def test_portal_session_list_tags_use_the_three_status_tag(tmp_path):
     client, _, _ = _client(tmp_path)
     html = client.get("/portal").text

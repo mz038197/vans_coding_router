@@ -407,7 +407,7 @@
     .page-main {
       max-width: 1120px;
       margin: 0 auto;
-      padding: 88px 16px 32px;
+      padding: calc(var(--nav-height) + 24px) 16px 32px;
     }
 
     section, form {
@@ -550,6 +550,7 @@
       padding: 4px 8px;
       font-size: 12px;
       box-shadow: none;
+      white-space: nowrap; /* VC-151: a narrow table cell broke 登出 into one glyph a line */
     }
 
     .btn-link {
@@ -2075,10 +2076,23 @@
       .upstream-kpi { flex: 0 0 220px; }
     }
 
+    /* Phone (VC-151): the bar takes two rows. Row 1 holds the menu, the wordmark and the buttons.
+       Row 2 holds the name and the role tags. --nav-height grows with the bar, so the page, the
+       teacher rail and its backdrop start below it. The tiles wrap in two columns. */
     @media (max-width: 640px) {
-      .nav-user { justify-content: flex-end; max-width: 60%; }
-      .profile-line > span:first-child { font-size: 14px; }
+      :root { --nav-height: 96px; }
+      .site-nav { flex-wrap: wrap; align-content: center; gap: 8px; padding: 0 16px; }
+      .nav-user { display: contents; }
+      #navWho { order: 1; flex: 1 0 100%; min-width: 0; }
+      #navWho + * { margin-left: auto; }
+      .nav-logout { padding: 8px 12px; }
+      .profile-line { flex-wrap: nowrap; }
+      .profile-line > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+      .profile-line > .tag-row { flex-wrap: nowrap; flex-shrink: 0; }
       .nav-title { font-size: 16px; }
+      .nav-page-name { display: none; }
+      .upstream-kpi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); overflow-x: visible; }
+      .upstream-kpi { flex: none; }
     }
 
     /* Teacher sidebar (ProtoFlow p2 pattern) */
@@ -2235,8 +2249,8 @@
     /* Lobby host page */
     .lobby-shell {
       display: flex;
-      min-height: calc(100vh - 64px);
-      padding-top: 64px;
+      min-height: calc(100vh - var(--nav-height));
+      padding-top: var(--nav-height);
     }
 
     .lobby-sidebar {
