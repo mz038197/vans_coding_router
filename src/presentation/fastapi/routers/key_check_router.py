@@ -1,6 +1,6 @@
-"""`POST /internal/key-check`, `POST /internal/teacher-classes` and
-`POST /internal/class-session-status`, called by a Partner Service with its Service
-Credential (ADR 0076, 0077, 0094, 0102).
+"""`POST /internal/key-check`, `POST /internal/student-check`, `POST /internal/teacher-classes`
+and `POST /internal/class-session-status`, called by a Partner Service with its Service
+Credential (ADR 0076, 0077, 0094, 0102, 0109).
 
 The body is read by hand, not by a Pydantic model: FastAPI's default 422 repeats the
 input, and the input is the key.
@@ -32,6 +32,13 @@ BAD_REQUEST_BODY = {
     "error": {
         "code": "invalid_key_check_body",
         "message": 'The body must be a JSON object with a string "api_key".',
+    }
+}
+
+STUDENT_CHECK_BAD_REQUEST_BODY = {
+    "error": {
+        "code": "invalid_student_check_body",
+        "message": 'The body must be a JSON object with an integer "student_id" and an integer "class_session_id".',
     }
 }
 
@@ -78,18 +85,24 @@ async def _api_key_from_body(request: Request) -> str | None:
     return api_key if isinstance(api_key, str) else None
 
 
-async def _integer_from_body(request: Request, field: str) -> int | None:
-    """The integer `field` of the body, or None when the body cannot be read."""
+async def _integers_from_body(request: Request, *fields: str) -> tuple[int, ...] | None:
+    """The integer `fields` of the body, or None when the body cannot be read."""
     try:
         body = json.loads(await request.body())
     except (ValueError, UnicodeDecodeError):
         return None
     if not isinstance(body, dict):
         return None
-    value = body.get(field)
-    if isinstance(value, bool) or not isinstance(value, int):
+    values = tuple(body.get(field) for field in fields)
+    if any(isinstance(value, bool) or not isinstance(value, int) for value in values):
         return None
-    return value
+    return values
+
+
+async def _integer_from_body(request: Request, field: str) -> int | None:
+    """The integer `field` of the body, or None when the body cannot be read."""
+    values = await _integers_from_body(request, field)
+    return None if values is None else values[0]
 
 
 def create_key_check_router(
@@ -100,23 +113,42 @@ def create_key_check_router(
     """`rate_limiter` counts calls per Partner Service; bootstrap builds it from the config."""
     router = APIRouter()
 
+    def _over_limit(service: str) -> JSONResponse | None:
+        # The Key Check and the Student Check share one per-minute limit (ADR 0076, 0109).
+        if rate_limiter.allow(service):
+            return None
+        # Every refused call sends its own ERROR Signal (ADR 0076).
+        logger.error(
+            "Key Check rate limit: Partner Service %s went over %d calls a minute",
+            service,
+            rate_limiter.limit,
+        )
+        return JSONResponse(RATE_LIMITED_BODY, status_code=429)
+
     @router.post("/internal/key-check")
     async def key_check_endpoint(request: Request) -> JSONResponse:
         service = _partner_service(request, service_tokens)
         if service is None:
             return JSONResponse(UNAUTHORIZED_BODY, status_code=401)
-        if not rate_limiter.allow(service):
-            # Every refused call sends its own ERROR Signal (ADR 0076).
-            logger.error(
-                "Key Check rate limit: Partner Service %s went over %d calls a minute",
-                service,
-                rate_limiter.limit,
-            )
-            return JSONResponse(RATE_LIMITED_BODY, status_code=429)
+        if (refused := _over_limit(service)) is not None:
+            return refused
         api_key = await _api_key_from_body(request)
         if api_key is None:
             return JSONResponse(BAD_REQUEST_BODY, status_code=400)
         return JSONResponse(key_check.check(api_key))
+
+    @router.post("/internal/student-check")
+    async def student_check_endpoint(request: Request) -> JSONResponse:
+        service = _partner_service(request, service_tokens)
+        if service is None:
+            return JSONResponse(UNAUTHORIZED_BODY, status_code=401)
+        if (refused := _over_limit(service)) is not None:
+            return refused
+        ids = await _integers_from_body(request, "student_id", "class_session_id")
+        if ids is None:
+            return JSONResponse(STUDENT_CHECK_BAD_REQUEST_BODY, status_code=400)
+        student_id, class_session_id = ids
+        return JSONResponse(key_check.student_check(student_id, class_session_id))
 
     @router.post("/internal/teacher-classes")
     async def teacher_classes_endpoint(request: Request) -> JSONResponse:

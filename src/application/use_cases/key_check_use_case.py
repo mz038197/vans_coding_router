@@ -52,10 +52,50 @@ def _refusal(reason: str) -> dict[str, Any]:
     return {"accepted": False, "reason": reason, "message": REFUSAL_NOTICES[reason]}
 
 
+def check_students_classroom_key(
+    repo: RouterRepositoryPort,
+    student_id: int,
+    class_session_id: int,
+    *,
+    now: datetime,
+    record_use: bool = True,
+    last_used_write_interval: timedelta | None = None,
+) -> tuple[AuthContext | None, str | None]:
+    """The Key Check rule on the student's Classroom API Key for one sitting (ADR 0109).
+
+    The Student Check, the refresh token and the Classroom Sign-in all ask this, so a
+    student gets one verdict everywhere. The answer is the Key Check verdict for that key:
+    the context when it passes, else None and the cause. A student who never joined the
+    sitting, or ids that do not exist, give no stored key, so the cause is `invalid`.
+    """
+    api_key = repo.classroom_api_key(student_id, class_session_id)
+    context, failure = repo.verify_api_key_with_reason(
+        api_key,
+        now=now,
+        record_use=record_use,
+        last_used_write_interval=last_used_write_interval,
+    )
+    if context is not None and (context.session_id != class_session_id or context.class_id is None):
+        return None, "invalid"
+    return context, failure
+
+
 def _display_name(context: AuthContext) -> str:
     # The holder's `users.name`: the Classroom Nickname for a nickname student, the
     # Google name otherwise (ADR 0095). Never the email.
     return context.name or ""
+
+
+def _classroom_answer(context: AuthContext) -> dict[str, Any]:
+    # The accepted answer for a Classroom API Key, for the Key Check and the Student Check.
+    return {
+        "accepted": True,
+        "kind": "classroom",
+        "student_id": int(context.user_id),
+        "class_id": int(context.class_id),
+        "class_session_id": int(context.session_id),
+        "display_name": _display_name(context),
+    }
 
 
 _EARLIEST = datetime.min.replace(tzinfo=UTC)
@@ -92,14 +132,20 @@ class KeyCheckUseCase:
             return _refusal(failure if failure in REFUSAL_NOTICES else "invalid")
         if context.session_id is None:
             return self._personal_answer(context)
-        return {
-            "accepted": True,
-            "kind": "classroom",
-            "student_id": int(context.user_id),
-            "class_id": int(context.class_id),
-            "class_session_id": int(context.session_id),
-            "display_name": _display_name(context),
-        }
+        return _classroom_answer(context)
+
+    def student_check(self, student_id: int, class_session_id: int) -> dict[str, Any]:
+        """Whether one student is still a student of one sitting (ADR 0109).
+
+        The verdict is the Key Check verdict for that student's Classroom API Key. The
+        check does not record a use of the key: the student did not call with it.
+        """
+        context, failure = check_students_classroom_key(
+            self.api_key_repo, student_id, class_session_id, now=self.clock(), record_use=False
+        )
+        if context is None:
+            return _refusal(failure if failure in REFUSAL_NOTICES else "invalid")
+        return _classroom_answer(context)
 
     def teacher_classes(self, user_id: int) -> dict[str, Any]:
         """The Classes an active teacher or admin may manage (ADR 0094).
