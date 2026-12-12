@@ -25,6 +25,7 @@ from src.presentation.fastapi.classroom_sign_in_cookie import (
     read_classroom_sign_ins,
     write_classroom_sign_ins,
 )
+from src.presentation.fastapi.cookie_security import serves_https
 from src.presentation.fastapi.routers.portal_router import portal_session_cookie_name
 
 logger = logging.getLogger(__name__)
@@ -110,7 +111,7 @@ def _to_callback(url: str, status_code: int = 302, *, failed: bool = False) -> R
 def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRouter:
     router = APIRouter(tags=["OAuth"])
     public_url = settings.public_url.rstrip("/")
-    secure_cookie = public_url.lower().startswith("https://")
+    secure_cookie = serves_https(public_url)
     portal_cookie = portal_session_cookie_name(settings.public_url)
     google_configured = bool(settings.auth.google_client_id and settings.auth.google_client_secret)
 

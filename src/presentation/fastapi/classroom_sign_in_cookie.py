@@ -10,11 +10,12 @@ from fastapi import Request
 from fastapi.responses import Response
 
 from src.application.use_cases.classroom_sign_in import SealedSignIns
+from src.presentation.fastapi.cookie_security import serves_https
 
 
 def classroom_sign_in_cookie_name(public_url: str) -> str:
     """The Classroom Sign-in cookie; `__Host-` on HTTPS, as the Portal Session cookie."""
-    if public_url.lower().startswith("https://"):
+    if serves_https(public_url):
         return "__Host-vcr_classroom_sign_in"
     return "vcr_classroom_sign_in"
 
@@ -35,13 +36,16 @@ def write_classroom_sign_ins(response: Response, public_url: str, sealed: Sealed
         path="/",
         httponly=True,
         samesite="lax",
-        secure=public_url.lower().startswith("https://"),
+        secure=serves_https(public_url),
     )
 
 
 def forget_classroom_sign_ins(response: Response, public_url: str) -> None:
     """Remove every Classroom Sign-in from this browser ("不是我", Portal logout)."""
-    secure = public_url.lower().startswith("https://")
     response.delete_cookie(
-        classroom_sign_in_cookie_name(public_url), path="/", httponly=True, samesite="lax", secure=secure
+        classroom_sign_in_cookie_name(public_url),
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=serves_https(public_url),
     )
