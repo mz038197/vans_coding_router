@@ -181,6 +181,7 @@ def confirm_page(
     options: Sequence[ConfirmOption],
     *,
     not_me_label: str = "不是我／用邀請碼加入其他課堂",
+    purpose: str = "要取得你在這堂課的 Classroom API Key。",
     error: str | None = None,
 ) -> str:
     """The confirmation page: continue as a remembered identity, or "not me" (ADR 0108).
@@ -197,7 +198,7 @@ def confirm_page(
         for option in options
     )
     body = f"""    <h1>確認身分</h1>
-    <p class="muted">{_client_label(request)}要取得你在這堂課的 Classroom API Key。請確認你是誰。</p>
+    <p class="muted">{_client_label(request)}{escape(purpose)}請確認你是誰。</p>
 {_registered_note(request)}{_error(error)}{buttons}
     <form method="post" action="/oauth/authorize">
 {_hidden(request)}
@@ -205,6 +206,17 @@ def confirm_page(
       <button class="secondary" type="submit">{escape(not_me_label)}</button>
     </form>"""
     return _page("確認身分", body)
+
+
+def teacher_confirm_page(request: AuthorizationRequest, display_name: str, *, error: str | None = None) -> str:
+    """The confirmation page for ``openid teacher`` when the browser holds a teacher's Portal Session (ADR 0108)."""
+    return confirm_page(
+        request,
+        [ConfirmOption(label=f"以 {display_name} 繼續", fields=(("method", "continue"),))],
+        not_me_label="不是我／用其他 Google 帳號登入",
+        purpose="要確認你是 VCRouter 的教師。",
+        error=error,
+    )
 
 
 def _fields(fields: Sequence[tuple[str, str]]) -> str:
