@@ -237,35 +237,47 @@ def test_portal_teacher_menu_is_a_full_height_rail_and_a_hamburger(tmp_path):
     assert "setTeacherMenuOpen(false)" in html
 
 
-def _phone_css(css: str) -> str:
-    # Every `@media (max-width: 640px)` block, joined. Blocks hold flat rules only.
-    blocks = re.findall(r"@media \(max-width: 640px\) \{(.*?)\n    \}", css, re.S)
+def _media_css(css: str, max_width: int) -> str:
+    # Every `@media (max-width: <max_width>px)` block, joined. Blocks hold flat rules only.
+    blocks = re.findall(rf"@media \(max-width: {max_width}px\) \{{(.*?)\n    \}}", css, re.S)
     return "\n".join(blocks)
 
 
-def test_portal_nav_takes_two_rows_on_a_phone_and_the_page_starts_below_it(tmp_path):
-    # VC-151: at phone width the bar wrapped inside its fixed 64px, so the role tags went under
+def test_portal_nav_takes_two_rows_when_narrow_and_the_page_starts_below_it(tmp_path):
+    # VC-151: below 900px the bar wrapped inside its fixed 64px, so the role tags went under
     # the browser's address bar and 登出 floated over the usage tiles.
     client, _, _ = _client(tmp_path)
     css = client.get("/portal/static/portal.css").text
-    phone = _phone_css(css)
+    narrow = _media_css(css, 900)
     page_main = css[css.index(".page-main {"):].split("}", 1)[0]
     assert "padding: calc(var(--nav-height) + 24px) 16px 32px;" in page_main
-    assert "--nav-height: 96px;" in phone
-    assert ".site-nav { flex-wrap: wrap;" in phone
-    assert ".nav-user { display: contents; }" in phone
-    assert "#navWho { order: 1; flex: 1 0 100%;" in phone
-    assert "max-width: 60%" not in phone
-    # The Lobby shares the bar, so it starts below it too, and drops its page name to fit one row.
+    assert "--nav-height: 96px;" in narrow
+    assert ".site-nav { flex-wrap: wrap;" in narrow
+    assert ".site-nav button { margin: 0; }" in narrow
+    assert ".nav-user { display: contents; }" in narrow
+    assert "#navWho { order: 1; flex: 1 0 100%;" in narrow
+    assert "max-width: 60%" not in css
+    # The Lobby shares the bar, so it starts below it too.
     lobby_shell = css[css.index(".lobby-shell {"):].split("}", 1)[0]
     assert "padding-top: var(--nav-height);" in lobby_shell
-    assert ".nav-page-name { display: none; }" in phone
+    assert "100vh - 64px" not in css
+
+
+def test_portal_nav_row_one_fits_a_small_phone(tmp_path):
+    # VC-151: at 320px the menu, wordmark and buttons need a smaller wordmark and tighter buttons,
+    # and the Lobby drops its page name from 640px down.
+    client, _, _ = _client(tmp_path)
+    css = client.get("/portal/static/portal.css").text
+    assert ".nav-page-name { display: none; }" in _media_css(css, 640)
+    small = _media_css(css, 359)
+    assert ".nav-wordmark { font-size: 16px; }" in small
+    assert ".nav-logout { padding: 8px; }" in small
 
 
 def test_portal_upstream_tiles_wrap_on_a_phone(tmp_path):
     # VC-151: the tiles keep their sideways scroll on a tablet, but wrap in two columns on a phone.
     client, _, _ = _client(tmp_path)
-    phone = _phone_css(client.get("/portal/static/portal.css").text)
+    phone = _media_css(client.get("/portal/static/portal.css").text, 640)
     assert ".upstream-kpi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); overflow-x: visible; }" in phone
     assert ".upstream-kpi { flex: none; }" in phone
 

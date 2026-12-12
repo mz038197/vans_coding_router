@@ -550,7 +550,6 @@
       padding: 4px 8px;
       font-size: 12px;
       box-shadow: none;
-      white-space: nowrap; /* VC-151: a narrow table cell broke 登出 into one glyph a line */
     }
 
     .btn-link {
@@ -614,6 +613,9 @@
     }
 
     .table-wrap { overflow-x: auto; }
+
+    /* VC-151: on a phone the narrow last cell broke 登出 into one glyph a line. */
+    #deviceSessionList .btn-sm { white-space: nowrap; }
 
     table {
       width: 100%;
@@ -2076,23 +2078,36 @@
       .upstream-kpi { flex: 0 0 220px; }
     }
 
-    /* Phone (VC-151): the bar takes two rows. Row 1 holds the menu, the wordmark and the buttons.
-       Row 2 holds the name and the role tags. --nav-height grows with the bar, so the page, the
-       teacher rail and its backdrop start below it. The tiles wrap in two columns. */
-    @media (max-width: 640px) {
+    /* Narrow (VC-151): below the width where the rail turns into the hamburger menu, the bar
+       takes two rows. Row 1 holds the menu, the wordmark and the buttons. Row 2 holds the name
+       and the role tags. --nav-height grows with the bar, so the page, the teacher rail and its
+       backdrop start below it. */
+    @media (max-width: 900px) {
       :root { --nav-height: 96px; }
       .site-nav { flex-wrap: wrap; align-content: center; gap: 8px; padding: 0 16px; }
+      .site-nav button { margin: 0; }
       .nav-user { display: contents; }
-      #navWho { order: 1; flex: 1 0 100%; min-width: 0; }
-      #navWho + * { margin-left: auto; }
+      #navWho { order: 1; flex: 1 0 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #navWho + * { margin-left: auto; } /* the first button after the name: pushes the buttons right */
       .nav-logout { padding: 8px 12px; }
       .profile-line { flex-wrap: nowrap; }
       .profile-line > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
       .profile-line > .tag-row { flex-wrap: nowrap; flex-shrink: 0; }
+    }
+
+    /* Phone (VC-151): the Lobby drops its page name so row 1 fits, and the tiles wrap in two columns. */
+    @media (max-width: 640px) {
       .nav-title { font-size: 16px; }
       .nav-page-name { display: none; }
       .upstream-kpi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); overflow-x: visible; }
       .upstream-kpi { flex: none; }
+    }
+
+    /* Small phone (VC-151): a smaller wordmark and tighter buttons keep row 1 on one line at 320px. */
+    @media (max-width: 359px) {
+      .site-nav { padding: 0 12px; }
+      .nav-wordmark { font-size: 16px; }
+      .nav-logout { padding: 8px; }
     }
 
     /* Teacher sidebar (ProtoFlow p2 pattern) */
@@ -2285,7 +2300,7 @@
       gap: 12px 16px;
       flex: 1;
       min-height: 0;
-      height: calc(100vh - 64px - 40px);
+      height: calc(100vh - var(--nav-height) - 40px);
     }
 
     .lobby-room-layout > .lobby-status-bar {
