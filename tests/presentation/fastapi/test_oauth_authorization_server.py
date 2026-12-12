@@ -2148,6 +2148,116 @@ def test_extended_sitting_moves_the_classroom_sign_in_expiry_on_the_next_use(h):
     assert int(browser_expiry.timestamp()) == _sitting_expiry(extended)
 
 
+# Teacher Portal Session (ADR 0108): `openid teacher` continues with the browser's Portal Session.
+
+TEACHER_NOT_ME = "不是我／用其他 Google 帳號登入"
+
+
+def _teacher_page(h: "Harness", **extra):
+    return h.client.get("/oauth/authorize", params=_authorize_params(**TEACHER_PARAMS, **extra))
+
+
+def test_teacher_with_a_portal_session_sees_the_confirmation_page(h):
+    h.sign_in("lin@school.edu", "林老師")
+
+    response = _teacher_page(h)
+
+    assert response.status_code == 200
+    assert response.headers["x-frame-options"] == "DENY"
+    text = _page_text(response)
+    assert "以 林老師 繼續" in text
+    assert "「社團預約板」" in text
+    assert TEACHER_NOT_ME in text
+    assert "以 Google 帳號登入" not in text
+
+
+def _teacher_continue(h: "Harness", **extra):
+    return h.client.post("/oauth/authorize", data={**_authorize_params(**TEACHER_PARAMS, **extra), "method": "continue"})
+
+
+@pytest.mark.parametrize(("email", "name"), [("lin@school.edu", "林老師"), ("admin@gmail.com", "Admin")])
+def test_teacher_continue_gets_the_signed_id_token_without_google(tmp_path, email, name):
+    h = Harness(tmp_path, google=True)
+    user = h.sign_in(email, name)
+    assert f"以 {name} 繼續" in _page_text(_teacher_page(h, nonce="n-123"))
+
+    response = _teacher_continue(h, nonce="n-123")
+
+    assert response.status_code == 303, response.text
+    location = response.headers["location"]
+    assert location.startswith(BOOKING_CALLBACK + "?")
+    assert "accounts.google.com" not in location
+    query = _query(location)
+    assert query["state"] == "xyz-state"
+    assert query["iss"] == PUBLIC_URL
+    token = _teacher_token(h, query["code"])
+    assert token.status_code == 200, token.text
+    claims = _verify_rs256(token.json()["id_token"], h.client.get("/oauth/jwks").json())
+    assert claims["sub"] == str(user["id"])
+    assert claims["name"] == name
+    assert claims["nonce"] == "n-123"
+    assert "vcr_sk_" not in token.text
+
+
+def test_teacher_not_me_goes_to_google_and_finishes_as_the_new_teacher(tmp_path):
+    h = Harness(tmp_path, google=True)
+    h.sign_in("lin@school.edu", "林老師")
+    assert "https://accounts.google.com" in _form_action(_teacher_page(h))
+
+    response = _not_me(h, **TEACHER_PARAMS)
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/auth/google/login?client=authorize"
+    assert "vcr_oauth_pending" in response.cookies
+    other = h.sign_in("wang@school.edu", "王老師")
+    code = _query(_resume(h).headers["location"])["code"]
+    claims = _b64json(_teacher_token(h, code).json()["id_token"].split(".")[1])
+    assert claims["sub"] == str(other["id"])
+
+
+def test_student_portal_session_keeps_the_google_only_teacher_page(h):
+    h.sign_in("ming@gmail.com", "王小明")
+
+    response = _teacher_page(h)
+
+    text = _page_text(response)
+    assert "以 Google 帳號登入" in text
+    assert "王小明" not in text
+    assert TEACHER_NOT_ME not in text
+
+
+@pytest.mark.parametrize("email", [None, "ming@gmail.com"])
+def test_teacher_continue_without_a_teachers_portal_session_is_refused(h, email):
+    if email:
+        h.sign_in(email, "王小明")
+
+    response = _teacher_continue(h)
+
+    assert response.status_code == 400
+    assert "location" not in response.headers
+    assert "以 Google 帳號登入" in _page_text(response)
+
+
+def test_classroom_request_never_offers_the_teachers_portal_session(h):
+    h.sign_in("lin@school.edu", "林老師")
+
+    for params in ({}, STUDENT_PARAMS):
+        response = h.client.get("/oauth/authorize", params=_authorize_params(**params))
+        assert 'name="invite_code"' in response.text
+        assert "林老師" not in _page_text(response)
+        assert NOT_ME not in _page_text(response)
+
+
+def test_teacher_continue_from_another_origin_is_refused(h):
+    h.sign_in("lin@school.edu", "林老師")
+    form = {**_authorize_params(**TEACHER_PARAMS), "method": "continue"}
+
+    response = h.client.post("/oauth/authorize", data=form, headers={"Origin": "https://evil.example"})
+
+    assert response.status_code == 403
+    assert "location" not in response.headers
+
+
 # Classroom Sign-in by Google, and Portal logout (VC-175)
 
 

@@ -135,7 +135,14 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
         the confirmation page; no client skips it. The cookie is written back after the review.
         """
         if not request.is_classroom:
-            return page(request, error=error, status_code=status_code)
+            name = portal_teacher_name(http_request)
+            if name is None:
+                return page(request, error=error, status_code=status_code)
+            return _html(
+                oauth_pages.teacher_confirm_page(request, name, error=error),
+                status_code=status_code,
+                headers=_form_page_headers(request, google=google_configured),
+            )
         review = oauth.sign_ins.review(read_classroom_sign_ins(http_request, public_url))
         if review.offered:
             response = _html(
@@ -151,6 +158,8 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
 
     def continue_as(http_request: Request, request: AuthorizationRequest, session_id: str) -> Response:
         """"以 … 繼續": the identity comes only from the signed cookie; the form names only the sitting."""
+        if not request.is_classroom:
+            return continue_as_teacher(http_request, request)
         review = oauth.sign_ins.review(read_classroom_sign_ins(http_request, public_url))
         sign_in = review.find(int(session_id)) if request.is_classroom and session_id.isdecimal() else None
         if sign_in is None:
@@ -158,6 +167,13 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
         response = _to_callback(oauth.continue_with_classroom_sign_in(request, sign_in), status_code=303)
         write_classroom_sign_ins(response, public_url, review.cookie)
         return response
+
+    def continue_as_teacher(http_request: Request, request: AuthorizationRequest) -> Response:
+        """"以 王老師 繼續" for ``openid teacher``: the identity comes only from the Portal Session (ADR 0108)."""
+        user_id = portal_user_id(http_request)
+        if user_id is None or oauth.teacher_name(user_id) is None:
+            return entry_page(http_request, request, error="找不到教師的登入狀態，請用 Google 帳號登入。", status_code=400)
+        return _to_callback(oauth.authorize_with_google_user(request, user_id, None).url, status_code=303)
 
     def to_callback_remembering(
         http_request: Request, outcome: AuthorizationOutcome, status_code: int = 303
@@ -175,6 +191,14 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
             return None
         context = oauth.portal.authenticate_portal_session(token)
         return context.user_id if context is not None else None
+
+    def portal_teacher_name(http_request: Request) -> str | None:
+        """The Display Name when the browser's Portal Session belongs to a teacher or an admin.
+
+        Only ``openid teacher`` looks at the Portal Session; a classroom request never does (ADR 0108).
+        """
+        user_id = portal_user_id(http_request)
+        return oauth.teacher_name(user_id) if user_id is not None else None
 
     def google_outcome(
         http_request: Request, request: AuthorizationRequest, user_id: int, invite_code: str
@@ -244,6 +268,9 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
 
         if method == "continue":
             return continue_as(http_request, request, str(form.get("class_session_id") or ""))
+        if method == "not_me" and not request.is_classroom:
+            # A teacher's "不是我" is the normal Google sign-in; the Portal Session stays (ADR 0108).
+            method = "google"
         if method == "not_me":
             # The router's "forget me" (ADR 0108): remove every Classroom Sign-in, show the normal page.
             response = page(request)
