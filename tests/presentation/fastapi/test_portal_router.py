@@ -2637,6 +2637,7 @@ def test_me_prompt_logs_lists_only_the_holders_own_personal_logs(tmp_path):
     assert item["message_preview"] == "my preview"
     assert item["response_preview"] == "my reply"
     assert item["api_endpoint"] == "/v1/chat/completions"
+    assert "total_tokens" in item
     for hidden in ("raw_prompt", "user_name", "user_email", "class_id", "session_id", "user_id"):
         assert hidden not in item
 

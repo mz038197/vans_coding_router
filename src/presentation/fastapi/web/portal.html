@@ -2169,7 +2169,7 @@
     // Shared by the Class list and 我的對話紀錄. personal drops the student column; both open the same detail view.
     function renderPromptLogTable(items, personal) {
       return `<table>
-          <tr><th>時間</th>${personal ? '' : '<th>學生</th>'}<th>端點</th><th>模型</th><th>狀態</th><th>使用者預覽</th><th>操作</th></tr>
+          <tr><th>時間</th>${personal ? '' : '<th>學生</th>'}<th>端點</th><th>模型</th><th>狀態</th>${personal ? '<th>Token</th>' : ''}<th>使用者預覽</th><th>操作</th></tr>
           ${items.map(item => `
             <tr>
               <td>${escapeHtml(formatLocalDateTime(item.created_at))}</td>
@@ -2177,6 +2177,7 @@
               <td>${renderLogEndpointTag(item)}</td>
               <td>${renderLogModel(item)}</td>
               <td>${renderStatusTag('prompt', item.status === 'rejected' ? 'rejected' : 'ok')}</td>
+              ${personal ? `<td>${escapeHtml(formatTokenCount(item.total_tokens))}</td>` : ''}
               <td><div class="logs-message-preview">${escapeHtml(formatLogPreview(item))}</div></td>
               <td><button class="btn-secondary btn-sm" onclick="showPromptDetail(${item.id}${personal ? ', true' : ''})">查看詳情</button></td>
             </tr>
@@ -5561,7 +5562,7 @@ snippets:
         box.innerHTML = items.length ? renderPromptLogTable(items, true) : '<p class="hint">尚無資料</p>';
         hint.textContent = payload.has_filter
           ? `共 ${items.length} 筆（最多 ${payload.limit} 筆）`
-          : '未篩選，顯示最新 10 筆';
+          : `未篩選，顯示最新 ${payload.limit} 筆`;
       } catch (err) {
         hint.textContent = '';
         box.innerHTML = `<div class="error">${escapeHtml(err.message)}</div>`;
