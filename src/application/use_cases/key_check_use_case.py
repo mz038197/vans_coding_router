@@ -48,7 +48,10 @@ NOT_A_TEACHER_REFUSAL: dict[str, Any] = {
 }
 
 
-def _refusal(reason: str) -> dict[str, Any]:
+def _refusal(failure: str | None) -> dict[str, Any]:
+    # `missing` (empty or whitespace key) and any cause without its own code are
+    # answered as `invalid` (ADR 0083).
+    reason = failure if failure in REFUSAL_NOTICES else "invalid"
     return {"accepted": False, "reason": reason, "message": REFUSAL_NOTICES[reason]}
 
 
@@ -127,9 +130,7 @@ class KeyCheckUseCase:
             last_used_write_interval=LAST_USED_WRITE_INTERVAL,
         )
         if context is None:
-            # `missing` (empty or whitespace key) and any cause without its own code
-            # are answered as `invalid` (ADR 0083).
-            return _refusal(failure if failure in REFUSAL_NOTICES else "invalid")
+            return _refusal(failure)
         if context.session_id is None:
             return self._personal_answer(context)
         return _classroom_answer(context)
@@ -144,7 +145,7 @@ class KeyCheckUseCase:
             self.api_key_repo, student_id, class_session_id, now=self.clock(), record_use=False
         )
         if context is None:
-            return _refusal(failure if failure in REFUSAL_NOTICES else "invalid")
+            return _refusal(failure)
         return _classroom_answer(context)
 
     def teacher_classes(self, user_id: int) -> dict[str, Any]:

@@ -99,12 +99,6 @@ async def _integers_from_body(request: Request, *fields: str) -> tuple[int, ...]
     return values
 
 
-async def _integer_from_body(request: Request, field: str) -> int | None:
-    """The integer `field` of the body, or None when the body cannot be read."""
-    values = await _integers_from_body(request, field)
-    return None if values is None else values[0]
-
-
 def create_key_check_router(
     key_check: KeyCheckUseCase,
     service_tokens: Mapping[str, str],
@@ -113,8 +107,14 @@ def create_key_check_router(
     """`rate_limiter` counts calls per Partner Service; bootstrap builds it from the config."""
     router = APIRouter()
 
-    def _over_limit(service: str) -> JSONResponse | None:
-        # The Key Check and the Student Check share one per-minute limit (ADR 0076, 0109).
+    def _refuse_counted_call(request: Request) -> JSONResponse | None:
+        """The 401 or 429 for a Key Check or a Student Check, or None when the call may go on.
+
+        The two share one per-minute limit for each Partner Service (ADR 0076, 0109).
+        """
+        service = _partner_service(request, service_tokens)
+        if service is None:
+            return JSONResponse(UNAUTHORIZED_BODY, status_code=401)
         if rate_limiter.allow(service):
             return None
         # Every refused call sends its own ERROR Signal (ADR 0076).
@@ -127,10 +127,7 @@ def create_key_check_router(
 
     @router.post("/internal/key-check")
     async def key_check_endpoint(request: Request) -> JSONResponse:
-        service = _partner_service(request, service_tokens)
-        if service is None:
-            return JSONResponse(UNAUTHORIZED_BODY, status_code=401)
-        if (refused := _over_limit(service)) is not None:
+        if (refused := _refuse_counted_call(request)) is not None:
             return refused
         api_key = await _api_key_from_body(request)
         if api_key is None:
@@ -139,10 +136,7 @@ def create_key_check_router(
 
     @router.post("/internal/student-check")
     async def student_check_endpoint(request: Request) -> JSONResponse:
-        service = _partner_service(request, service_tokens)
-        if service is None:
-            return JSONResponse(UNAUTHORIZED_BODY, status_code=401)
-        if (refused := _over_limit(service)) is not None:
+        if (refused := _refuse_counted_call(request)) is not None:
             return refused
         ids = await _integers_from_body(request, "student_id", "class_session_id")
         if ids is None:
@@ -155,9 +149,10 @@ def create_key_check_router(
         # Not counted by the Key Check rate limit: it names a user id, not a key to guess.
         if _partner_service(request, service_tokens) is None:
             return JSONResponse(UNAUTHORIZED_BODY, status_code=401)
-        user_id = await _integer_from_body(request, "user_id")
-        if user_id is None:
+        ids = await _integers_from_body(request, "user_id")
+        if ids is None:
             return JSONResponse(TEACHER_CLASSES_BAD_REQUEST_BODY, status_code=400)
+        (user_id,) = ids
         return JSONResponse(key_check.teacher_classes(user_id))
 
     @router.post("/internal/class-session-status")
@@ -165,9 +160,10 @@ def create_key_check_router(
         # Not counted by the Key Check rate limit, as for Teacher Classes.
         if _partner_service(request, service_tokens) is None:
             return JSONResponse(UNAUTHORIZED_BODY, status_code=401)
-        class_session_id = await _integer_from_body(request, "class_session_id")
-        if class_session_id is None:
+        ids = await _integers_from_body(request, "class_session_id")
+        if ids is None:
             return JSONResponse(CLASS_SESSION_STATUS_BAD_REQUEST_BODY, status_code=400)
+        (class_session_id,) = ids
         return JSONResponse(key_check.class_session_status(class_session_id))
 
     return router

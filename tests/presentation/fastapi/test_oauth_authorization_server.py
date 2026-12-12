@@ -2734,3 +2734,61 @@ def test_old_registered_client_id_that_holds_classroom_still_works(h):
 
     assert body["scope"] == "student key"
     assert body["access_token"].startswith("vcr_sk_")
+
+
+REGISTRATION_LOGGER = "src.application.use_cases.oauth_clients"
+
+
+def test_registration_with_the_old_classroom_writes_a_warning(h, caplog):
+    caplog.set_level("WARNING", logger=REGISTRATION_LOGGER)
+
+    _register(h, scope="classroom")
+
+    warnings = [r.getMessage() for r in caplog.records if r.name == REGISTRATION_LOGGER and r.levelname == "WARNING"]
+    assert any("'classroom'" in w for w in warnings)
+
+
+def test_registration_with_student_key_writes_no_warning(h, caplog):
+    caplog.set_level("WARNING", logger=REGISTRATION_LOGGER)
+
+    _register(h, scope="student key")
+
+    assert not [r for r in caplog.records if r.name == REGISTRATION_LOGGER and r.levelname == "WARNING"]
+
+
+def test_a_configuration_that_still_lists_classroom_allows_no_new_scope(h):
+    clients = h.settings.oauth.clients
+    clients["agent-builder"] = replace(clients["agent-builder"], scopes=("classroom",))
+
+    response = h.client.get("/oauth/authorize", params=_authorize_params(scope="student key"))
+
+    assert _query(response.headers["location"])["error"] == "invalid_scope"
+
+
+def test_openid_student_exchange_does_not_record_a_use_of_the_key(h):
+    # The key stays in the router, so a website's sign-in is not a use of it (ADR 0109).
+    _, _, session = h.live_session()
+    _nickname_post(h, session["invite_code"], "Ada", **ROAD_TEST_STUDENT)
+    key = _token(h, _nickname_code(h, session["invite_code"], "Ada", scope="student key")).json()["access_token"]
+    student_id = h.repo.verify_api_key_context(key).user_id
+    h.clock_offset = timedelta(minutes=5)
+    continued = _continue(h, session["id"], **ROAD_TEST_STUDENT)
+    before = _last_used_at(h, key)
+
+    response = _road_test_token(h, _query(continued.headers["location"])["code"])
+
+    assert response.status_code == 200, response.text
+    assert _verify_rs256(response.json()["id_token"], h.client.get("/oauth/jwks").json())["sub"] == str(student_id)
+    assert _last_used_at(h, key) == before
+
+
+def test_student_key_refresh_records_a_use_of_the_key(h):
+    # The client gets the key, so a refresh counts as a use of it, as a Key Check does.
+    tokens, _, _ = _classroom_tokens(h)
+    before = _last_used_at(h, tokens["access_token"])
+    h.clock_offset = timedelta(minutes=5)
+
+    response = _refresh(h, tokens["refresh_token"])
+
+    assert response.json()["access_token"] == tokens["access_token"]
+    assert _last_used_at(h, tokens["access_token"]) != before
