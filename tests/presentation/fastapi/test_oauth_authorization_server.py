@@ -2023,3 +2023,88 @@ def test_registered_client_name_is_marked_unverified_on_the_confirmation_page(h)
     assert "以 Ada 繼續（Demo・Week 1）" in text
     assert "「Visual Studio Code」（未經驗證的名稱）" in text
     assert REGISTERED_NOTE in text
+
+
+# Classroom Sign-in by Google, and Portal logout (VC-175)
+
+
+def _cookie_attributes(header: str) -> set[str]:
+    return {part.strip().lower() for part in header.split(";")[1:] if not part.strip().lower().startswith("expires=")}
+
+
+def test_google_resume_sets_the_same_classroom_sign_in_cookie_as_a_nickname_join(h):
+    _, _, session = h.live_session()
+    nickname_header = _sign_in_set_cookie(_nickname_post(h, session["invite_code"], "Ada"))
+    h.client.cookies.clear()
+    h.sign_in("ming@gmail.com", "王小明")
+    _choose_google(h, session["invite_code"], **STUDENT_PARAMS)
+
+    resumed = _resume(h)
+
+    assert resumed.status_code == 302, resumed.text
+    header = _sign_in_set_cookie(resumed)
+    assert header is not None
+    assert _cookie_attributes(header) == _cookie_attributes(nickname_header)
+    text = json.dumps(_b64json(h.client.cookies.get(SIGN_IN_COOKIE).partition(".")[0]), ensure_ascii=False)
+    assert session["invite_code"] not in text
+    assert "ming@gmail.com" not in text
+    assert "vcr_sk_" not in text
+
+
+def test_google_classroom_sign_in_continues_with_the_same_key_and_the_google_login_method(h):
+    _, klass, session = h.live_session(seat_limit=1)
+    student = h.sign_in("ming@gmail.com", "王小明")
+    _choose_google(h, session["invite_code"], **STUDENT_PARAMS)
+    first = _student_token(h, _query(_resume(h).headers["location"])["code"]).json()
+
+    page = h.client.get("/oauth/authorize", params=_authorize_params())
+    code = _query(_continue(h, session["id"], **STUDENT_PARAMS).headers["location"])["code"]
+    body = _student_token(h, code).json()
+
+    assert "以 王小明 繼續（Demo・Week 1）" in _page_text(page)
+    assert 'name="invite_code"' not in page.text
+    assert body["access_token"] == first["access_token"]
+    assert len(h.repo.list_session_redemptions(klass["id"])) == 1
+    claims = _verify_rs256(body["id_token"], h.client.get("/oauth/jwks").json())
+    assert claims["login_method"] == "google"
+    assert claims["sub"] == str(student["id"])
+
+
+def test_portal_invite_code_redeem_sets_no_classroom_sign_in(h):
+    _, _, session = h.live_session()
+    h.sign_in("ming@gmail.com", "王小明")
+
+    response = h.client.post("/sessions/redeem", json={"invite_code": session["invite_code"]})
+
+    assert response.status_code == 200, response.text
+    assert _sign_in_set_cookie(response) is None
+    page = h.client.get("/oauth/authorize", params=_authorize_params())
+    assert 'name="invite_code"' in page.text
+    assert NOT_ME not in _page_text(page)
+
+
+def test_portal_logout_removes_the_classroom_sign_in(h):
+    _, _, session = h.live_session()
+    h.sign_in("ming@gmail.com", "王小明")
+    _nickname_code(h, session["invite_code"], "Ada")
+
+    response = h.client.post("/auth/logout")
+
+    assert response.status_code == 200, response.text
+    header = _sign_in_set_cookie(response)
+    assert header is not None and ("max-age=0" in header.lower() or "expires=thu, 01 jan 1970" in header.lower())
+    assert h.client.cookies.get(SIGN_IN_COOKIE) is None
+    page = h.client.get("/oauth/authorize", params=_authorize_params())
+    assert 'name="invite_code"' in page.text
+    assert NOT_ME not in _page_text(page)
+
+
+def test_portal_logout_from_another_origin_is_still_refused(h):
+    _, _, session = h.live_session()
+    _nickname_code(h, session["invite_code"], "Ada")
+
+    response = h.client.post("/auth/logout", headers={"Origin": "https://evil.example"})
+
+    assert response.status_code == 403
+    assert _sign_in_set_cookie(response) is None
+    assert h.client.cookies.get(SIGN_IN_COOKIE) is not None

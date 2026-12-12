@@ -400,8 +400,11 @@ class OAuthUseCase:
 
     def authorize_with_google_user(
         self, request: AuthorizationRequest, user_id: int, invite_code: str | None
-    ) -> str:
-        """The Google path: a Portal Session redeem, or a teacher sign-in."""
+    ) -> AuthorizationOutcome:
+        """The Google path: a Portal Session redeem, or a teacher sign-in.
+
+        A classroom redeem names the Classroom Sign-in that the browser keeps (ADR 0108).
+        """
         if request.is_classroom:
             if not (invite_code or "").strip():
                 raise ValueError("請輸入邀請碼。")
@@ -409,11 +412,14 @@ class OAuthUseCase:
                 result = self.portal.redeem(user_id, invite_code or "")
             except ValueError as exc:
                 raise ValueError(redeem_notice(exc)) from None
-            return self._code_redirect(request, user_id, int(result["session"]["id"]), LOGIN_GOOGLE)
+            sign_in = ClassroomSignIn(
+                user_id=int(user_id), session_id=int(result["session"]["id"]), login_method=LOGIN_GOOGLE
+            )
+            return AuthorizationOutcome(url=self.continue_with_classroom_sign_in(request, sign_in), sign_in=sign_in)
         user = self.repo.get_user(user_id)
         if user is None or not _may_teach(user):
             raise TeacherOnlyError(str((user or {}).get("name") or ""))
-        return self._code_redirect(request, user_id, None, None)
+        return AuthorizationOutcome(url=self._code_redirect(request, user_id, None, None))
 
     def _redeemed_user_id(self, result: dict[str, Any]) -> int:
         context = self.repo.verify_api_key_context(result["api_key"])

@@ -20,6 +20,7 @@ from src.domain.session_model_allowlist import (
     MODEL_ALLOWLIST_UNCHANGED,
     SESSION_CHAT_LANGUAGE_MODELS_UNCHANGED,
 )
+from src.presentation.fastapi.classroom_sign_in_cookie import forget_classroom_sign_ins
 from src.infrastructure.vscode.install_vscode_models_script import (
     build_install_vscode_models_zip,
     render_install_vscode_models_cmd,
@@ -460,6 +461,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
             samesite="lax",
         )
         response.delete_cookie("session_user_id", path="/")
+        forget_classroom_sign_ins(response, settings.public_url)
         return {"success": True}
 
     @router.get("/auth/sessions")
