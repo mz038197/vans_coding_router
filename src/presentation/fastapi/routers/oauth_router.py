@@ -173,11 +173,13 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
         user_id = portal_user_id(http_request)
         if user_id is None or oauth.teacher_name(user_id) is None:
             return entry_page(http_request, request, error="找不到教師的登入狀態，請用 Google 帳號登入。", status_code=400)
-        return _to_callback(oauth.authorize_with_google_user(request, user_id, None), status_code=303)
+        return _to_callback(oauth.authorize_with_google_user(request, user_id, None).url, status_code=303)
 
-    def to_callback_remembering(http_request: Request, outcome: AuthorizationOutcome) -> Response:
+    def to_callback_remembering(
+        http_request: Request, outcome: AuthorizationOutcome, status_code: int = 303
+    ) -> Response:
         """The callback after a redeem; the browser keeps the outcome's Classroom Sign-in (ADR 0108)."""
-        response = _to_callback(outcome.url, status_code=303)
+        response = _to_callback(outcome.url, status_code=status_code)
         if outcome.sign_in is not None:
             sealed = oauth.sign_ins.remember(read_classroom_sign_ins(http_request, public_url), outcome.sign_in)
             write_classroom_sign_ins(response, public_url, sealed)
@@ -198,9 +200,11 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
         user_id = portal_user_id(http_request)
         return oauth.teacher_name(user_id) if user_id is not None else None
 
-    def google_outcome(request: AuthorizationRequest, user_id: int, invite_code: str) -> Response:
+    def google_outcome(
+        http_request: Request, request: AuthorizationRequest, user_id: int, invite_code: str
+    ) -> Response:
         try:
-            url = oauth.authorize_with_google_user(request, user_id, invite_code)
+            outcome = oauth.authorize_with_google_user(request, user_id, invite_code)
         except TeacherOnlyError as exc:
             response = _html(
                 oauth_pages.teacher_only_page(request, exc.display_name, oauth.access_denied_redirect(request)),
@@ -210,7 +214,7 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
             return response
         except ValueError as exc:
             return page(request, error=str(exc), status_code=400, invite_code=invite_code)
-        response = _to_callback(url)
+        response = to_callback_remembering(http_request, outcome, status_code=302)
         response.delete_cookie(PENDING_COOKIE, path="/oauth")
         return response
 
@@ -317,7 +321,7 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
         user_id = portal_user_id(http_request)
         if user_id is None:
             return page(request, error="Google 登入沒有完成，請再試一次。", status_code=401, invite_code=invite_code)
-        return google_outcome(request, user_id, invite_code)
+        return google_outcome(http_request, request, user_id, invite_code)
 
     @router.post("/oauth/token")
     async def token(http_request: Request):
