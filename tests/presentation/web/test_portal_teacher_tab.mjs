@@ -152,6 +152,7 @@ function makeSandbox({ activeTab = "keyTab", selectedCourseId = "7" } = {}) {
       return {};
     },
     showAppShell() {},
+    loadMyLogs() {},
     window: {
       matchMedia() {
         return { matches: false };
@@ -302,7 +303,7 @@ test("Prompt Log model cell shows the tier name and confidence only when stored"
   const untiered = sandbox.renderLogModel({ model: "openrouter@vendor/light", tier_name: null, tier_confidence: null });
   assert.equal(untiered, "openrouter@vendor/light");
   assert.equal(sandbox.renderLogModel({ model: "x", tier_name: "<b>", tier_confidence: 1 }).includes("<b>"), false);
-  assert.match(extractNamedFunction(portalHtml, "renderPromptLogs"), /renderLogModel\(item\)/);
+  assert.match(extractNamedFunction(portalHtml, "renderPromptLogTable"), /renderLogModel\(item\)/);
 });
 
 function modelEditorSandbox(extra = {}) {
@@ -358,4 +359,26 @@ test("upload asks the Portal to merge the file into the open draft", async () =>
 
   await assert.rejects(sandbox.uploadedSessionChatModelsDraft("{", draft), /JSON 無法解析/);
   assert.equal(calls.length, 1);
+});
+
+test("我的對話紀錄 table drops the student column and keeps the detail button", () => {
+  const code = [
+    "escapeHtml", "renderLogModel", "formatLogPreview", "formatTokenCount", "renderPromptLogTable",
+  ].map((name) => extractNamedFunction(portalHtml, name)).join("\n");
+  const sandbox = {
+    formatLocalDateTime: (value) => value,
+    renderLogEndpointTag: () => "",
+    renderStatusTag: () => "",
+  };
+  vm.runInNewContext(`${code}\nthis.renderPromptLogTable = renderPromptLogTable;`, sandbox);
+  const item = { id: 1, created_at: "2026-06-01T00:00:00+00:00", user_name: "Stu", model: "m", status: "ok", total_tokens: 12345, message_preview: "hi" };
+  const personal = sandbox.renderPromptLogTable([item], true);
+  const classList = sandbox.renderPromptLogTable([item], false);
+  assert.doesNotMatch(personal, /學生|Stu/);
+  assert.match(personal, /showPromptDetail\(1, true\)/);
+  assert.match(personal, /<th>Token<\/th>/);
+  assert.match(personal, /12k/);
+  assert.doesNotMatch(classList, /Token/);
+  assert.match(classList, /學生/);
+  assert.match(classList, /showPromptDetail\(1\)/);
 });

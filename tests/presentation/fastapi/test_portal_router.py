@@ -2583,3 +2583,185 @@ def test_portal_malformed_body_keeps_fastapi_default_validation_response(tmp_pat
     detail = response.json()["detail"]
     assert detail[0]["type"] == "missing"
     assert detail[0]["loc"] == ["body", "email"]
+
+
+def _personal_log(repo, user, raw_prompt, *, message_preview="", response_preview=""):
+    from src.domain.entities.auth import AuthContext
+
+    repo.log_prompt(
+        AuthContext(user_id=user["id"], email=user["email"], name=user["name"]),
+        raw_prompt,
+        raw_prompt,
+        "fake-model",
+        "ok",
+        None,
+        message_preview=message_preview,
+        response_preview=response_preview,
+        api_endpoint="/v1/chat/completions",
+    )
+
+
+def _classroom_log(repo, teacher, student, raw_prompt):
+    klass = repo.create_class(teacher["id"], "AI", None)
+    session = repo.create_class_session(klass["id"], teacher["id"], "Session")
+    key = repo.redeem_invite(session["invite_code"], student["id"])["api_key"]
+    context = repo.verify_api_key_context(key)
+    repo.log_prompt(context, raw_prompt, raw_prompt, "fake-model", "ok", None)
+    return klass
+
+
+def _me_logs_setup(tmp_path):
+    client, repo, _ = _client(tmp_path)
+    teacher = repo.upsert_google_user("teacher@example.com", "Teacher")
+    repo.update_user(teacher["id"], role="teacher")
+    other = repo.upsert_google_user("other@example.com", "Other")
+    repo.update_user(other["id"], role="teacher")
+    student = repo.upsert_google_user("student@example.com", "Student")
+    return client, repo, teacher, other, student
+
+
+def test_me_prompt_logs_lists_only_the_holders_own_personal_logs(tmp_path):
+    client, repo, teacher, other, student = _me_logs_setup(tmp_path)
+    _personal_log(repo, teacher, "mine", message_preview="my preview", response_preview="my reply")
+    _personal_log(repo, other, "theirs")
+    _classroom_log(repo, teacher, student, "classroom")
+
+    response = client.get("/me/prompt-logs", cookies=_portal_cookie(repo, teacher))
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["limit"] == 10
+    assert payload["has_filter"] is False
+    assert len(payload["items"]) == 1
+    item = payload["items"][0]
+    assert item["message_preview"] == "my preview"
+    assert item["response_preview"] == "my reply"
+    assert item["api_endpoint"] == "/v1/chat/completions"
+    assert "total_tokens" in item
+    for hidden in ("raw_prompt", "user_name", "user_email", "class_id", "session_id", "user_id"):
+        assert hidden not in item
+
+
+def test_me_prompt_logs_is_empty_for_a_user_with_no_personal_logs_and_needs_sign_in(tmp_path):
+    client, repo, teacher, _other, _student = _me_logs_setup(tmp_path)
+
+    empty = client.get("/me/prompt-logs", cookies=_portal_cookie(repo, teacher))
+    anonymous = client.get("/me/prompt-logs")
+
+    assert empty.status_code == 200
+    assert empty.json()["items"] == []
+    assert anonymous.status_code == 401
+
+
+def test_me_prompt_logs_keyword_matches_prompt_and_previews_but_not_user_name(tmp_path):
+    client, repo, teacher, _other, _student = _me_logs_setup(tmp_path)
+    _personal_log(repo, teacher, "alpha raw", message_preview="m1", response_preview="r1")
+    _personal_log(repo, teacher, "beta raw", message_preview="needle-msg", response_preview="r2")
+    _personal_log(repo, teacher, "gamma raw", message_preview="m3", response_preview="needle-reply")
+    cookies = _portal_cookie(repo, teacher)
+
+    by_raw = client.get("/me/prompt-logs", params={"keyword": "alpha"}, cookies=cookies).json()
+    by_preview = client.get("/me/prompt-logs", params={"keyword": "needle"}, cookies=cookies).json()
+    by_name = client.get("/me/prompt-logs", params={"keyword": "Teacher"}, cookies=cookies).json()
+
+    assert len(by_raw["items"]) == 1 and by_raw["limit"] == 100 and by_raw["has_filter"] is True
+    assert len(by_preview["items"]) == 2
+    assert by_name["items"] == []
+
+
+def test_me_prompt_logs_time_range_and_limit_rules(tmp_path):
+    client, repo, teacher, _other, _student = _me_logs_setup(tmp_path)
+    for index in range(12):
+        _personal_log(repo, teacher, f"log {index:02d}")
+    with repo._connect() as conn:
+        for index in range(12):
+            conn.execute(
+                "UPDATE prompt_logs SET created_at = ? WHERE raw_prompt = ?",
+                (f"2026-06-{index + 1:02d}T00:00:00+00:00", f"log {index:02d}"),
+            )
+    cookies = _portal_cookie(repo, teacher)
+
+    unfiltered = client.get("/me/prompt-logs", cookies=cookies).json()
+    ranged = client.get(
+        "/me/prompt-logs",
+        params={"start_at": "2026-06-03T00:00:00+00:00", "end_at": "2026-06-05T00:00:00+00:00"},
+        cookies=cookies,
+    ).json()
+
+    assert len(unfiltered["items"]) == 10
+    assert unfiltered["items"][0]["created_at"].startswith("2026-06-12")
+    assert len(ranged["items"]) == 3
+    assert ranged["limit"] == 100
+
+
+def test_me_prompt_logs_omits_archived_logs_and_leaves_the_class_list_unchanged(tmp_path):
+    client, repo, teacher, _other, student = _me_logs_setup(tmp_path)
+    _personal_log(repo, teacher, "old personal")
+    _personal_log(repo, teacher, "new personal")
+    klass = _classroom_log(repo, teacher, student, "classroom log")
+    with repo._connect() as conn:
+        conn.execute(
+            "UPDATE prompt_logs SET created_at = ? WHERE raw_prompt = ?",
+            ("2026-05-01T00:00:00+00:00", "old personal"),
+        )
+    repo.archive_prompt_logs(now=datetime(2026, 6, 18, tzinfo=UTC), archive_after_days=15)
+    cookies = _portal_cookie(repo, teacher)
+
+    mine = client.get("/me/prompt-logs", cookies=cookies).json()["items"]
+    class_list = client.get(f"/teacher/classes/{klass['id']}/prompt-logs", cookies=cookies).json()["items"]
+
+    assert len(mine) == 1
+    assert len(class_list) == 1
+    assert class_list[0]["user_name"] == "Student"
+
+
+def _personal_log_id(repo, user):
+    return repo.list_personal_prompt_logs(user["id"], limit=1)[0]["id"]
+
+
+def test_me_prompt_log_detail_returns_the_same_shape_as_the_class_detail(tmp_path):
+    client, repo, teacher, _other, _student = _me_logs_setup(tmp_path)
+    from src.domain.entities.auth import AuthContext
+
+    repo.log_prompt(
+        AuthContext(user_id=teacher["id"], email=teacher["email"], name=teacher["name"]),
+        "ignored",
+        "ignored",
+        "fake-model",
+        "ok",
+        None,
+        message_preview="detail me",
+        response_preview="agent says hi",
+        api_endpoint="/v1/chat/completions",
+        messages_json='[{"role":"user","content":"detail me"},{"role":"assistant","content":"agent says hi"}]',
+    )
+
+    response = client.get(
+        f"/me/prompt-logs/{_personal_log_id(repo, teacher)}", cookies=_portal_cookie(repo, teacher)
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "messages": [
+            {"role": "user", "content": "detail me"},
+            {"role": "assistant", "content": "agent says hi"},
+        ],
+        "api_endpoint": "/v1/chat/completions",
+        "response_preview": "agent says hi",
+    }
+
+
+def test_me_prompt_log_detail_returns_one_404_for_missing_other_and_classroom_logs(tmp_path):
+    client, repo, teacher, other, student = _me_logs_setup(tmp_path)
+    _personal_log(repo, other, "theirs")
+    other_id = _personal_log_id(repo, other)
+    klass = _classroom_log(repo, teacher, student, "classroom")
+    classroom_id = repo.list_prompt_logs(teacher["id"], klass["id"], limit=1)[0]["id"]
+    cookies = _portal_cookie(repo, teacher)
+
+    responses = [client.get(f"/me/prompt-logs/{log_id}", cookies=cookies) for log_id in (other_id, classroom_id, 99999)]
+
+    for response in responses:
+        assert response.status_code == 404
+        assert response.json() == {"detail": "prompt log not found"}
+    assert client.get(f"/me/prompt-logs/{other_id}").status_code == 401
