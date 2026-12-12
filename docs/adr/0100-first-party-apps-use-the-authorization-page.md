@@ -1,6 +1,6 @@
 # First-party apps use the Authorization Page
 
-Status: accepted. Amends ADR 0094 and ADR 0004 (Nickname Redeem is no longer in the extension, and Sign-in Handoff is gone).
+Status: accepted. Amends ADR 0094 and ADR 0004 (Nickname Redeem is no longer in the extension, and Sign-in Handoff is gone). Amended by ADR 0109 (`openid classroom` is now `openid student key`).
 
 VansPod and the Vans VS Code extension each had their own way to join a sitting: a nickname form that called `/extension/sessions/nickname-redeem`, and Google login with a Sign-in Handoff through `vscode://` or a paste code. Each app had to copy the redeem rules and its error messages. They now join through the Authorization Page, like every other OAuth Client. The student types the Invite Code on that page and picks Nickname Redeem or Google there.
 

@@ -1,6 +1,6 @@
 # Classroom Sign-in gives single sign-on on the Authorization Page
 
-Status: accepted (VC-112). Amends ADR 0094: the Authorization Page no longer always asks for an Invite Code or sends the person to Google.
+Status: accepted (VC-112). Amends ADR 0094: the Authorization Page no longer always asks for an Invite Code or sends the person to Google. Amended by ADR 0109 (every scope with `student` sets a Classroom Sign-in).
 
 A student who joined a sitting through one OAuth Client typed the Invite Code and the nickname again in the next one, because the router forgot the student after each redeem. A teacher went through Google again for each Partner Service, although the router already held that teacher's Portal Session. The router now remembers both, and only on its own host, so each service still learns who the person is only through the Authorization Page.
 
