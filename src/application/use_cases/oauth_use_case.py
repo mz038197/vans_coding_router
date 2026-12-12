@@ -422,11 +422,14 @@ class OAuthUseCase:
         return AuthorizationOutcome(url=self._code_redirect(request, user_id, None, None))
 
     def teacher_name(self, user_id: int) -> str | None:
-        """The Display Name of a user who may sign in with ``openid teacher``, else None (ADR 0108)."""
+        """The Display Name of a user who may sign in with ``openid teacher``, else None (ADR 0108).
+
+        The Display Name is the user's name and never the email, as in the teacher's ID token.
+        """
         user = self.repo.get_user(user_id)
         if user is None or not _may_teach(user):
             return None
-        return str(user.get("name") or user.get("email") or "")
+        return str(user.get("name") or "")
 
     def _redeemed_user_id(self, result: dict[str, Any]) -> int:
         context = self.repo.verify_api_key_context(result["api_key"])

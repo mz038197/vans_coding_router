@@ -2420,3 +2420,12 @@ def test_https_classroom_sign_in_cookie_is_host_prefixed_and_secure(tmp_path):
     deleted = next(c for c in left.headers.get_list("set-cookie") if c.startswith("__Host-vcr_classroom_sign_in="))
     assert "secure" in deleted.lower()
     assert h.client.cookies.get("__Host-vcr_classroom_sign_in") is None
+
+
+def test_teacher_confirmation_never_shows_the_email(h):
+    h.sign_in("lin@school.edu", "")
+
+    response = _teacher_page(h)
+
+    assert TEACHER_NOT_ME in _page_text(response)
+    assert "lin@school.edu" not in response.text

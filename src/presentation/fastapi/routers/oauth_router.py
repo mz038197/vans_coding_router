@@ -143,7 +143,8 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
                 status_code=status_code,
                 headers=_form_page_headers(request, google=google_configured),
             )
-        review = oauth.sign_ins.review(read_classroom_sign_ins(http_request, public_url))
+        sealed = read_classroom_sign_ins(http_request, public_url)
+        review = oauth.sign_ins.review(sealed)
         if review.offered:
             response = _html(
                 oauth_pages.confirm_page(request, oauth_pages.classroom_choice_options(review.offered), error=error),
@@ -152,7 +153,7 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
             )
         else:
             response = page(request, error=error, status_code=status_code)
-        if read_classroom_sign_ins(http_request, public_url) is not None:
+        if sealed is not None:
             write_classroom_sign_ins(response, public_url, review.cookie)
         return response
 
@@ -161,7 +162,7 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
         if not request.is_classroom:
             return continue_as_teacher(http_request, request)
         review = oauth.sign_ins.review(read_classroom_sign_ins(http_request, public_url))
-        sign_in = review.find(int(session_id)) if request.is_classroom and session_id.isdecimal() else None
+        sign_in = review.find(int(session_id)) if session_id.isdecimal() else None
         if sign_in is None:
             return entry_page(http_request, request, error="找不到這堂課的登入紀錄，請重新選擇或用邀請碼加入。", status_code=400)
         response = _to_callback(oauth.continue_with_classroom_sign_in(request, sign_in), status_code=303)
@@ -170,10 +171,15 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
 
     def continue_as_teacher(http_request: Request, request: AuthorizationRequest) -> Response:
         """"以 王老師 繼續" for ``openid teacher``: the identity comes only from the Portal Session (ADR 0108)."""
+        notice = "找不到教師的登入狀態，請用 Google 帳號登入。"
         user_id = portal_user_id(http_request)
-        if user_id is None or oauth.teacher_name(user_id) is None:
-            return entry_page(http_request, request, error="找不到教師的登入狀態，請用 Google 帳號登入。", status_code=400)
-        return _to_callback(oauth.authorize_with_google_user(request, user_id, None).url, status_code=303)
+        if user_id is None:
+            return entry_page(http_request, request, error=notice, status_code=400)
+        try:
+            outcome = oauth.authorize_with_google_user(request, user_id, None)
+        except TeacherOnlyError:
+            return entry_page(http_request, request, error=notice, status_code=400)
+        return _to_callback(outcome.url, status_code=303)
 
     def to_callback_remembering(
         http_request: Request, outcome: AuthorizationOutcome, status_code: int = 303
