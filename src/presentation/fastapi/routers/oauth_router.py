@@ -122,7 +122,7 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
 
     def page(request: AuthorizationRequest, *, error: str | None = None, status_code: int = 200, **fields) -> HTMLResponse:
         headers = _form_page_headers(request, google=google_configured)
-        if request.is_classroom:
+        if request.is_student:
             content = oauth_pages.classroom_page(request, error=error, **fields)
         else:
             content = oauth_pages.teacher_page(request, error=error)
@@ -135,7 +135,7 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
         Classroom Sign-in (ADR 0108), else the normal page. A Registered Client always gets
         the confirmation page; no client skips it. The cookie is written back after the review.
         """
-        if not request.is_classroom:
+        if not request.is_student:
             name = portal_teacher_name(http_request)
             if name is None:
                 return page(request, error=error, status_code=status_code)
@@ -160,7 +160,7 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
 
     def continue_as(http_request: Request, request: AuthorizationRequest, session_id: str) -> Response:
         """"以 … 繼續": the identity comes only from the signed cookie; the form names only the sitting."""
-        if not request.is_classroom:
+        if not request.is_student:
             return continue_as_teacher(http_request, request)
         review = oauth.sign_ins.review(read_classroom_sign_ins(http_request, public_url))
         sign_in = review.find(int(session_id)) if session_id.isdecimal() else None
@@ -275,7 +275,7 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
 
         if method == "continue":
             return continue_as(http_request, request, str(form.get("class_session_id") or ""))
-        if method == "not_me" and not request.is_classroom:
+        if method == "not_me" and not request.is_student:
             # A teacher's "不是我" is the normal Google sign-in; the Portal Session stays (ADR 0108).
             method = "google"
         if method == "not_me":
@@ -293,7 +293,7 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
 
         if method != "google":
             return page(request, error="請選擇加入方式。", status_code=400, invite_code=invite_code, nickname=nickname)
-        if request.is_classroom and not invite_code:
+        if request.is_student and not invite_code:
             return page(request, error="請先輸入邀請碼，再改用 Google 帳號加入。", status_code=400, nickname=nickname)
         if google_configured:
             target = GOOGLE_LOGIN_FOR_AUTHORIZE
@@ -305,7 +305,7 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
         response = _redirect(target, status_code=303)
         response.set_cookie(
             PENDING_COOKIE,
-            oauth.seal_pending(request, invite_code if request.is_classroom else None),
+            oauth.seal_pending(request, invite_code if request.is_student else None),
             max_age=int(PENDING_AUTHORIZATION_TTL.total_seconds()),
             path="/oauth",
             httponly=True,

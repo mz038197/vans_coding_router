@@ -84,7 +84,7 @@ def test_clients_load_from_router_yaml(tmp_path):
 def test_example_and_prod_configs_register_their_oauth_clients():
     clients = load_router_settings("config/router.example.yaml").oauth.clients
 
-    assert clients["agent-builder"].scopes == ("classroom",)
+    assert clients["agent-builder"].scopes == ("student", "key")
     assert clients["agent-builder"].client_secret_env == "VCR_OAUTH_AGENT_BUILDER_SECRET"
     assert clients["club-booking-admin"].scopes == ("openid", "teacher")
     assert clients["club-booking-admin"].redirect_uris == ("http://localhost:3000/auth/callback",)
@@ -107,7 +107,8 @@ def test_example_and_prod_configs_register_their_oauth_clients():
     )
     assert prod["club-booking-admin"].scopes == ("openid", "teacher")
     # Agent Builder's test instances: only the secret's SHA-256 is in the repo.
-    assert prod["agent-builder"].scopes == ("classroom",)
+    assert prod["agent-builder"].scopes == ("student", "key")
+    assert prod["road-test"].scopes == ("openid", "student", "teacher")
     assert prod["agent-builder"].redirect_uris == (
         "http://172.16.36.62/api/v1/identity/oauth/callback",
         "http://210.70.137.97/api/v1/identity/oauth/callback",
@@ -259,7 +260,7 @@ def test_configs_register_vanspod_and_the_extension_as_public_student_clients(na
         "vscode://vans-coding.vans-classroom-install/oauth/callback",
     )
     for client_id in ("vanspod", "vans-classroom-extension"):
-        assert clients[client_id].scopes == ("openid", "classroom")
+        assert clients[client_id].scopes == ("openid", "student", "key")
         assert not clients[client_id].has_secret
 
 

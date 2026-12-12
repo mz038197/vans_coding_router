@@ -197,16 +197,16 @@ A teacher-issued class-session code redeemed for a Classroom API Key (`vcr_sk_�
 _Avoid_: Google OAuth code, Classroom Nickname, rewriting that hint, an Invite Code field inside an app
 
 **Authorization Page**:
-The router page an OAuth Client sends a person to. For the `classroom` scope it takes an Invite Code, then Nickname Redeem or Google, and hands the client that student's Classroom API Key for the sitting, with a refresh token that renews the same key until the sitting ends. When the browser holds a Classroom Sign-in, it offers to continue as that student instead of asking for the Invite Code. For the `openid classroom` scope it does the same and also hands back a Student ID Token. For the `openid teacher` scope it takes Google only, or a teacher's Portal Session in that browser, admits only a teacher or an admin, and hands back an ID token, never a key. It is not the Portal.
-_Avoid_: login page, Portal redeem, consent screen as the name
+The router page an OAuth Client sends a person to. Each scope token means one thing. `student` takes the person as a student: an Invite Code, then Nickname Redeem or Google; when the browser holds a Classroom Sign-in, it offers to continue as that student instead. `teacher` takes Google only, or a teacher's Portal Session in that browser, and admits only a teacher or an admin. `openid` hands back an ID token: a Student ID Token with `student`, a teacher ID token with `teacher`. `key` hands back that student's Classroom API Key for the sitting, with a refresh token that renews the same key until the sitting ends; it comes only with `student`. The only allowed requests are `openid student` (a website's student sign-in), `openid teacher` (a website's teacher sign-in), `student key` (a program that needs only the key), and `openid student key` (a program that also shows who the student is). It is not the Portal.
+_Avoid_: login page, Portal redeem, consent screen as the name, the `classroom` scope, `openid classroom`, one scope token that means two things
 
 **Return Page**:
 The page the Authorization Page shows when it hands its result to an OAuth Client whose callback is an editor link, such as the Vans VS Code extension, instead of a web address. A browser tab cannot show an editor link, so without this page the tab stays on the Authorization Page. It opens the callback in the editor and tells the student that the join is done, or that it failed and the reason is in the editor. It never shows a code to copy.
 _Avoid_: Sign-in Handoff, handoff page, a paste code
 
 **Student ID Token**:
-A signed statement of who a student is in one sitting: the Display Name, the Class, the Class Session, and whether the student joined by nickname or by Google. It lasts until the sitting's expiry. It is for display only: it never proves that the Classroom API Key still works, and it never carries an email, an Invite Code, or a key.
-_Avoid_: access token, a key, proof that the key is valid, teacher ID token
+A signed statement of who a student is in one sitting: the Display Name, the Class, the Class Session, and whether the student joined by nickname or by Google. It lasts until the sitting's expiry. It says who the student was at sign-in: it never proves that the student is still in the sitting, and it never carries an email, an Invite Code, or a key. A website that signs a student in with `openid student` keeps that identity and asks the Student Check whether it still holds.
+_Avoid_: access token, a key, proof that the key is valid, proof that the student is still in the sitting, teacher ID token
 
 **OAuth Client**:
 A known caller of the Authorization Page, with its own redirect URIs and the scopes it may ask for. It is a Configured Client or a Registered Client. A client on a student's computer has no secret. It is not a Partner Service's Service Credential.
@@ -217,7 +217,7 @@ An OAuth Client that the router's configuration names, such as MiTAC Agent Build
 _Avoid_: static client, pre-registered client, built-in client
 
 **Registered Client**:
-An OAuth Client that a program registered for itself, without a person, such as VS Code when an MCP Server asks it to sign in. It runs on the student's computer or returns through `https://vscode.dev/redirect` or `https://insiders.vscode.dev/redirect`, it never has a secret, and it may ask only for `classroom`. Nobody vouches for the name it gives itself.
+An OAuth Client that a program registered for itself, without a person, such as VS Code when an MCP Server asks it to sign in. It runs on the student's computer or returns through `https://vscode.dev/redirect` or `https://insiders.vscode.dev/redirect`, it never has a secret, and it may ask only for `student key`, which is also what it gets when it names no scope. Nobody vouches for the name it gives itself.
 _Avoid_: dynamic client, DCR client, guest client, a trusted name
 
 **Classroom API Key**:
@@ -225,16 +225,20 @@ A per-student credential the router issues for one Class Session. It is an opaqu
 _Avoid_: Personal API Key, Portal Session, class-wide shared key, a secret another service resolves by reading the router's key table, a Partner Service opening this router's database, teacher or admin standing from a Classroom API Key, an expiry fixed at issuance, a signed key, a nickname, an email, or a personal name carried on the key, a separate public id for the student, the sitting, the class, or the key
 
 **Partner Service**:
-A separately deployed service registered with this router that accepts `vcr_sk_` keys from its own callers. Today: vans-mcp-server, pokemon-world-mcp, and road-test. It asks the Key Check about every key it receives, through a client in its own repository. It never opens this router's database. It is not Remote MCP.
+A separately deployed service registered with this router with its own Service Credential. Today: vans-mcp-server, pokemon-world-mcp, and road-test. When it accepts `vcr_sk_` keys from its callers, it asks the Key Check about every key it receives, through a client in its own repository. When a person signs in to it in a browser, it keeps only that person's identity and asks the Student Check or Teacher Classes, never holding a key. It never opens this router's database. It is not Remote MCP.
 _Avoid_: shared DB auth, a shared auth package, downstream app, both MCP services as the name of the set, calling vans-mcp-server Remote MCP
 
 **Service Credential**:
-The secret one Partner Service presents to call the Key Check, Teacher Classes, or Class Session Status. Each Partner Service has its own. It is not a Classroom API Key or a Personal API Key and grants no `/v1` call.
+The secret one Partner Service presents to call the Key Check, the Student Check, Teacher Classes, or Class Session Status. Each Partner Service has its own. It is not a Classroom API Key or a Personal API Key and grants no `/v1` call.
 _Avoid_: one secret shared by every Partner Service, a student bearer, a public read, a database connection string
 
 **Key Check**:
 A Partner Service's question to this router about one Classroom API Key or one Personal API Key: whether it is usable now, and if so whose it is. The key is the request body, not the credential. An accepted Classroom API Key answers with its student, Class, Class Session, and Display Name. An accepted Personal API Key answers with its holder, that holder's Display Name, whether that holder is an admin, and the Classes that holder may manage, by id and name: every Class for an admin, otherwise the Classes that holder owns. A refusal answers with its cause and the notice for that cause.
 _Avoid_: legacy-key check, auth API, 驗證中心, an answer with an email, a Google subject, or the key id, identity decided by Display Name
+
+**Student Check**:
+A Partner Service's question to this router about one student id and one Class Session id: whether that student is still a student of that sitting now, and if so the student's Display Name. It uses the Key Check rule on that student's Classroom API Key for the sitting, so it gives the same verdict as the Key Check: an accepted answer names the student, the Class, the Class Session, and the Display Name; a refusal gives the same causes and notices. A student who never joined that sitting is refused as invalid. A website that signed the student in with `openid student` asks this instead of holding the key. Any Partner Service may ask about any student, and the calls count toward the same per-minute limit as the Key Check.
+_Avoid_: Session Check, Class Session Status, a second copy of the Key Check rule, a key in the question, a stored sign-in row
 
 **Teacher Classes**:
 A Partner Service's question to this router about one user id: which Classes in progress that user may manage. It is answered when the user is active and holds the teacher or admin role in the role table; otherwise it is refused as not a teacher. The answer says whether the user is an admin and lists the Classes in progress by id and name: every such Class for an admin, the Classes the user owns otherwise. Each Class lists all its Class Sessions by id, name, start time, and status: 未開始, in progress, or ended, by the In Progress rule. A teacher surface that signed in with `openid teacher` asks this instead of holding the teacher's key.

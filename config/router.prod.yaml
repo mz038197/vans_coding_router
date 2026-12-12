@@ -98,7 +98,7 @@ oauth:
         - "http://172.16.36.62/api/v1/identity/mcp/oauth/callback"
         - "http://210.70.137.97/api/v1/identity/mcp/oauth/callback"
         - "http://192.168.7.97/api/v1/identity/mcp/oauth/callback"
-      scopes: [classroom]
+      scopes: [student, key]
       client_secret_sha256: "ff03203dc209d5a04483a98b8241f461db62455bb28b219aaf66759aaa17bf6a"
     club-booking-admin:
       name: "社團預約板"
@@ -107,25 +107,25 @@ oauth:
         - "https://club-booking-board.vercel.app/auth/callback"
       scopes: [openid, teacher]
       client_secret_sha256: "0e1a8df7dd3f56ff95f54627fdbf6dc9665e5c5662a03e966ce9e2de5c49d8f5"
-    # 凡思自己的學生端程式（ADR 0100）：public client，只靠 PKCE。scope 是 `openid classroom`，
+    # 凡思自己的學生端程式（ADR 0100、0109）：public client，只靠 PKCE。scope 是 `openid student key`，
     # token 回應多一張 Student ID Token。VansPod 的 http loopback 回程網址接受任何 port。
     vanspod:
       name: "VansPod"
       redirect_uris:
         - "http://127.0.0.1/oauth/callback"
         - "http://localhost/oauth/callback"
-      scopes: [openid, classroom]
+      scopes: [openid, student, key]
     vans-classroom-extension:
       name: "Vans Classroom（VS Code）"
       redirect_uris:
         - "vscode://vans-coding.vans-classroom-install/oauth/callback"
-      scopes: [openid, classroom]
-    # 路考網站：學生走 classroom，老師走 openid teacher（road-test ADR 0003）。
+      scopes: [openid, student, key]
+    # 路考網站：學生走 openid student，老師走 openid teacher（ADR 0109、road-test ADR 0004）。
     road-test:
       name: "路考網站"
       redirect_uris:
         - "https://lukao.vanscoding.com/auth/callback"
-      scopes: [classroom, openid, teacher]
+      scopes: [openid, student, teacher]
       client_secret_sha256: "e20277b6be2464e06a654e006265825aad88106f0689293b2b5d72cec3d91928"
     # 題庫系統：只有老師登入，走 openid teacher；學生不登入（vans_quizzes_system ADR 0007）。
     quizzes:

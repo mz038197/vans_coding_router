@@ -1,20 +1,26 @@
 """The router as the OAuth authorization server (ADR 0094).
 
 The scope of a request decides what the Authorization Page asks and what the token
-endpoint returns:
+endpoint returns. Only four scopes are allowed (ADR 0109); `SCOPE_SHAPES` is the table:
 
-- `classroom`: an Invite Code, then Nickname Redeem or a Google redeem. The access token
+- `student key`: an Invite Code, then Nickname Redeem or a Google redeem. The access token
   is that student's Classroom API Key for the sitting, the same key a second redeem
   returns, with `expires_in` up to the sitting's expiry. A refresh token (ADR 0096)
   lasts the sitting too and renews that same key; it is signed, names the client, the
   student and the sitting by id, and never carries a key.
-- `openid classroom` (ADR 0100): the same page and the same answer as `classroom`, plus
-  a Student ID Token: a signed JWT naming the student's Display Name, the Class, the
+- `openid student key` (ADR 0100): the same page and the same answer as `student key`,
+  plus a Student ID Token: a signed JWT naming the student's Display Name, the Class, the
   Class Session and the login method, valid until the sitting's expiry. It never carries
   an email, a Google subject, an Invite Code or a key. Like the teacher's ID token it
   echoes the request's OIDC `nonce`; a refresh returns a new one without the nonce.
+- `openid student`: the same page, and only the Student ID Token: no key, no refresh
+  token. The student still takes a seat and the key stays in the router.
 - `openid teacher`: Google only, a teacher or an admin only. The answer is an ID token
   naming the user id and Display Name, and no key.
+
+Every token exchange for a student checks the student's key by the Key Check rule.
+During the switch the old `classroom` counts as `student key` and `openid classroom` as
+`openid student key`; each request with an old name writes a WARNING log.
 
 The authorization code is a signed, 60-second, single-use grant bound to the client,
 the redirect URI, the PKCE challenge and the scope. It names the student and the
@@ -38,6 +44,7 @@ import base64
 import binascii
 import hashlib
 import hmac
+import logging
 import os
 import re
 import secrets
@@ -55,6 +62,7 @@ from src.application.use_cases.classroom_sign_in import (
     ClassroomSignIns,
     LoginMethod,
 )
+from src.application.use_cases.key_check_use_case import LAST_USED_WRITE_INTERVAL, check_students_classroom_key
 from src.application.use_cases.oauth_clients import OAuthClients, is_loopback_redirect_uri
 from src.application.use_cases.oauth_seals import b64url, derive_key, open_seal, seal
 from src.application.use_cases.portal_use_case import PortalUseCase
@@ -63,38 +71,77 @@ from src.infrastructure.auth.oauth_signing import OAuthSigningKey
 from src.infrastructure.config import OAuthClientSettings, RouterSettings
 from src.infrastructure.repositories.router_repository_helpers import parse_dt
 
-SCOPE_CLASSROOM = "classroom"
-SCOPE_STUDENT = "openid classroom"
-SCOPE_TEACHER = "openid teacher"
+logger = logging.getLogger(__name__)
+
+# The four scope tokens, one meaning each (ADR 0109).
+SCOPE_OPENID = "openid"
+SCOPE_STUDENT = "student"
+SCOPE_TEACHER = "teacher"
+SCOPE_KEY = "key"
+SUPPORTED_SCOPES = (SCOPE_OPENID, SCOPE_STUDENT, SCOPE_TEACHER, SCOPE_KEY)
+
+# The four allowed scopes.
+SCOPE_STUDENT_IDENTITY = f"{SCOPE_OPENID} {SCOPE_STUDENT}"
+SCOPE_TEACHER_IDENTITY = f"{SCOPE_OPENID} {SCOPE_TEACHER}"
+SCOPE_STUDENT_KEY = f"{SCOPE_STUDENT} {SCOPE_KEY}"
+SCOPE_STUDENT_KEY_IDENTITY = f"{SCOPE_OPENID} {SCOPE_STUDENT} {SCOPE_KEY}"
+# The old names, kept only while the clients switch (ADR 0109, Rollout). VC-199 removes them.
+LEGACY_SCOPE_CLASSROOM = "classroom"
+LEGACY_SCOPE_OPENID_CLASSROOM = "openid classroom"
 
 
 @dataclass(frozen=True)
 class ScopeShape:
-    """What one granted scope gives: a Classroom API Key, and on top of it a Student ID Token."""
+    """What one granted scope gives (ADR 0109).
+
+    ``joins_as_student`` takes the person as a student; ``gives_key`` hands back the Classroom
+    API Key and a refresh token; ``openid`` with ``student`` adds a Student ID Token. Without
+    ``student`` the scope is the teacher's ``openid teacher``.
+
+    ``needs`` are the tokens that a client's configuration must allow. An old name needs only
+    ``student`` (and ``openid``), so the old road-test keeps signing in during the switch.
+    """
 
     scope: str
-    gives_classroom_key: bool
+    joins_as_student: bool
+    gives_key: bool
     gives_student_id_token: bool
+    needs: frozenset[str]
+    legacy: bool = False
 
     @property
     def tokens(self) -> frozenset[str]:
         return frozenset(self.scope.split())
 
 
-# The one place that decides what each scope gives.
+def _shape(scope: str, *, means: str | None = None, needs: str | None = None) -> ScopeShape:
+    """A scope that means ``means`` (itself by default). An old name has a different meaning."""
+    meaning = frozenset((means or scope).split())
+    return ScopeShape(
+        scope=scope,
+        joins_as_student=SCOPE_STUDENT in meaning,
+        gives_key=SCOPE_KEY in meaning,
+        gives_student_id_token={SCOPE_OPENID, SCOPE_STUDENT} <= meaning,
+        needs=frozenset((needs or scope).split()),
+        legacy=means is not None,
+    )
+
+
+# The one place that decides what each scope gives. Every other set of tokens is invalid_scope.
 SCOPE_SHAPES: dict[str, ScopeShape] = {
     shape.scope: shape
     for shape in (
-        ScopeShape(SCOPE_CLASSROOM, gives_classroom_key=True, gives_student_id_token=False),
-        ScopeShape(SCOPE_STUDENT, gives_classroom_key=True, gives_student_id_token=True),
-        ScopeShape(SCOPE_TEACHER, gives_classroom_key=False, gives_student_id_token=False),
+        _shape(SCOPE_STUDENT_IDENTITY),
+        _shape(SCOPE_TEACHER_IDENTITY),
+        _shape(SCOPE_STUDENT_KEY),
+        _shape(SCOPE_STUDENT_KEY_IDENTITY),
+        _shape(LEGACY_SCOPE_CLASSROOM, means=SCOPE_STUDENT_KEY, needs=SCOPE_STUDENT),
+        _shape(LEGACY_SCOPE_OPENID_CLASSROOM, means=SCOPE_STUDENT_KEY_IDENTITY, needs=SCOPE_STUDENT_IDENTITY),
     )
 }
 _SCOPES = {shape.tokens: shape.scope for shape in SCOPE_SHAPES.values()}
 # The name the Authorization Page shows for a Registered Client that gave no name (ADR 0106).
 UNNAMED_REGISTERED_CLIENT = "未命名的程式"
-
-SUPPORTED_SCOPES = ("classroom", "openid", "teacher")
 
 AUTHORIZATION_CODE_TTL = timedelta(seconds=60)
 ID_TOKEN_TTL = timedelta(minutes=5)
@@ -138,8 +185,14 @@ class AuthorizationRequest:
     nonce: str | None = None
 
     @property
-    def is_classroom(self) -> bool:
-        return SCOPE_SHAPES[self.scope].gives_classroom_key
+    def is_student(self) -> bool:
+        """The request takes the person as a student: an Invite Code or a Classroom Sign-in."""
+        return SCOPE_SHAPES[self.scope].joins_as_student
+
+    @property
+    def gives_key(self) -> bool:
+        """The client gets the student's Classroom API Key."""
+        return SCOPE_SHAPES[self.scope].gives_key
 
     @property
     def client_name(self) -> str:
@@ -166,6 +219,26 @@ class AuthorizationRequest:
         if self.nonce is not None:
             params["nonce"] = self.nonce
         return params
+
+
+@dataclass(frozen=True)
+class _StudentSitting:
+    """A student's sitting that passed the Key Check rule, as the token answers read it."""
+
+    user_id: int
+    class_id: int
+    sitting: dict[str, Any]
+    expires_at: datetime
+    now: datetime
+
+    @property
+    def session_id(self) -> int:
+        return int(self.sitting["id"])
+
+    @property
+    def expires_in(self) -> int:
+        """Seconds until the sitting's expiry, never below zero."""
+        return max(0, int((self.expires_at - self.now).total_seconds()))
 
 
 @dataclass(frozen=True)
@@ -328,8 +401,10 @@ class OAuthUseCase:
         if params.get("response_type") != "code":
             raise refuse("unsupported_response_type", "response_type must be code")
         tokens = frozenset((params.get("scope") or "").split()) or frozenset(client.scopes)
-        if not tokens <= frozenset(client.scopes) or tokens not in _SCOPES:
+        scope = _SCOPES.get(tokens)
+        if scope is None or not _client_may_ask(client, SCOPE_SHAPES[scope]):
             raise refuse("invalid_scope", "scope is not allowed for this client")
+        _warn_if_legacy(SCOPE_SHAPES[scope], client, "authorization request")
         if params.get("code_challenge_method") != "S256":
             raise refuse("invalid_request", "PKCE with code_challenge_method S256 is required")
         code_challenge = params.get("code_challenge", "")
@@ -341,7 +416,7 @@ class OAuthUseCase:
         return AuthorizationRequest(
             client=client,
             redirect_uri=redirect_uri,
-            scope=_SCOPES[tokens],
+            scope=scope,
             code_challenge=code_challenge,
             state=state,
             nonce=nonce,
@@ -374,7 +449,7 @@ class OAuthUseCase:
 
         The outcome names the Classroom Sign-in that the browser keeps (ADR 0108).
         """
-        if not request.is_classroom:
+        if not request.is_student:
             raise ValueError("這個登入只接受 Google 帳號。")
         if not (invite_code or "").strip():
             raise ValueError("請輸入邀請碼。")
@@ -394,7 +469,7 @@ class OAuthUseCase:
 
         The caller takes ``sign_in`` only from ``sign_ins.review`` or from a redeem, never from a form.
         """
-        if not request.is_classroom:
+        if not request.is_student:
             raise ValueError("這個登入只接受 Google 帳號。")
         return self._code_redirect(request, sign_in.user_id, sign_in.session_id, sign_in.login_method)
 
@@ -405,7 +480,7 @@ class OAuthUseCase:
 
         A classroom redeem names the Classroom Sign-in that the browser keeps (ADR 0108).
         """
-        if request.is_classroom:
+        if request.is_student:
             if not (invite_code or "").strip():
                 raise ValueError("請輸入邀請碼。")
             try:
@@ -512,8 +587,11 @@ class OAuthUseCase:
         if _PKCE_VALUE.fullmatch(verifier) is None or not hmac.compare_digest(challenge, str(grant.get("p"))):
             raise TokenRequestError("invalid_grant", "code_verifier does not match the code_challenge")
         nonce = grant.get("o") if isinstance(grant.get("o"), str) else None
-        if _grant_shape(grant).gives_classroom_key:
+        shape = _grant_shape(grant)
+        if shape.gives_key:
             return self._classroom_token(client, grant, nonce)
+        if shape.joins_as_student:
+            return self._student_identity_token(client, grant, nonce)
         return self._teacher_token(client, int(grant["u"]), nonce)
 
     def _refresh_classroom_token(self, client: OAuthClientSettings, form: Mapping[str, str]) -> dict[str, Any]:
@@ -524,9 +602,10 @@ class OAuthUseCase:
         if grant is None or grant.get("c") != client.client_id:
             raise TokenRequestError("invalid_grant", "the refresh token is invalid or expired")
         shape = _grant_shape(grant)
-        # The same rule as the authorization request: the client may still ask for every scope token.
-        if not shape.gives_classroom_key or not shape.tokens <= frozenset(client.scopes):
+        # The same rule as the authorization request: the client may still ask for this scope.
+        if not shape.gives_key or not _client_may_ask(client, shape):
             raise TokenRequestError("invalid_grant", f"the client may no longer ask for {shape.scope}")
+        _warn_if_legacy(shape, client, "refresh token" if "s" in grant else "refresh token with no scope")
         # A refresh is not an authentication, so its Student ID Token carries no nonce (OIDC Core §12.2).
         return self._classroom_token(client, grant, None)
 
@@ -535,73 +614,89 @@ class OAuthUseCase:
     ) -> dict[str, Any]:
         """The classroom answer for a code or a refresh grant, with a Student ID Token when the scope gives one."""
         shape = _grant_shape(grant)
-        user_id, session_id = int(grant["u"]), int(grant["k"])
-        login_method: LoginMethod | None = None
-        if shape.gives_student_id_token:
-            if grant.get("m") not in LOGIN_METHODS:
-                raise TokenRequestError("invalid_grant", "the grant names no login method")
-            login_method = grant["m"]
-        api_key = self.repo.classroom_api_key(user_id, session_id)
-        now = self.clock()
-        context, _reason = self.repo.verify_api_key_with_reason(
-            api_key, now=now, last_used_write_interval=timedelta(seconds=60)
-        )
-        if context is None or context.session_id != session_id or context.class_id is None:
-            raise TokenRequestError("invalid_grant", "the student's key for this sitting is no longer usable")
-        sitting = next(
-            (s for s in self.repo.list_class_sessions(int(context.class_id)) if int(s["id"]) == session_id),
-            None,
-        )
-        expires_at = parse_dt(sitting["expires_at"]) if sitting else None
-        if expires_at is None:
-            raise TokenRequestError("invalid_grant", "the sitting has no expiry")
+        login_method = _login_method(grant) if shape.gives_student_id_token else None
+        # The client gets the key, so this counts as a use of it, as a Key Check does.
+        seat = self._student_sitting(grant, record_use=True)
         refresh_grant: dict[str, Any] = {
             "c": client.client_id,
-            "u": int(user_id),
-            "k": int(session_id),
-            "e": int(expires_at.timestamp()),
+            "u": seat.user_id,
+            "k": seat.session_id,
+            "s": shape.scope,
+            "e": int(seat.expires_at.timestamp()),
         }
         if login_method is not None:
-            refresh_grant["s"] = shape.scope
             refresh_grant["m"] = login_method
         body: dict[str, Any] = {
-            "access_token": api_key,
+            "access_token": self.repo.classroom_api_key(seat.user_id, seat.session_id),
             "token_type": "Bearer",
-            "expires_in": max(0, int((expires_at - now).total_seconds())),
+            "expires_in": seat.expires_in,
             "scope": shape.scope,
             "refresh_token": self._seal(self._refresh_key, refresh_grant),
         }
         if login_method is not None:
-            body["id_token"] = self._student_id_token(
-                client, user_id, int(context.class_id), sitting, expires_at, login_method, nonce, now
-            )
+            body["id_token"] = self._student_id_token(client, seat, login_method, nonce)
         return body
+
+    def _student_identity_token(
+        self, client: OAuthClientSettings, grant: Mapping[str, Any], nonce: str | None
+    ) -> dict[str, Any]:
+        """The `openid student` answer: a Student ID Token only, no key and no refresh token (ADR 0109)."""
+        shape = _grant_shape(grant)
+        login_method = _login_method(grant)
+        # The key stays in the router, so this is not a use of it, as for the Student Check.
+        seat = self._student_sitting(grant, record_use=False)
+        return {
+            "id_token": self._student_id_token(client, seat, login_method, nonce),
+            "token_type": "Bearer",
+            "expires_in": seat.expires_in,
+            "scope": shape.scope,
+        }
+
+    def _student_sitting(self, grant: Mapping[str, Any], *, record_use: bool) -> _StudentSitting:
+        """The student's sitting that the grant names, once the student passes the Key Check rule (ADR 0109)."""
+        user_id, session_id = int(grant["u"]), int(grant["k"])
+        now = self.clock()
+        context, _reason = check_students_classroom_key(
+            self.repo,
+            user_id,
+            session_id,
+            now=now,
+            record_use=record_use,
+            last_used_write_interval=LAST_USED_WRITE_INTERVAL,
+        )
+        if context is None:
+            raise TokenRequestError("invalid_grant", "the student's key for this sitting is no longer usable")
+        class_id = int(context.class_id)
+        sitting = next(
+            (s for s in self.repo.list_class_sessions(class_id) if int(s["id"]) == session_id),
+            None,
+        )
+        expires_at = parse_dt(sitting["expires_at"]) if sitting else None
+        if sitting is None or expires_at is None:
+            raise TokenRequestError("invalid_grant", "the sitting has no expiry")
+        return _StudentSitting(user_id=user_id, class_id=class_id, sitting=sitting, expires_at=expires_at, now=now)
 
     def _student_id_token(
         self,
         client: OAuthClientSettings,
-        user_id: int,
-        class_id: int,
-        sitting: dict[str, Any],
-        expires_at: datetime,
+        seat: _StudentSitting,
         login_method: LoginMethod,
         nonce: str | None,
-        now: datetime,
     ) -> str:
         """The Student ID Token: display facts only, never an email, a Google subject, an Invite Code or a key."""
-        user = self.repo.get_user(user_id) or {}
-        klass = self.repo.get_class(class_id) or {}
+        user = self.repo.get_user(seat.user_id) or {}
+        klass = self.repo.get_class(seat.class_id) or {}
         claims: dict[str, Any] = {
             "iss": self.issuer,
             "aud": client.client_id,
-            "sub": str(int(user_id)),
-            "iat": int(now.timestamp()),
-            "exp": int(expires_at.timestamp()),
+            "sub": str(seat.user_id),
+            "iat": int(seat.now.timestamp()),
+            "exp": int(seat.expires_at.timestamp()),
             "name": str(user.get("name") or ""),
-            "class_id": int(class_id),
+            "class_id": seat.class_id,
             "class_name": str(klass.get("name") or ""),
-            "class_session_id": int(sitting["id"]),
-            "session_name": str(sitting.get("name") or ""),
+            "class_session_id": seat.session_id,
+            "session_name": str(seat.sitting.get("name") or ""),
             "login_method": login_method,
         }
         if nonce is not None:
@@ -627,7 +722,7 @@ class OAuthUseCase:
             "id_token": self.signing_key.sign_jwt(claims),
             "token_type": "Bearer",
             "expires_in": int(ID_TOKEN_TTL.total_seconds()),
-            "scope": SCOPE_TEACHER,
+            "scope": SCOPE_TEACHER_IDENTITY,
         }
 
     def _authenticate_client(self, form: Mapping[str, str], authorization: str | None) -> OAuthClientSettings:
@@ -683,11 +778,33 @@ class OAuthUseCase:
 
 
 def _grant_shape(grant: Mapping[str, Any]) -> ScopeShape:
-    # A refresh token from before ADR 0100 names no scope: it is a `classroom` one.
-    shape = SCOPE_SHAPES.get(grant.get("s", SCOPE_CLASSROOM))
+    # A refresh token from before ADR 0109 may name no scope: it is a `classroom` one.
+    shape = SCOPE_SHAPES.get(grant.get("s", LEGACY_SCOPE_CLASSROOM))
     if shape is None:
         raise TokenRequestError("invalid_grant", "the grant names an unknown scope")
     return shape
+
+
+def _login_method(grant: Mapping[str, Any]) -> LoginMethod:
+    if grant.get("m") not in LOGIN_METHODS:
+        raise TokenRequestError("invalid_grant", "the grant names no login method")
+    return grant["m"]
+
+
+def _client_may_ask(client: OAuthClientSettings, shape: ScopeShape) -> bool:
+    """The client's configuration allows every token that the scope needs."""
+    return shape.needs <= frozenset(client.scopes)
+
+
+def _warn_if_legacy(shape: ScopeShape, client: OAuthClientSettings, what: str) -> None:
+    """One WARNING for each request with an old name, so the owner sees when they stop (ADR 0109)."""
+    if shape.legacy:
+        logger.warning(
+            "OAuth client %s used the old scope name %r in a %s; it counts as the new scope",
+            client.client_id,
+            shape.scope,
+            what,
+        )
 
 
 def _may_teach(user: dict[str, Any]) -> bool:

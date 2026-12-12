@@ -1,6 +1,6 @@
 # Registered Clients live in their signed client_id
 
-Status: accepted. Amends ADR 0094 (an OAuth Client is no longer only one that the router configuration names).
+Status: accepted. Amends ADR 0094 (an OAuth Client is no longer only one that the router configuration names). Amended by ADR 0109 (a Registered Client asks for `student key`).
 
 VS Code and other MCP clients answer a 401 with Dynamic Client Registration (RFC 7591). The router had no registration endpoint, so a student in VS Code had to paste a `vcr_sk_` key by hand. The router now serves `POST /oauth/register`, and both discovery documents name it as `registration_endpoint`. A program that registers itself this way is a Registered Client. A client that the configuration names is a Configured Client.
 

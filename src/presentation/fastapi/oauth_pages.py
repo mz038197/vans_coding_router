@@ -124,6 +124,15 @@ def _registered_note(request: AuthorizationRequest) -> str:
     return f'    <p class="hint">這個程式是自己登記的，VCRouter 沒有確認它的名字。{escape(where)}</p>\n'
 
 
+# What a student request asks for (ADR 0109): the key, or only who the student is.
+_KEY_PURPOSE = "要取得你在這堂課的 Classroom API Key。"
+_IDENTITY_PURPOSE = "要確認你是哪一位學生、在哪一堂課。"
+
+
+def _student_purpose(request: AuthorizationRequest) -> str:
+    return _KEY_PURPOSE if request.gives_key else _IDENTITY_PURPOSE
+
+
 def classroom_page(
     request: AuthorizationRequest,
     *,
@@ -133,7 +142,7 @@ def classroom_page(
 ) -> str:
     client = escape(request.client_name)
     body = f"""    <h1>加入課堂</h1>
-    <p class="muted">「{client}」要取得你在這堂課的 Classroom API Key。請輸入老師給的邀請碼，再用暱稱加入。</p>
+    <p class="muted">「{client}」{escape(_student_purpose(request))}請輸入老師給的邀請碼，再用暱稱加入。</p>
 {_registered_note(request)}{_error(error)}    <form method="post" action="/oauth/authorize">
 {_hidden(request)}
       <label for="invite_code">邀請碼</label>
@@ -181,7 +190,7 @@ def confirm_page(
     options: Sequence[ConfirmOption],
     *,
     not_me_label: str = "不是我／用邀請碼加入其他課堂",
-    purpose: str = "要取得你在這堂課的 Classroom API Key。",
+    purpose: str | None = None,
     error: str | None = None,
 ) -> str:
     """The confirmation page: continue as a remembered identity, or "not me" (ADR 0108).
@@ -197,6 +206,8 @@ def confirm_page(
     </form>"""
         for option in options
     )
+    if purpose is None:
+        purpose = _student_purpose(request)
     body = f"""    <h1>確認身分</h1>
     <p class="muted">{_client_label(request)}{escape(purpose)}請確認你是誰。</p>
 {_registered_note(request)}{_error(error)}{buttons}
