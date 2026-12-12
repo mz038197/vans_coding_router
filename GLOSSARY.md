@@ -188,12 +188,16 @@ _Avoid_: 暱稱座位, nickname-only cap, capping only Nickname Redeem, treating
 A browser login state established after verified Google authentication, authorizing one user's Portal and lobby access until expiry or revocation. One user may hold multiple Portal Sessions; it is distinct from a Class Session.
 _Avoid_: session cookie, login cookie, Class Session
 
+**Classroom Sign-in**:
+What the router remembers in one browser after a student joins a Class Session on the Authorization Page, by Nickname Redeem or by Google: this student, in this sitting, and how the student joined. With it, the Authorization Page lets the student continue into that sitting without the Invite Code again. It lasts at most until the sitting ends, and it stops when the student is disabled, the sitting ends, or its Class stops being active. A start moved later only pauses it until the new start. "Not me" on the Authorization Page and Portal logout both remove it from that browser. It is not a key, and it is not a Portal Session. A teacher's Portal Session is never used as a Classroom Sign-in.
+_Avoid_: remembered session, SSO cookie, student Portal Session, Class Session
+
 **Invite Code**:
 A teacher-issued class-session code redeemed for a Classroom API Key (`vcr_sk_…`). An app such as VansPod or the Vans VS Code extension never asks for it: the student types it on the Authorization Page, then picks Nickname Redeem or Google. A Google user may also redeem it with a Portal session (website). Portal web redeem stays Google-only. The hint under that code on Portal stays「若遺失 API Key，可再次輸入同一邀請碼取回（課堂未過期前）」.
 _Avoid_: Google OAuth code, Classroom Nickname, rewriting that hint, an Invite Code field inside an app
 
 **Authorization Page**:
-The router page an OAuth Client sends a person to. For the `classroom` scope it takes an Invite Code, then Nickname Redeem or Google, and hands the client that student's Classroom API Key for the sitting, with a refresh token that renews the same key until the sitting ends. For the `openid classroom` scope it does the same and also hands back a Student ID Token. For the `openid teacher` scope it takes Google only, admits only a teacher or an admin, and hands back an ID token, never a key. It is not the Portal.
+The router page an OAuth Client sends a person to. For the `classroom` scope it takes an Invite Code, then Nickname Redeem or Google, and hands the client that student's Classroom API Key for the sitting, with a refresh token that renews the same key until the sitting ends. When the browser holds a Classroom Sign-in, it offers to continue as that student instead of asking for the Invite Code. For the `openid classroom` scope it does the same and also hands back a Student ID Token. For the `openid teacher` scope it takes Google only, or a teacher's Portal Session in that browser, admits only a teacher or an admin, and hands back an ID token, never a key. It is not the Portal.
 _Avoid_: login page, Portal redeem, consent screen as the name
 
 **Return Page**:
