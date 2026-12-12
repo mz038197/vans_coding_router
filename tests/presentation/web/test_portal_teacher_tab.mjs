@@ -363,7 +363,7 @@ test("upload asks the Portal to merge the file into the open draft", async () =>
 
 test("我的對話紀錄 table drops the student column and keeps the detail button", () => {
   const code = [
-    "escapeHtml", "renderLogModel", "formatLogPreview", "renderPromptLogTable",
+    "escapeHtml", "renderLogModel", "formatLogPreview", "formatTokenCount", "renderPromptLogTable",
   ].map((name) => extractNamedFunction(portalHtml, name)).join("\n");
   const sandbox = {
     formatLocalDateTime: (value) => value,
@@ -371,11 +371,14 @@ test("我的對話紀錄 table drops the student column and keeps the detail but
     renderStatusTag: () => "",
   };
   vm.runInNewContext(`${code}\nthis.renderPromptLogTable = renderPromptLogTable;`, sandbox);
-  const item = { id: 1, created_at: "2026-06-01T00:00:00+00:00", user_name: "Stu", model: "m", status: "ok", message_preview: "hi" };
+  const item = { id: 1, created_at: "2026-06-01T00:00:00+00:00", user_name: "Stu", model: "m", status: "ok", total_tokens: 12345, message_preview: "hi" };
   const personal = sandbox.renderPromptLogTable([item], true);
   const classList = sandbox.renderPromptLogTable([item], false);
   assert.doesNotMatch(personal, /學生|Stu/);
   assert.match(personal, /showPromptDetail\(1, true\)/);
+  assert.match(personal, /<th>Token<\/th>/);
+  assert.match(personal, /12k/);
+  assert.doesNotMatch(classList, /Token/);
   assert.match(classList, /學生/);
   assert.match(classList, /showPromptDetail\(1\)/);
 });

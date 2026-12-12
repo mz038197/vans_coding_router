@@ -52,6 +52,9 @@ _SESSION_CAPABILITY_FIELDS = frozenset(
     }
 )
 
+_DEFAULT_PROMPT_LOG_LIMIT = 10
+_FILTERED_PROMPT_LOG_LIMIT = 100
+
 
 class PortalUseCase:
     def __init__(
@@ -697,7 +700,7 @@ class PortalUseCase:
     ) -> dict[str, Any]:
         self._assert_class_owner(teacher_id, class_id)
         has_filter = any([session_id, keyword, start_at, end_at])
-        limit = 100 if has_filter else 10
+        limit = _FILTERED_PROMPT_LOG_LIMIT if has_filter else _DEFAULT_PROMPT_LOG_LIMIT
         items = self.repo.list_prompt_logs(
             teacher_id,
             class_id,
@@ -707,6 +710,10 @@ class PortalUseCase:
             end_at,
             limit=limit,
         )
+        return self._prompt_log_page(items, limit, has_filter)
+
+    @staticmethod
+    def _prompt_log_page(items: list[dict[str, Any]], limit: int, has_filter: bool) -> dict[str, Any]:
         public_items = [{key: value for key, value in item.items() if key != "raw_prompt"} for item in items]
         return {"items": public_items, "limit": limit, "has_filter": has_filter}
 
@@ -718,10 +725,9 @@ class PortalUseCase:
         end_at: str | None = None,
     ) -> dict[str, Any]:
         has_filter = any([keyword, start_at, end_at])
-        limit = 100 if has_filter else 10
+        limit = _FILTERED_PROMPT_LOG_LIMIT if has_filter else _DEFAULT_PROMPT_LOG_LIMIT
         items = self.repo.list_personal_prompt_logs(user_id, keyword, start_at, end_at, limit=limit)
-        public_items = [{key: value for key, value in item.items() if key != "raw_prompt"} for item in items]
-        return {"items": public_items, "limit": limit, "has_filter": has_filter}
+        return self._prompt_log_page(items, limit, has_filter)
 
     def personal_prompt_log_detail(self, user_id: int, log_id: int) -> dict[str, Any] | None:
         return self.repo.get_personal_prompt_log(user_id, log_id)
