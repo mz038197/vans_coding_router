@@ -2031,7 +2031,7 @@ def test_registered_client_name_is_marked_unverified_on_the_confirmation_page(h)
 def _sign_in_sittings(h: "Harness") -> list[int]:
     """The Class Session ids that the browser's Classroom Sign-in cookie still holds."""
     value = h.client.cookies.get(SIGN_IN_COOKIE)
-    return [] if value is None else [entry["k"] for entry in _b64json(value.partition(".")[0])["v"]]
+    return [] if value is None else [entry["s"] for entry in _b64json(value.partition(".")[0])["v"]]
 
 
 def _deletes_sign_in(response) -> bool:
@@ -2358,3 +2358,25 @@ def test_a_second_student_in_the_same_sitting_replaces_the_first_on_this_browser
     assert "以 Ada" not in text, text
     assert picked["access_token"] == bob["access_token"]
     assert _sign_in_sittings(h) == [session["id"]]
+
+
+@pytest.mark.parametrize("class_end", ["status", "end_date"])
+def test_sitting_moved_later_in_an_ended_class_removes_its_classroom_sign_in(h, class_end):
+    teacher = h.repo.upsert_google_user("teacher@school.edu", "Teacher")
+    klass = h.repo.create_class(teacher["id"], "Demo", (datetime.now(UTC) + timedelta(hours=1)).isoformat())
+    session = h.repo.create_class_session(klass["id"], teacher["id"], "Week 1")
+    _nickname_code(h, session["invite_code"], "Ada")
+    starts = datetime.now(UTC) + timedelta(hours=3)
+    h.repo.update_class_session(
+        klass["id"], session["id"], session_at=starts.isoformat(), expires_at=(starts + timedelta(hours=2)).isoformat()
+    )
+    if class_end == "status":
+        _end_class(h, klass, session)
+    else:
+        h.clock_offset = timedelta(minutes=90)
+
+    response = h.client.get("/oauth/authorize", params=_authorize_params())
+
+    assert 'name="invite_code"' in response.text
+    assert _deletes_sign_in(response)
+    assert h.client.cookies.get(SIGN_IN_COOKIE) is None
