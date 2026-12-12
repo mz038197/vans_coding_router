@@ -134,8 +134,8 @@ router 是 MiTAC Agent Builder、vans-mcp-server 和 club-booking-board 教師�
 | 端點 | 用途 |
 |------|------|
 | `/.well-known/openid-configuration`、`/.well-known/oauth-authorization-server` | Discovery（issuer = `PUBLIC_URL`） |
-| `/oauth/authorize` | Authorization Page。`classroom`：邀請碼 + 暱稱（預設）或 Google；`openid teacher`：只收 Google 的教師或管理員 |
-| `/oauth/token` | `grant_type=authorization_code`，PKCE S256 必要。`classroom` 回學生這堂課的 `vcr_sk_` Classroom API Key（`expires_in` 到課堂結束，沒有 refresh token）；`openid teacher` 回 RS256/ES256 簽的 `id_token`，沒有 key |
+| `/oauth/authorize` | Authorization Page。有 `student` 的 scope：邀請碼 + 暱稱（預設）或 Google；`openid teacher`：只收 Google 的教師或管理員 |
+| `/oauth/token` | `grant_type=authorization_code` 或 `refresh_token`，PKCE S256 必要。只接受四種 scope（ADR 0109）：`student key` 回學生這堂課的 `vcr_sk_` Classroom API Key 和 refresh token（`expires_in` 到課堂結束）；`openid student key` 再加 Student ID Token；`openid student` 只回 Student ID Token，沒有 key；`openid teacher` 回 RS256/ES256 簽的 `id_token`，沒有 key。舊名稱 `classroom`、`openid classroom` 在換名稱期間照常可以用，每次記一筆 WARNING |
 | `/oauth/jwks` | 公鑰 |
 
 授權碼 60 秒、只能用一次，綁 client、redirect URI、PKCE 和 scope。
@@ -156,10 +156,10 @@ shred -u oauth-signing.pem   # 金鑰只留在 Fly secret
 
 | Client | scopes | redirect URI | secret |
 |--------|--------|--------------|--------|
-| `agent-builder` | `classroom` | Agent Builder 平台顯示的 callback。平台預設給 `localhost`，學生連不到；等 MiTAC 改成學生連得到的網址後再填 | 選填。在平台填 client secret 時，`fly secrets set VCR_OAUTH_AGENT_BUILDER_SECRET=...`，config 用 `client_secret_env: "VCR_OAUTH_AGENT_BUILDER_SECRET"`；或用 `client_secret_sha256: "<SHA-256 hex>"` 只存雜湊 |
+| `agent-builder` | `student key` | Agent Builder 平台顯示的 callback。平台預設給 `localhost`，學生連不到；等 MiTAC 改成學生連得到的網址後再填 | 選填。在平台填 client secret 時，`fly secrets set VCR_OAUTH_AGENT_BUILDER_SECRET=...`，config 用 `client_secret_env: "VCR_OAUTH_AGENT_BUILDER_SECRET"`；或用 `client_secret_sha256: "<SHA-256 hex>"` 只存雜湊 |
 | `club-booking-admin` | `openid teacher` | `https://<club-booking-board 網址>/auth/callback`（club-booking 用自己收到請求的網址組出來，要跟它實際對外的網址完全一樣） | 不用（public client，PKCE） |
 
-Agent Builder 的設定：Authorization URL `https://ai.vanscoding.com/oauth/authorize`、Token URL `https://ai.vanscoding.com/oauth/token`、Client ID `agent-builder`、scope `classroom`。Agent Builder 的 MCP Server 工具（vans-mcp-server 以 RFC 9728 指向 router）若另有一組 OAuth 設定與 callback，就另登記一個 `classroom` Client，或把它的 callback 加進 `agent-builder` 的 `redirect_uris`。
+Agent Builder 的設定：Authorization URL `https://ai.vanscoding.com/oauth/authorize`、Token URL `https://ai.vanscoding.com/oauth/token`、Client ID `agent-builder`、scope `student key`。Agent Builder 的 MCP Server 工具（vans-mcp-server 以 RFC 9728 指向 router）若另有一組 OAuth 設定與 callback，就另登記一個 `student key` Client，或把它的 callback 加進 `agent-builder` 的 `redirect_uris`。
 
 **3. Google 登入**：Authorization Page 的 Google 選項走既有的 `/auth/google/callback`，Google Cloud Console 不用新增 redirect URI。
 

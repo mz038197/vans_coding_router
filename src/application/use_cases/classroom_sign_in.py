@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, get_args
 
+from src.application.use_cases.key_check_use_case import check_students_classroom_key
 from src.application.use_cases.oauth_seals import derive_key, open_seal, seal
 from src.domain.class_session_in_progress import class_in_progress
 from src.domain.ports.router_repository import RouterRepositoryPort
@@ -99,9 +100,10 @@ class ClassroomSignIns:
             sitting = self.repo.get_class_session(sign_in.session_id)
             if sitting is None:
                 continue
-            api_key = self.repo.classroom_api_key(sign_in.user_id, sign_in.session_id)
-            context, failure = self.repo.verify_api_key_with_reason(api_key, now=now, record_use=False)
-            if context is not None and context.session_id == sign_in.session_id and context.class_id is not None:
+            context, failure = check_students_classroom_key(
+                self.repo, sign_in.user_id, sign_in.session_id, now=now, record_use=False
+            )
+            if context is not None:
                 offered.append(self._choice(sign_in, sitting, int(context.class_id)))
             elif failure != KEY_NOT_STARTED or not self._class_in_progress(sitting, now):
                 continue

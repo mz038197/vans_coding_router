@@ -5,7 +5,9 @@ Client registered itself at `POST /oauth/register` (RFC 7591). The router stores
 for it: its `client_id` is `rc_` followed by the signed registration, so the lookup only
 checks the signature. A bad signature is the same as an unknown client.
 
-A Registered Client is always a public client that may ask only for `classroom`. Each of
+A Registered Client is always a public client that may ask only for `student key` (ADR 0109).
+A client_id signed before ADR 0109 holds `classroom`; it counts as `student key` for good,
+because it is a signed value, not a scope name that a client sends. Each of
 its redirect URIs is an `http` loopback URI (any port, RFC 8252) or an exact entry of
 `oauth.registered_client_redirect_uris`.
 
@@ -25,7 +27,9 @@ from urllib.parse import urlsplit
 from src.application.use_cases.oauth_seals import derive_key, open_seal, seal
 from src.infrastructure.config import REGISTERED_CLIENT_ID_PREFIX, OAuthClientSettings, OAuthSettings
 
-REGISTERED_CLIENT_SCOPE = "classroom"
+REGISTERED_CLIENT_SCOPE = "student key"
+# What a client_id signed before ADR 0109 holds; it means the same as REGISTERED_CLIENT_SCOPE.
+_OLD_REGISTERED_CLIENT_SCOPE = "classroom"
 REGISTERED_CLIENT_GRANT_TYPES = ("authorization_code", "refresh_token")
 REGISTERED_CLIENT_RESPONSE_TYPES = ("code",)
 REGISTERED_CLIENT_AUTH_METHOD = "none"
@@ -75,7 +79,9 @@ class _Registration:
         name = payload.get(_PAYLOAD_NAME)
         if not isinstance(redirect_uris, list) or not all(isinstance(uri, str) for uri in redirect_uris):
             return None
-        if payload.get(_PAYLOAD_SCOPE) != REGISTERED_CLIENT_SCOPE or not isinstance(name, str | None):
+        if payload.get(_PAYLOAD_SCOPE) not in (REGISTERED_CLIENT_SCOPE, _OLD_REGISTERED_CLIENT_SCOPE):
+            return None
+        if not isinstance(name, str | None):
             return None
         return cls(redirect_uris=tuple(redirect_uris), client_name=name)
 
@@ -131,7 +137,7 @@ class OAuthClients:
         return OAuthClientSettings(
             client_id=client_id,
             redirect_uris=registration.redirect_uris,
-            scopes=(REGISTERED_CLIENT_SCOPE,),
+            scopes=tuple(REGISTERED_CLIENT_SCOPE.split()),
             name=registration.client_name or "",
             registered=True,
         )
@@ -166,8 +172,15 @@ def _check_client_name(metadata: dict[str, Any]) -> str | None:
 
 
 def _check_scope(metadata: dict[str, Any]) -> None:
-    """No scope means `classroom`, the only scope a Registered Client may ask for."""
-    if metadata.get("scope") not in (None, REGISTERED_CLIENT_SCOPE):
+    """No scope means `student key`, the only scope a Registered Client may ask for.
+
+    The old name `classroom` still counts as `student key` while the clients switch (ADR 0109).
+    """
+    scope = metadata.get("scope")
+    if scope is None:
+        return
+    allowed = (frozenset(REGISTERED_CLIENT_SCOPE.split()), frozenset({_OLD_REGISTERED_CLIENT_SCOPE}))
+    if not isinstance(scope, str) or frozenset(scope.split()) not in allowed:
         raise ClientRegistrationError(
             "invalid_client_metadata", f"scope must be absent or {REGISTERED_CLIENT_SCOPE!r}"
         )
