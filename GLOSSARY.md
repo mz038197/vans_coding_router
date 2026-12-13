@@ -225,7 +225,7 @@ A per-student credential the router issues for one Class Session. It is an opaqu
 _Avoid_: Personal API Key, Portal Session, class-wide shared key, a secret another service resolves by reading the router's key table, a Partner Service opening this router's database, teacher or admin standing from a Classroom API Key, an expiry fixed at issuance, a signed key, a nickname, an email, or a personal name carried on the key, a separate public id for the student, the sitting, the class, or the key
 
 **Partner Service**:
-A separately deployed service registered with this router with its own Service Credential. Today: vans-mcp-server, pokemon-world-mcp, and road-test. When it accepts `vcr_sk_` keys from its callers, it asks the Key Check about every key it receives, through a client in its own repository. When a person signs in to it in a browser, it keeps only that person's identity and asks the Student Check or Teacher Classes, never holding a key. It never opens this router's database. It is not Remote MCP.
+A separately deployed service registered with this router with its own Service Credential. Today: club-booking-board, pokemon-world-mcp, quizzes, road-test, and vans-mcp-server. When it accepts `vcr_sk_` keys from its callers, it asks the Key Check about every key it receives, through a client in its own repository. When a person signs in to it in a browser, it keeps only that person's identity and asks the Student Check or Teacher Classes, never holding a key. It never opens this router's database. It is not Remote MCP.
 _Avoid_: shared DB auth, a shared auth package, downstream app, both MCP services as the name of the set, calling vans-mcp-server Remote MCP
 
 **Service Credential**:

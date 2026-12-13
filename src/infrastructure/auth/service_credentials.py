@@ -51,9 +51,14 @@ def service_tokens_from_environment(raw: str | None, *, production: bool) -> dic
     return load_service_tokens(raw)
 
 
+def credential_hash(credential: str) -> str:
+    """The SHA-256 lowercase hex that `VCR_SERVICE_TOKENS` stores for `credential`."""
+    return hashlib.sha256(credential.encode("utf-8")).hexdigest()
+
+
 def service_named_by_token(presented: str, tokens: Mapping[str, str]) -> str | None:
     """The Partner Service a presented credential names, compared in constant time."""
-    presented_digest = hashlib.sha256(presented.encode("utf-8")).digest()
+    presented_digest = bytes.fromhex(credential_hash(presented))
     named = None
     for stored_hex, service in tokens.items():
         if hmac.compare_digest(presented_digest, bytes.fromhex(stored_hex)):
