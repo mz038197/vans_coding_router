@@ -135,7 +135,7 @@ router 是 MiTAC Agent Builder、vans-mcp-server 和 club-booking-board 教師�
 |------|------|
 | `/.well-known/openid-configuration`、`/.well-known/oauth-authorization-server` | Discovery（issuer = `PUBLIC_URL`） |
 | `/oauth/authorize` | Authorization Page。有 `student` 的 scope：邀請碼 + 暱稱（預設）或 Google；`openid teacher`：只收 Google 的教師或管理員 |
-| `/oauth/token` | `grant_type=authorization_code` 或 `refresh_token`，PKCE S256 必要。只接受四種 scope（ADR 0109）：`student key` 回學生這堂課的 `vcr_sk_` Classroom API Key 和 refresh token（`expires_in` 到課堂結束）；`openid student key` 再加 Student ID Token；`openid student` 只回 Student ID Token，沒有 key；`openid teacher` 回 RS256/ES256 簽的 `id_token`，沒有 key。舊名稱 `classroom`、`openid classroom` 在換名稱期間照常可以用，每次記一筆 WARNING |
+| `/oauth/token` | `grant_type=authorization_code` 或 `refresh_token`，PKCE S256 必要。只接受四種 scope（ADR 0109）：`student key` 回學生這堂課的 `vcr_sk_` Classroom API Key 和 refresh token（`expires_in` 到課堂結束）；`openid student key` 再加 Student ID Token；`openid student` 只回 Student ID Token，沒有 key；`openid teacher` 回 RS256/ES256 簽的 `id_token`，沒有 key。舊名稱 `classroom`、`openid classroom` 回 `invalid_scope`；沒寫 scope 或寫舊名稱的舊 refresh token 回 `invalid_grant` |
 | `/oauth/jwks` | 公鑰 |
 
 授權碼 60 秒、只能用一次，綁 client、redirect URI、PKCE 和 scope。
