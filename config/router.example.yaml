@@ -85,7 +85,7 @@ key_check:
 # `openid student` (a Student ID Token only), `openid teacher` (an ID token for a teacher or
 # admin), `student key` (the student's Classroom API Key and a refresh token), or
 # `openid student key` (the key, a refresh token and a Student ID Token). A website never asks
-# for `key`. The old names `classroom` and `openid classroom` still work during the switch.
+# for `key`. The router refuses the old names `classroom` and `openid classroom` (`invalid_scope`).
 # A secret is optional: name its SHA-256 hex (client_secret_sha256) or the env var holding it
 # (client_secret_env), never the secret itself. Without one the client is public (PKCE only).
 # ID tokens are signed with VCR_OAUTH_SIGNING_KEY; on a loopback public_url a key is made at start.

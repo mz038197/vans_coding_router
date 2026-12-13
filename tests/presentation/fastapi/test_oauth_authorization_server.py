@@ -174,7 +174,7 @@ def _pkce(seed: bytes = b"v") -> tuple[str, str]:
 VERIFIER, CHALLENGE = _pkce()
 
 
-def _authorize_params(client_id="agent-builder", redirect_uri=AGENT_CALLBACK, scope="classroom", **extra):
+def _authorize_params(client_id="agent-builder", redirect_uri=AGENT_CALLBACK, scope="student key", **extra):
     params = {
         "response_type": "code",
         "client_id": client_id,
@@ -357,11 +357,11 @@ def test_page_lets_its_form_end_at_google_and_at_the_clients_callback(tmp_path):
     # page must allow Google's login and the client's own callback.
     h = Harness(tmp_path, google=True)
     for client_id, redirect_uri, scope, source in [
-        ("agent-builder", AGENT_CALLBACK, "classroom", "https://agent.example"),
+        ("agent-builder", AGENT_CALLBACK, "student key", "https://agent.example"),
         ("club-booking-admin", BOOKING_CALLBACK, "openid teacher", "https://booking.example"),
         # A loopback callback keeps its port in the source.
-        ("vanspod", "http://127.0.0.1:53111/oauth/callback", "openid classroom", "http://127.0.0.1:53111"),
-        ("vans-classroom-extension", EXTENSION_CALLBACK, "openid classroom", "vscode:"),
+        ("vanspod", "http://127.0.0.1:53111/oauth/callback", "openid student key", "http://127.0.0.1:53111"),
+        ("vans-classroom-extension", EXTENSION_CALLBACK, "openid student key", "vscode:"),
     ]:
         response = h.client.get(
             "/oauth/authorize",
@@ -395,7 +395,7 @@ def test_teacher_page_offers_google_only(h):
         _authorize_params(),
         _authorize_params(client_id="club-booking-admin", redirect_uri=BOOKING_CALLBACK, scope="openid teacher"),
     ],
-    ids=["classroom", "teacher"],
+    ids=["student key", "teacher"],
 )
 def test_page_wordmark_is_the_portals_pixel_v(h, params):
     """The Authorization Page carries the Portal nav's wordmark: the pixel V with its magenta node, then CRouter."""
@@ -420,7 +420,7 @@ def test_nickname_redeem_issues_the_students_classroom_key(h):
     body = response.json()
     assert set(body) == {"access_token", "token_type", "expires_in", "scope", "refresh_token"}
     assert body["token_type"] == "Bearer"
-    assert body["scope"] == "classroom"
+    assert body["scope"] == "student key"
     assert "vcr_sk_" not in body["refresh_token"]
     assert body["access_token"].startswith("vcr_sk_")
     second = _token(h, _nickname_code(h, session["invite_code"], "Ada")).json()
@@ -649,7 +649,7 @@ def test_refresh_token_renews_the_same_classroom_key(h):
     body = response.json()
     assert body["access_token"] == first["access_token"]
     assert body["token_type"] == "Bearer"
-    assert body["scope"] == "classroom"
+    assert body["scope"] == "student key"
     assert abs(body["expires_in"] - first["expires_in"]) <= 2
     assert body["refresh_token"]
 
@@ -739,7 +739,7 @@ def test_refresh_token_stops_when_the_student_is_disabled(h):
     assert response.json()["error"] == "invalid_grant"
 
 
-def test_refresh_stops_once_the_client_may_no_longer_ask_for_classroom(h):
+def test_refresh_stops_once_the_client_may_no_longer_ask_for_student_key(h):
     tokens, _, _ = _classroom_tokens(h)
     clients = h.settings.oauth.clients
     clients["agent-builder"] = replace(clients["agent-builder"], scopes=("openid", "teacher"))
@@ -823,7 +823,7 @@ def test_extension_google_join_shows_the_return_page_and_its_code_exchanges(h):
     student = h.sign_in("ming@gmail.com", "王小明")
     _choose_google(
         h, session["invite_code"],
-        client_id="vans-classroom-extension", redirect_uri=EXTENSION_CALLBACK, scope="openid classroom",
+        client_id="vans-classroom-extension", redirect_uri=EXTENSION_CALLBACK, scope="openid student key",
     )
 
     resumed = _resume(h)
@@ -975,10 +975,10 @@ def test_teacher_scope_has_no_nickname_path(h):
     assert "location" not in response.headers
 
 
-# Student ID Token (ADR 0100): `openid classroom` adds an ID token to the classroom answer.
+# Student ID Token (ADR 0100): `openid student key` adds an ID token to the classroom answer.
 
 STUDENT_REDIRECT = "http://127.0.0.1:53111/oauth/callback"
-STUDENT_PARAMS = {"client_id": "vanspod", "redirect_uri": STUDENT_REDIRECT, "scope": "openid classroom"}
+STUDENT_PARAMS = {"client_id": "vanspod", "redirect_uri": STUDENT_REDIRECT, "scope": "openid student key"}
 STUDENT_CLAIMS = {
     "iss", "aud", "sub", "iat", "exp", "name",
     "class_id", "class_name", "class_session_id", "session_name", "login_method",
@@ -996,7 +996,7 @@ def _sitting_expiry(session: dict) -> int:
     return int(expires_at.timestamp())
 
 
-def test_openid_classroom_by_nickname_adds_a_student_id_token(h):
+def test_openid_student_key_by_nickname_adds_a_student_id_token(h):
     _, klass, session = h.live_session()
 
     code = _nickname_code(h, session["invite_code"], "Ada", **STUDENT_PARAMS)
@@ -1005,7 +1005,7 @@ def test_openid_classroom_by_nickname_adds_a_student_id_token(h):
     assert response.status_code == 200, response.text
     body = response.json()
     assert set(body) == {"access_token", "token_type", "expires_in", "scope", "refresh_token", "id_token"}
-    assert body["scope"] == "openid classroom"
+    assert body["scope"] == "openid student key"
     assert body["access_token"].startswith("vcr_sk_")
     claims = _verify_rs256(body["id_token"], h.client.get("/oauth/jwks").json())
     assert set(claims) == STUDENT_CLAIMS
@@ -1026,7 +1026,7 @@ def test_openid_classroom_by_nickname_adds_a_student_id_token(h):
     assert "@" not in json.dumps(claims)
 
 
-def test_openid_classroom_by_google_names_the_google_login_and_no_email(h):
+def test_openid_student_key_by_google_names_the_google_login_and_no_email(h):
     _, klass, session = h.live_session()
     student = h.sign_in("ming@gmail.com", "王小明")
 
@@ -1049,7 +1049,7 @@ def test_openid_classroom_by_google_names_the_google_login_and_no_email(h):
     assert "gmail" not in body["id_token"]
 
 
-def test_openid_classroom_carries_the_oidc_nonce(h):
+def test_openid_student_key_carries_the_oidc_nonce(h):
     _, _, session = h.live_session()
 
     code = _nickname_code(h, session["invite_code"], "Ada", **STUDENT_PARAMS, nonce="n-456")
@@ -1059,7 +1059,7 @@ def test_openid_classroom_carries_the_oidc_nonce(h):
     assert set(claims) == STUDENT_CLAIMS | {"nonce"}
 
 
-def test_openid_classroom_by_google_carries_the_oidc_nonce(h):
+def test_openid_student_key_by_google_carries_the_oidc_nonce(h):
     _, _, session = h.live_session()
     h.sign_in("ming@gmail.com", "王小明")
     _choose_google(h, session["invite_code"], **STUDENT_PARAMS, nonce="n-789")
@@ -1070,16 +1070,16 @@ def test_openid_classroom_by_google_carries_the_oidc_nonce(h):
     assert claims["nonce"] == "n-789"
 
 
-def test_openid_classroom_page_is_the_classroom_page(h):
-    classroom = h.client.get("/oauth/authorize", params=_authorize_params())
+def test_openid_student_key_page_is_the_student_key_page(h):
+    student_key = h.client.get("/oauth/authorize", params=_authorize_params())
     student = h.client.get("/oauth/authorize", params=_authorize_params(**STUDENT_PARAMS))
 
     assert student.status_code == 200, student.text
-    assert 'name="invite_code"' in student.text and 'name="invite_code"' in classroom.text
-    assert 'name="nickname"' in student.text and 'name="nickname"' in classroom.text
+    assert 'name="invite_code"' in student.text and 'name="invite_code"' in student_key.text
+    assert 'name="nickname"' in student.text and 'name="nickname"' in student_key.text
 
 
-def test_refresh_of_openid_classroom_returns_a_new_student_id_token(h):
+def test_refresh_of_openid_student_key_returns_a_new_student_id_token(h):
     _, _, session = h.live_session()
     first = _student_token(h, _nickname_code(h, session["invite_code"], "Ada", **STUDENT_PARAMS)).json()
     h.clock_offset = timedelta(seconds=30)
@@ -1090,7 +1090,7 @@ def test_refresh_of_openid_classroom_returns_a_new_student_id_token(h):
     body = response.json()
     assert set(body) == {"access_token", "token_type", "expires_in", "scope", "refresh_token", "id_token"}
     assert body["access_token"] == first["access_token"]
-    assert body["scope"] == "openid classroom"
+    assert body["scope"] == "openid student key"
     assert body["id_token"] != first["id_token"]
     claims = _verify_rs256(body["id_token"], h.client.get("/oauth/jwks").json())
     assert set(claims) == STUDENT_CLAIMS
@@ -1099,7 +1099,7 @@ def test_refresh_of_openid_classroom_returns_a_new_student_id_token(h):
     assert claims["exp"] == _sitting_expiry(session)
 
 
-def test_refresh_of_openid_classroom_does_not_repeat_the_nonce(h):
+def test_refresh_of_openid_student_key_does_not_repeat_the_nonce(h):
     _, _, session = h.live_session()
     code = _nickname_code(h, session["invite_code"], "Ada", **STUDENT_PARAMS, nonce="n-456")
     first = _student_token(h, code).json()
@@ -1110,11 +1110,11 @@ def test_refresh_of_openid_classroom_does_not_repeat_the_nonce(h):
     assert set(claims) == STUDENT_CLAIMS
 
 
-def test_refresh_of_openid_classroom_stops_once_the_client_may_no_longer_ask_for_openid(h):
+def test_refresh_of_openid_student_key_stops_once_the_client_may_no_longer_ask_for_openid(h):
     _, _, session = h.live_session()
     first = _student_token(h, _nickname_code(h, session["invite_code"], "Ada", **STUDENT_PARAMS)).json()
     clients = h.settings.oauth.clients
-    clients["vanspod"] = replace(clients["vanspod"], scopes=("classroom",))
+    clients["vanspod"] = replace(clients["vanspod"], scopes=("student", "key"))
 
     response = _refresh(h, first["refresh_token"], auth=None, client_id="vanspod")
 
@@ -1123,13 +1123,13 @@ def test_refresh_of_openid_classroom_stops_once_the_client_may_no_longer_ask_for
     assert "access_token" not in response.json()
 
 
-def test_refresh_of_classroom_has_no_id_token(h):
+def test_refresh_of_student_key_has_no_id_token(h):
     first, _, _ = _classroom_tokens(h)
 
     body = _refresh(h, first["refresh_token"]).json()
 
     assert set(body) == {"access_token", "token_type", "expires_in", "scope", "refresh_token"}
-    assert body["scope"] == "classroom"
+    assert body["scope"] == "student key"
 
 
 def test_old_extension_join_endpoints_are_gone(h):
@@ -1150,7 +1150,7 @@ def test_old_extension_join_endpoints_are_gone(h):
     assert nickname.status_code == 404
 
 
-EXTENSION_PARAMS = {"client_id": "vans-classroom-extension", "redirect_uri": EXTENSION_CALLBACK, "scope": "openid classroom"}
+EXTENSION_PARAMS = {"client_id": "vans-classroom-extension", "redirect_uri": EXTENSION_CALLBACK, "scope": "openid student key"}
 
 
 def _return_page_callback(response) -> str:
@@ -1206,7 +1206,7 @@ def test_return_page_shows_no_code_to_copy_or_who_joined(h):
 
 @pytest.mark.parametrize(
     "params",
-    [{}, STUDENT_PARAMS, {"client_id": "vanspod", "redirect_uri": VANSPOD_CALLBACK, "scope": "openid classroom"}],
+    [{}, STUDENT_PARAMS, {"client_id": "vanspod", "redirect_uri": VANSPOD_CALLBACK, "scope": "openid student key"}],
     ids=["agent-builder-https", "vanspod-loopback-port", "vanspod-loopback"],
 )
 def test_web_callbacks_keep_the_direct_redirect(h, params):
@@ -1370,7 +1370,7 @@ VSCODE_REGISTRATION = {
     "redirect_uris": [VSCODE_INSIDERS_CALLBACK, VSCODE_WEB_CALLBACK, VSCODE_PORTLESS_LOOPBACK, VSCODE_LOOPBACK],
     "token_endpoint_auth_method": "none",
     "application_type": "native",
-    "scope": "classroom",
+    "scope": "student key",
 }
 
 
@@ -1827,7 +1827,7 @@ def test_registered_client_name_is_html_escaped(h):
     "params",
     [
         {},
-        {"client_id": "vanspod", "redirect_uri": VANSPOD_CALLBACK, "scope": "openid classroom"},
+        {"client_id": "vanspod", "redirect_uri": VANSPOD_CALLBACK, "scope": "openid student key"},
         {"client_id": "env-client"},
     ],
 )
@@ -1931,7 +1931,7 @@ def test_continue_gives_the_same_classroom_key_without_a_new_seat(h):
     assert len(h.repo.list_session_redemptions(klass["id"])) == 1
 
 
-def test_openid_classroom_continue_names_the_first_join_method(h):
+def test_openid_student_key_continue_names_the_first_join_method(h):
     _, _, session = h.live_session()
     _nickname_code(h, session["invite_code"], "Ada")
 
@@ -2626,57 +2626,22 @@ def test_openid_student_never_takes_the_teachers_portal_session(h):
     assert 'name="invite_code"' in response.text
 
 
-# The old names, kept only while the clients switch (ADR 0109, Rollout).
+# The old names are gone (ADR 0109, Rollout step 4, VC-199).
 
-LEGACY_LOGGER = "src.application.use_cases.oauth_use_case"
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"scope": "classroom"},
+        STUDENT_PARAMS | {"scope": "openid classroom"},
+        {"client_id": "road-test", "redirect_uri": ROAD_TEST_CALLBACK, "scope": "classroom"},
+    ],
+    ids=["classroom", "openid classroom", "road-test classroom"],
+)
+def test_an_old_scope_name_is_invalid_scope(h, params):
+    response = h.client.get("/oauth/authorize", params=_authorize_params(**params))
 
-
-def _legacy_warnings(caplog) -> list[str]:
-    return [r.getMessage() for r in caplog.records if r.name == LEGACY_LOGGER and r.levelname == "WARNING"]
-
-
-def test_old_classroom_counts_as_student_key_and_writes_a_warning(h, caplog):
-    _, _, session = h.live_session()
-    caplog.set_level("WARNING", logger=LEGACY_LOGGER)
-
-    code = _nickname_code(h, session["invite_code"], "Ada", scope="classroom")
-    body = _token(h, code).json()
-
-    assert set(body) == {"access_token", "token_type", "expires_in", "scope", "refresh_token"}
-    assert body["access_token"].startswith("vcr_sk_")
-    warnings = _legacy_warnings(caplog)
-    assert warnings and all("agent-builder" in w and "'classroom'" in w for w in warnings)
-
-
-def test_old_openid_classroom_counts_as_openid_student_key_and_writes_a_warning(h, caplog):
-    _, _, session = h.live_session()
-    caplog.set_level("WARNING", logger=LEGACY_LOGGER)
-
-    code = _nickname_code(h, session["invite_code"], "Ada", **STUDENT_PARAMS | {"scope": "openid classroom"})
-    body = _student_token(h, code).json()
-
-    assert set(body) == {"access_token", "token_type", "expires_in", "scope", "refresh_token", "id_token"}
-    assert any("vanspod" in w and "'openid classroom'" in w for w in _legacy_warnings(caplog))
-
-
-def test_new_names_write_no_warning(h, caplog):
-    _, _, session = h.live_session()
-    caplog.set_level("WARNING", logger=LEGACY_LOGGER)
-
-    tokens = _token(h, _nickname_code(h, session["invite_code"], "Ada", scope="student key")).json()
-    _refresh(h, tokens["refresh_token"])
-
-    assert _legacy_warnings(caplog) == []
-
-
-def test_old_road_test_still_signs_in_with_classroom(h):
-    _, _, session = h.live_session()
-    params = {"client_id": "road-test", "redirect_uri": ROAD_TEST_CALLBACK, "scope": "classroom"}
-
-    response = _road_test_token(h, _nickname_code(h, session["invite_code"], "Ada", **params))
-
-    assert response.status_code == 200, response.text
-    assert response.json()["access_token"].startswith("vcr_sk_")
+    assert response.status_code == 302, response.text
+    assert _query(response.headers["location"])["error"] == "invalid_scope"
 
 
 def _old_refresh_token(h: "Harness", client_id: str, student_id: int, session: dict, **extra) -> str:
@@ -2685,34 +2650,22 @@ def _old_refresh_token(h: "Harness", client_id: str, student_id: int, session: d
     return seal(derive_key("test-session-secret", b"vcr-oauth-classroom-refresh"), payload)
 
 
-def test_old_refresh_token_with_no_scope_counts_as_student_key(h, caplog):
+@pytest.mark.parametrize(
+    ("client_id", "extra", "auth"),
+    [
+        ("agent-builder", {}, {}),
+        ("vanspod", {"s": "openid classroom", "m": "nickname"}, {"auth": None, "client_id": "vanspod"}),
+    ],
+    ids=["no scope", "openid classroom"],
+)
+def test_an_old_refresh_token_is_invalid_grant(h, client_id, extra, auth):
     tokens, _, session = _classroom_tokens(h)
     student_id = h.repo.verify_api_key_context(tokens["access_token"]).user_id
-    caplog.set_level("WARNING", logger=LEGACY_LOGGER)
 
-    response = _refresh(h, _old_refresh_token(h, "agent-builder", student_id, session))
+    response = _refresh(h, _old_refresh_token(h, client_id, student_id, session, **extra), **auth)
 
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert set(body) == {"access_token", "token_type", "expires_in", "scope", "refresh_token"}
-    assert body["access_token"] == tokens["access_token"]
-    assert any("agent-builder" in w for w in _legacy_warnings(caplog))
-
-
-def test_old_openid_classroom_refresh_token_counts_as_openid_student_key(h, caplog):
-    _, _, session = h.live_session()
-    first = _student_token(h, _nickname_code(h, session["invite_code"], "Ada", **STUDENT_PARAMS)).json()
-    student_id = h.repo.verify_api_key_context(first["access_token"]).user_id
-    caplog.set_level("WARNING", logger=LEGACY_LOGGER)
-    old = _old_refresh_token(h, "vanspod", student_id, session, s="openid classroom", m="nickname")
-
-    response = _refresh(h, old, auth=None, client_id="vanspod")
-
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert set(body) == {"access_token", "token_type", "expires_in", "scope", "refresh_token", "id_token"}
-    assert body["access_token"] == first["access_token"]
-    assert any("vanspod" in w and "'openid classroom'" in w for w in _legacy_warnings(caplog))
+    assert response.status_code == 400, response.text
+    assert response.json()["error"] == "invalid_grant"
 
 
 # Registered Clients ask for `student key` (ADR 0109).
@@ -2722,15 +2675,15 @@ def test_registration_gives_student_key(h):
     assert _register(h).json()["scope"] == "student key"
 
 
-@pytest.mark.parametrize("scope", ["student key", "key student", "classroom"])
-def test_registration_accepts_student_key_and_the_old_classroom(h, scope):
+@pytest.mark.parametrize("scope", ["student key", "key student"])
+def test_registration_accepts_student_key(h, scope):
     response = _register(h, scope=scope)
 
     assert response.status_code == 201, response.text
     assert response.json()["scope"] == "student key"
 
 
-@pytest.mark.parametrize("scope", ["openid student", "openid student key", "student", "key"])
+@pytest.mark.parametrize("scope", ["openid student", "openid student key", "student", "key", "classroom"])
 def test_registration_refuses_any_other_scope(h, scope):
     _assert_invalid_client_metadata(_register(h, scope=scope))
 
@@ -2765,26 +2718,6 @@ def test_old_registered_client_id_that_holds_classroom_still_works(h):
 
     assert body["scope"] == "student key"
     assert body["access_token"].startswith("vcr_sk_")
-
-
-REGISTRATION_LOGGER = "src.application.use_cases.oauth_clients"
-
-
-def test_registration_with_the_old_classroom_writes_a_warning(h, caplog):
-    caplog.set_level("WARNING", logger=REGISTRATION_LOGGER)
-
-    _register(h, scope="classroom")
-
-    warnings = [r.getMessage() for r in caplog.records if r.name == REGISTRATION_LOGGER and r.levelname == "WARNING"]
-    assert any("'classroom'" in w for w in warnings)
-
-
-def test_registration_with_student_key_writes_no_warning(h, caplog):
-    caplog.set_level("WARNING", logger=REGISTRATION_LOGGER)
-
-    _register(h, scope="student key")
-
-    assert not [r for r in caplog.records if r.name == REGISTRATION_LOGGER and r.levelname == "WARNING"]
 
 
 def test_a_configuration_that_still_lists_classroom_allows_no_new_scope(h):

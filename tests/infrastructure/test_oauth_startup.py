@@ -52,7 +52,7 @@ CLIENTS = [
     '      name: "MiTAC Agent Builder"',
     "      redirect_uris:",
     '        - "https://agent.example/oauth/callback"',
-    "      scopes: [classroom]",
+    "      scopes: [student, key]",
     f'      client_secret_sha256: "{SECRET_HASH}"',
     "    club-booking-admin:",
     "      redirect_uris:",
@@ -74,7 +74,7 @@ def test_clients_load_from_router_yaml(tmp_path):
     agent = settings.oauth.clients["agent-builder"]
     booking = settings.oauth.clients["club-booking-admin"]
     assert agent.redirect_uris == ("https://agent.example/oauth/callback",)
-    assert agent.scopes == ("classroom",)
+    assert agent.scopes == ("student", "key")
     assert agent.has_secret and agent.client_secret_sha256 == SECRET_HASH
     assert agent.name == "MiTAC Agent Builder"
     assert booking.scopes == ("openid", "teacher")
@@ -92,7 +92,7 @@ def test_example_and_prod_configs_register_their_oauth_clients():
     assert set(prod) == {
         "agent-builder", "club-booking-admin", "road-test", "quizzes", "vanspod", "vans-classroom-extension"
     }
-    # vans_quizzes_system: teacher sign-in only (its ADR 0007), so no classroom scope.
+    # vans_quizzes_system: teacher sign-in only (its ADR 0007), so no student scope.
     assert prod["quizzes"].redirect_uris == ("https://quizzes.vanscoding.com/auth/callback",)
     assert prod["quizzes"].scopes == ("openid", "teacher")
     assert len(prod["quizzes"].client_secret_sha256) == 64
@@ -125,14 +125,14 @@ def test_example_and_prod_configs_register_their_oauth_clients():
 @pytest.mark.parametrize(
     "client_lines",
     [
-        ["    x:", "      scopes: [classroom]"],
-        ["    x:", "      redirect_uris: []", "      scopes: [classroom]"],
+        ["    x:", "      scopes: [student, key]"],
+        ["    x:", "      redirect_uris: []", "      scopes: [student, key]"],
         ["    x:", '      redirect_uris: ["https://a.example/cb"]'],
-        ["    x:", '      redirect_uris: ["https://a.example/cb"]', "      scopes: [classroom]", '      client_secret_sha256: "abc"'],
+        ["    x:", '      redirect_uris: ["https://a.example/cb"]', "      scopes: [student, key]", '      client_secret_sha256: "abc"'],
         [
             "    x:",
             '      redirect_uris: ["https://a.example/cb"]',
-            "      scopes: [classroom]",
+            "      scopes: [student, key]",
             f'      client_secret_sha256: "{SECRET_HASH}"',
             "      client_secret_env: X_SECRET",
         ],
@@ -265,7 +265,7 @@ def test_configs_register_vanspod_and_the_extension_as_public_student_clients(na
 
 
 def test_configured_client_named_like_a_registered_client_refuses_to_start(tmp_path):
-    lines = ["oauth:", "  clients:", "    rc_vanspod:", '      redirect_uris: ["http://127.0.0.1/cb"]', "      scopes: [classroom]"]
+    lines = ["oauth:", "  clients:", "    rc_vanspod:", '      redirect_uris: ["http://127.0.0.1/cb"]', "      scopes: [student, key]"]
 
     with pytest.raises(ValueError, match="rc_"):
         build_container(request_timeout=1.0, config_path=_config(tmp_path, oauth=lines))

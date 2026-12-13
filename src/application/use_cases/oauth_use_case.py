@@ -19,8 +19,9 @@ endpoint returns. Only four scopes are allowed (ADR 0109); `SCOPE_SHAPES` is the
   naming the user id and Display Name, and no key.
 
 Every token exchange for a student checks the student's key by the Key Check rule.
-During the switch the old `classroom` counts as `student key` and `openid classroom` as
-`openid student key`; each request with an old name writes a WARNING log.
+The old names `classroom` and `openid classroom` are gone (ADR 0109, Rollout step 4): a
+request with one gets `invalid_scope`, and a refresh token that names no scope or an old
+name gets `invalid_grant`.
 
 The authorization code is a signed, 60-second, single-use grant bound to the client,
 the redirect URI, the PKCE challenge and the scope. It names the student and the
@@ -44,7 +45,6 @@ import base64
 import binascii
 import hashlib
 import hmac
-import logging
 import os
 import re
 import secrets
@@ -71,7 +71,6 @@ from src.infrastructure.auth.oauth_signing import OAuthSigningKey
 from src.infrastructure.config import OAuthClientSettings, RouterSettings
 from src.infrastructure.repositories.router_repository_helpers import parse_dt
 
-logger = logging.getLogger(__name__)
 
 # The four scope tokens, one meaning each (ADR 0109).
 SCOPE_OPENID = "openid"
@@ -85,9 +84,6 @@ SCOPE_STUDENT_IDENTITY = f"{SCOPE_OPENID} {SCOPE_STUDENT}"
 SCOPE_TEACHER_IDENTITY = f"{SCOPE_OPENID} {SCOPE_TEACHER}"
 SCOPE_STUDENT_KEY = f"{SCOPE_STUDENT} {SCOPE_KEY}"
 SCOPE_STUDENT_KEY_IDENTITY = f"{SCOPE_OPENID} {SCOPE_STUDENT} {SCOPE_KEY}"
-# The old names, kept only while the clients switch (ADR 0109, Rollout). VC-199 removes them.
-LEGACY_SCOPE_CLASSROOM = "classroom"
-LEGACY_SCOPE_OPENID_CLASSROOM = "openid classroom"
 
 
 @dataclass(frozen=True)
@@ -97,33 +93,26 @@ class ScopeShape:
     ``joins_as_student`` takes the person as a student; ``gives_key`` hands back the Classroom
     API Key and a refresh token; ``openid`` with ``student`` adds a Student ID Token. Without
     ``student`` the scope is the teacher's ``openid teacher``.
-
-    ``needs`` are the tokens that a client's configuration must allow. An old name needs only
-    ``student`` (and ``openid``), so the old road-test keeps signing in during the switch.
     """
 
     scope: str
     joins_as_student: bool
     gives_key: bool
     gives_student_id_token: bool
-    needs: frozenset[str]
-    legacy: bool = False
 
     @property
     def tokens(self) -> frozenset[str]:
         return frozenset(self.scope.split())
 
 
-def _shape(scope: str, *, means: str | None = None, needs: str | None = None) -> ScopeShape:
-    """A scope that means ``means`` (itself by default). An old name has a different meaning."""
-    meaning = frozenset((means or scope).split())
+def _shape(scope: str) -> ScopeShape:
+    """What a scope gives, read from its tokens."""
+    tokens = frozenset(scope.split())
     return ScopeShape(
         scope=scope,
-        joins_as_student=SCOPE_STUDENT in meaning,
-        gives_key=SCOPE_KEY in meaning,
-        gives_student_id_token={SCOPE_OPENID, SCOPE_STUDENT} <= meaning,
-        needs=frozenset((needs or scope).split()),
-        legacy=means is not None,
+        joins_as_student=SCOPE_STUDENT in tokens,
+        gives_key=SCOPE_KEY in tokens,
+        gives_student_id_token={SCOPE_OPENID, SCOPE_STUDENT} <= tokens,
     )
 
 
@@ -135,8 +124,6 @@ SCOPE_SHAPES: dict[str, ScopeShape] = {
         _shape(SCOPE_TEACHER_IDENTITY),
         _shape(SCOPE_STUDENT_KEY),
         _shape(SCOPE_STUDENT_KEY_IDENTITY),
-        _shape(LEGACY_SCOPE_CLASSROOM, means=SCOPE_STUDENT_KEY, needs=SCOPE_STUDENT),
-        _shape(LEGACY_SCOPE_OPENID_CLASSROOM, means=SCOPE_STUDENT_KEY_IDENTITY, needs=SCOPE_STUDENT_IDENTITY),
     )
 }
 _SCOPES = {shape.tokens: shape.scope for shape in SCOPE_SHAPES.values()}
@@ -404,7 +391,6 @@ class OAuthUseCase:
         scope = _SCOPES.get(tokens)
         if scope is None or not _client_may_ask(client, SCOPE_SHAPES[scope]):
             raise refuse("invalid_scope", "scope is not allowed for this client")
-        _warn_if_legacy(SCOPE_SHAPES[scope], client, "authorization request")
         if params.get("code_challenge_method") != "S256":
             raise refuse("invalid_request", "PKCE with code_challenge_method S256 is required")
         code_challenge = params.get("code_challenge", "")
@@ -605,7 +591,6 @@ class OAuthUseCase:
         # The same rule as the authorization request: the client may still ask for this scope.
         if not shape.gives_key or not _client_may_ask(client, shape):
             raise TokenRequestError("invalid_grant", f"the client may no longer ask for {shape.scope}")
-        _warn_if_legacy(shape, client, "refresh token" if "s" in grant else "refresh token with no scope")
         # A refresh is not an authentication, so its Student ID Token carries no nonce (OIDC Core §12.2).
         return self._classroom_token(client, grant, None)
 
@@ -778,8 +763,8 @@ class OAuthUseCase:
 
 
 def _grant_shape(grant: Mapping[str, Any]) -> ScopeShape:
-    # A refresh token from before ADR 0109 may name no scope: it is a `classroom` one.
-    shape = SCOPE_SHAPES.get(grant.get("s", LEGACY_SCOPE_CLASSROOM))
+    # A refresh token from before ADR 0109 names no scope or an old name: the student authorizes again.
+    shape = SCOPE_SHAPES.get(grant.get("s"))
     if shape is None:
         raise TokenRequestError("invalid_grant", "the grant names an unknown scope")
     return shape
@@ -793,18 +778,7 @@ def _login_method(grant: Mapping[str, Any]) -> LoginMethod:
 
 def _client_may_ask(client: OAuthClientSettings, shape: ScopeShape) -> bool:
     """The client's configuration allows every token that the scope needs."""
-    return shape.needs <= frozenset(client.scopes)
-
-
-def _warn_if_legacy(shape: ScopeShape, client: OAuthClientSettings, what: str) -> None:
-    """One WARNING for each request with an old name, so the owner sees when they stop (ADR 0109)."""
-    if shape.legacy:
-        logger.warning(
-            "OAuth client %s used the old scope name %r in a %s; it counts as the new scope",
-            client.client_id,
-            shape.scope,
-            what,
-        )
+    return shape.tokens <= frozenset(client.scopes)
 
 
 def _may_teach(user: dict[str, Any]) -> bool:
