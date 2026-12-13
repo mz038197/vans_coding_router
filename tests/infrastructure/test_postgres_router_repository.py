@@ -519,3 +519,27 @@ def test_postgres_get_personal_prompt_log_hits_own_row_and_misses_other_classroo
     assert repo.get_personal_prompt_log(teacher["id"], ids["theirs"]) is None
     assert repo.get_personal_prompt_log(student["id"], ids["classroom"]) is None
     assert repo.get_personal_prompt_log(teacher["id"], 999999) is None
+
+
+def test_postgres_prompt_logs_filter_by_api_endpoints(postgres_repo):
+    from src.domain.entities.auth import AuthContext
+
+    repo = postgres_repo
+    teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")
+    student = repo.upsert_google_user("student@gmail.com", "Student")
+    klass = repo.create_class(teacher["id"], "AI", None)
+    session = repo.create_class_session(klass["id"], teacher["id"], "Sitting")
+    classroom = repo.verify_api_key_context(repo.redeem_invite(session["invite_code"], student["id"])["api_key"])
+    personal = AuthContext(user_id=teacher["id"], email=None, name=None)
+    for endpoint in ("/v1/chat/completions", "/v1/responses", "/v1/images"):
+        repo.log_prompt(classroom, endpoint, endpoint, "m", "ok", None, api_endpoint=endpoint)
+        repo.log_prompt(personal, endpoint, endpoint, "m", "ok", None, api_endpoint=endpoint)
+    text = ["/v1/chat/completions", "/v1/responses"]
+
+    class_text = repo.list_prompt_logs(teacher["id"], klass["id"], api_endpoints=text)
+    personal_text = repo.list_personal_prompt_logs(teacher["id"], api_endpoints=text)
+
+    assert sorted(row["api_endpoint"] for row in class_text) == text
+    assert sorted(row["api_endpoint"] for row in personal_text) == text
+    assert len(repo.list_prompt_logs(teacher["id"], klass["id"])) == 3
+    assert repo.list_personal_prompt_logs(teacher["id"], api_endpoints=[]) == []

@@ -7,7 +7,7 @@ import hashlib
 import hmac
 import json
 import secrets
-from typing import Any, Iterator
+from typing import Any, Iterator, Sequence
 
 from src.domain.entities.agent_action_audit import AgentActionAudit
 from src.domain.entities.auth import AuthContext, PortalSessionContext
@@ -49,6 +49,16 @@ def _aware(value: datetime | None) -> datetime | None:
     if value is not None and value.tzinfo is None:
         return value.replace(tzinfo=UTC)
     return value
+
+
+def _endpoint_filter_sql(api_endpoints: Sequence[str] | None, params: list[Any]) -> str:
+    """` AND l.api_endpoint IN (...)` for a Prompt Log list, or nothing when no endpoints are given."""
+    if api_endpoints is None:
+        return ""
+    if not api_endpoints:
+        return " AND 1 = 0"
+    params.extend(api_endpoints)
+    return f" AND l.api_endpoint IN ({', '.join('?' for _ in api_endpoints)})"
 
 
 def _without_nul(text: str) -> str:
@@ -1859,6 +1869,7 @@ class RouterRepositoryBase(ABC):
         start_at: str | None = None,
         end_at: str | None = None,
         limit: int = 100,
+        api_endpoints: Sequence[str] | None = None,
     ) -> list[dict[str, Any]]:
         params: list[Any] = [teacher_id, class_id]
         sql = """
@@ -1900,6 +1911,7 @@ class RouterRepositoryBase(ABC):
         if end_at:
             sql += " AND l.created_at <= ?"
             params.append(end_at)
+        sql += _endpoint_filter_sql(api_endpoints, params)
         sql += " ORDER BY l.created_at DESC LIMIT ?"
         params.append(limit)
         with self._connect() as conn:
@@ -1912,6 +1924,7 @@ class RouterRepositoryBase(ABC):
         start_at: str | None = None,
         end_at: str | None = None,
         limit: int = 100,
+        api_endpoints: Sequence[str] | None = None,
     ) -> list[dict[str, Any]]:
         """The caller's own Personal Prompt Logs: user_id matches and session_id is NULL. No Class join."""
         params: list[Any] = [user_id]
@@ -1944,6 +1957,7 @@ class RouterRepositoryBase(ABC):
         if end_at:
             sql += " AND l.created_at <= ?"
             params.append(end_at)
+        sql += _endpoint_filter_sql(api_endpoints, params)
         sql += " ORDER BY l.created_at DESC LIMIT ?"
         params.append(limit)
         with self._connect() as conn:

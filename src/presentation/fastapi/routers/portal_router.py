@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from src.application.use_cases.portal_use_case import PortalUseCase
 from src.domain.errors import ApiKeyExpiredError, ApiKeyNotStartedError, MissingTargetError, QuarantineReleaseCooldownError
+from src.domain.log_resource_type import public_log_resource_types
 from src.infrastructure.auth.client_api_key import normalize_api_key
 from src.infrastructure.auth.google_oauth import GoogleOAuthService
 from src.infrastructure.config import RouterSettings
@@ -769,11 +770,19 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
             logger.exception("Portal quarantine release failed")
             raise HTTPException(status_code=500, detail="伺服器錯誤，請稍後再試") from None
 
+    @router.get("/me/log-resource-types")
+    async def log_resource_types(
+        session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
+    ):
+        current_user_id(session_user_id)
+        return public_log_resource_types()
+
     @router.get("/me/prompt-logs")
     async def my_prompt_logs(
         keyword: str | None = None,
         start_at: str | None = None,
         end_at: str | None = None,
+        resource_type: str | None = None,
         session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
     ):
         return portal_call(
@@ -782,6 +791,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
                 keyword,
                 start_at,
                 end_at,
+                resource_type,
             )
         )
 
@@ -804,6 +814,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         keyword: str | None = None,
         start_at: str | None = None,
         end_at: str | None = None,
+        resource_type: str | None = None,
         session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
     ):
         return portal_call(
@@ -814,6 +825,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
                 keyword,
                 start_at,
                 end_at,
+                resource_type,
             )
         )
 

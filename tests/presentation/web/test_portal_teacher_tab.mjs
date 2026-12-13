@@ -17,7 +17,7 @@ function extractNamedFunction(source, name) {
     at >= asyncPrefix.length && source.slice(at - asyncPrefix.length, at) === asyncPrefix
       ? at - asyncPrefix.length
       : at;
-  const brace = source.indexOf("{", start);
+  const brace = source.indexOf("{", source.indexOf(")", at));
   let depth = 0;
   for (let i = brace; i < source.length; i += 1) {
     if (source[i] === "{") depth += 1;
@@ -293,17 +293,23 @@ test("failed class-settings saves do not switch tab", () => {
   }
 });
 
-test("Prompt Log model cell shows the tier name and confidence only when stored", () => {
-  const code = ["escapeHtml", "renderLogModel"].map((name) => extractNamedFunction(portalHtml, name)).join("\n");
+// The functions that draw a log's model as a tag (VC-200).
+const LOG_MODEL_TAG_FUNCTIONS = [
+  "escapeHtml", "modelIdPrefix", "upstreamLogoHtml", "shortModelName", "logModelName", "logModelTagHtml", "renderLogModel",
+];
+
+test("Prompt Log model cell shows the model tag, and the tier name and confidence only when stored", () => {
+  const code = LOG_MODEL_TAG_FUNCTIONS.map((name) => extractNamedFunction(portalHtml, name)).join("\n");
   const sandbox = {};
   vm.runInNewContext(`${code}\nthis.renderLogModel = renderLogModel;`, sandbox);
   const tiered = sandbox.renderLogModel({ model: "openrouter@vendor/strong", tier_name: "進階", tier_confidence: 0.92 });
-  assert.match(tiered, /openrouter@vendor\/strong/);
+  assert.match(tiered, /upstream-logo-openrouter[^]*>strong</);
+  assert.match(tiered, /title="openrouter@vendor\/strong"/);
   assert.match(tiered, /進階 · 0\.92/);
   const untiered = sandbox.renderLogModel({ model: "openrouter@vendor/light", tier_name: null, tier_confidence: null });
-  assert.equal(untiered, "openrouter@vendor/light");
+  assert.doesNotMatch(untiered, /class="hint"/);
   assert.equal(sandbox.renderLogModel({ model: "x", tier_name: "<b>", tier_confidence: 1 }).includes("<b>"), false);
-  assert.match(extractNamedFunction(portalHtml, "renderPromptLogTable"), /renderLogModel\(item\)/);
+  assert.match(extractNamedFunction(portalHtml, "renderPromptLogTable"), /renderLogModel\(item, names\)/);
 });
 
 function modelEditorSandbox(extra = {}) {
@@ -363,7 +369,7 @@ test("upload asks the Portal to merge the file into the open draft", async () =>
 
 test("我的對話紀錄 table drops the student column and keeps the detail button", () => {
   const code = [
-    "escapeHtml", "renderLogModel", "formatLogPreview", "formatTokenCount", "renderPromptLogTable",
+    ...LOG_MODEL_TAG_FUNCTIONS, "formatLogPreview", "formatTokenCount", "renderPromptLogTable",
   ].map((name) => extractNamedFunction(portalHtml, name)).join("\n");
   const sandbox = {
     formatLocalDateTime: (value) => value,

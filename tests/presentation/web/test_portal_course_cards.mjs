@@ -232,6 +232,9 @@ function loadCourseCardLogs() {
     "shortModelName",
     "modelLabelHtml",
     "sessionModels",
+    "modelNamesOf",
+    "logModelName",
+    "logModelTagHtml",
     "courseCardLogModelTag",
     "renderCourseCardLogs",
   ];

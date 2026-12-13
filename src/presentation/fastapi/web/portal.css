@@ -1732,6 +1732,8 @@
     .tag-endpoint-chat,
     .tag-endpoint-responses,
     .tag-endpoint-images,
+    .tag-endpoint-embeddings,
+    .tag-endpoint-web,
     .tag-endpoint-audio { background: var(--surface-3); color: var(--text-primary); }
     .tag-role-inactive { background: transparent; opacity: 0.45; border: 1px dashed currentColor; }
     .tag-clickable { cursor: pointer; border: none; font: inherit; }
@@ -2711,6 +2713,28 @@
     .upstream-logo-openrouter { --logo: url("/portal/static/provider-openrouter.svg"); }
     .upstream-logo-anthropic { --logo: url("/portal/static/provider-anthropic.svg"); }
     .upstream-logo-openai { --logo: url("/portal/static/provider-openai.svg"); }
+    /* A model of the router itself (no upstream): the route V of the brand icon (ADR 0084), as a mask. */
+    .upstream-logo-router { --logo: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 14'%3E%3Cpath d='M0 0h3v3H0zM9 0h3v3H9zM0 4h3v1H0zM9 4h3v1H9zM1 5h3v2H1zM8 5h3v2H8zM2 7h3v2H2zM7 7h3v2H7zM3 9h3v1H3zM6 9h3v1H6zM4 10h4v4H4z'/%3E%3C/svg%3E"); }
+    /* An upstream without a logo: a dashed ring, so the tag never falls back to plain text. */
+    .upstream-logo-unknown {
+      box-sizing: border-box;
+      background: none;
+      border: 1.5px dashed currentColor;
+      border-radius: 50%;
+      -webkit-mask: none;
+      mask: none;
+    }
+
+    /* The model of a log, the same tag in 我的對話紀錄, Prompt 監控, and the course live log. */
+    .log-model-tag {
+      gap: 4px;
+      max-width: 240px;
+      background: var(--surface-3);
+      color: var(--text-primary);
+      font-weight: 500;
+    }
+    .log-model-tag .upstream-logo { width: 14px; height: 14px; }
+    .course-card-log-type { margin-left: 8px; font-size: 12px; padding: 4px 8px; width: auto; }
 
     .session-auto-badge {
       display: inline-flex;

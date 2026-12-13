@@ -7,6 +7,7 @@ from src.domain.entities.agent_action_audit import AgentActionAudit
 from src.domain.entities.auth import PortalSessionContext
 from src.domain.errors import ApiKeyExpiredError, ApiKeyNotStartedError, MissingTargetError, QuarantineReleaseCooldownError
 from src.domain.ports.router_repository import RouterRepositoryPort
+from src.domain.log_resource_type import endpoints_of_resource_type
 from src.application.upstream_model_catalog import (
     CATALOG_FETCH_TIMEOUT_SEC,
     CATALOG_RETRY_DELAYS_SEC,
@@ -697,9 +698,11 @@ class PortalUseCase:
         keyword: str | None,
         start_at: str | None = None,
         end_at: str | None = None,
+        resource_type: str | None = None,
     ) -> dict[str, Any]:
         self._assert_class_owner(teacher_id, class_id)
-        has_filter = any([session_id, keyword, start_at, end_at])
+        api_endpoints = endpoints_of_resource_type(resource_type) if resource_type else None
+        has_filter = any([session_id, keyword, start_at, end_at, resource_type])
         limit = _FILTERED_PROMPT_LOG_LIMIT if has_filter else _DEFAULT_PROMPT_LOG_LIMIT
         items = self.repo.list_prompt_logs(
             teacher_id,
@@ -709,6 +712,7 @@ class PortalUseCase:
             start_at,
             end_at,
             limit=limit,
+            api_endpoints=api_endpoints,
         )
         return self._prompt_log_page(items, limit, has_filter)
 
@@ -723,10 +727,14 @@ class PortalUseCase:
         keyword: str | None = None,
         start_at: str | None = None,
         end_at: str | None = None,
+        resource_type: str | None = None,
     ) -> dict[str, Any]:
-        has_filter = any([keyword, start_at, end_at])
+        api_endpoints = endpoints_of_resource_type(resource_type) if resource_type else None
+        has_filter = any([keyword, start_at, end_at, resource_type])
         limit = _FILTERED_PROMPT_LOG_LIMIT if has_filter else _DEFAULT_PROMPT_LOG_LIMIT
-        items = self.repo.list_personal_prompt_logs(user_id, keyword, start_at, end_at, limit=limit)
+        items = self.repo.list_personal_prompt_logs(
+            user_id, keyword, start_at, end_at, limit=limit, api_endpoints=api_endpoints
+        )
         return self._prompt_log_page(items, limit, has_filter)
 
     def personal_prompt_log_detail(self, user_id: int, log_id: int) -> dict[str, Any] | None:
