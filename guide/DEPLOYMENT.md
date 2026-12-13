@@ -88,31 +88,98 @@ powershell -ExecutionPolicy Bypass -File scripts\deploy-fly.ps1 -SecretsOnly
 
 ### Service Credential（Key Check）
 
-Partner Service（vans-mcp-server、pokemon-world-mcp、road-test）用自己的 Service Credential 呼叫 `POST https://ai.vanscoding.com/internal/key-check`（ADR 0076、0077）。每個服務一組，互不共用。router 只存 credential 的 SHA-256，不存原文。
+Partner Service 用自己的 Service Credential 呼叫 `POST https://ai.vanscoding.com/internal/key-check` 和其他 `/internal/` 端點（ADR 0076、0077）。每個服務一組，互不共用。router 只存 credential 的 SHA-256，不存原文。
 
-**產生一組新的 credential**（Git Bash）：
+**Partner Service 清單**（`VCR_SERVICE_TOKENS` 裡的名稱）：
+
+| 名稱 | 在哪裡 | credential 存在哪個變數 |
+|------|--------|------------------------|
+| `vans-mcp-server` | Fly app `vans-mcp-server` | `VCR_SERVICE_CREDENTIAL` |
+| `pokemon-world-mcp` | Fly app `pokemon-world-mcp` | `VCR_SERVICE_CREDENTIAL` |
+| `road-test` | Fly app `road-test` | `VCR_SERVICE_CREDENTIAL` |
+| `quizzes` | Render（vans_quizzes_system） | `ROUTER_SERVICE_CREDENTIAL` |
+| `club-booking-board` | Vercel project `club-booking-board` | `ROUTER_SERVICE_CREDENTIAL` |
+
+加一個 Partner Service 時，也在這張表加一列。
+
+**規則：改 `VCR_SERVICE_TOKENS` 之前，先把 credential 存到 Partner Service。** 反過來做時，腳本一失敗 credential 就不見了，router 留下一組沒人能用的雜湊。
+
+`scripts/set_service_token.py` 做 router 這一邊：
+
+- 參數是 Partner Service 名稱，credential 從 stdin 讀。腳本不產生 credential。
+- 它讀出 router 現在的 `VCR_SERVICE_TOKENS`（`flyctl ssh console -C "printenv VCR_SERVICE_TOKENS"`），換掉同名服務的舊雜湊，保留其他服務。
+- 預設是 dry run：只讀和合併，印出改之前和改之後的服務名稱，不寫入。
+- 加 `--apply` 才寫入：用 `flyctl secrets import` 從 stdin 設定（值不會出現在命令列），router 重新部署。然後用這組 credential 打 Key Check，回 400（空 body）表示 router 接受它。
+- 它只印服務名稱和數量，不印 credential、雜湊或 `VCR_SERVICE_TOKENS` 的值。
+- 用 `uv run python` 執行，在 Git Bash 和 PowerShell 都可以。
+
+**換一個服務的 credential**（Git Bash，在 repo 根目錄）：
+
+1. 產生一組新的 credential，只放在這個 shell 的變數裡：
+
+   ```bash
+   CRED=$(openssl rand -hex 32)
+   ```
+
+2. 把它存到 Partner Service。Fly 上的服務（上表的 Fly app 和變數）：
+
+   ```bash
+   printf 'VCR_SERVICE_CREDENTIAL=%s\n' "$CRED" | flyctl secrets import --app road-test
+   ```
+
+   Render 上的服務（`quizzes`）：在 Render dashboard 打開該 Web Service 的 **Environment**，把 `ROUTER_SERVICE_CREDENTIAL` 設成 `$CRED` 的值（`printf '%s' "$CRED" | clip` 把它複製到剪貼簿），按 **Save Changes**。Render 會重新部署。
+
+   Vercel 上的服務（`club-booking-board`）：在 Vercel project 的 **Settings → Environment Variables** 設 Production 的 `ROUTER_SERVICE_CREDENTIAL`，再 redeploy。
+
+3. 先跑 dry run，看改之前和改之後的服務名稱是否正確：
+
+   ```bash
+   printf '%s' "$CRED" | uv run python scripts/set_service_token.py road-test
+   ```
+
+4. 寫入：
+
+   ```bash
+   printf '%s' "$CRED" | uv run python scripts/set_service_token.py road-test --apply
+   ```
+
+5. 確認腳本最後一行是 `Key Check accepts the credential of road-test.`，然後 `unset CRED`。
+
+從第 2 步的服務部署完成到第 4 步，該服務的 Key Check 會回 401。不能中斷的服務照下面〈輪換〉做。
+
+**Partner Service 已經有 credential，只要 router 重新登記**：從 Fly 上的服務讀出來直接傳給腳本，不經過畫面：
 
 ```bash
-CRED=$(openssl rand -hex 32)                          # 1. 產生
-fly secrets set VCR_SERVICE_CREDENTIAL="$CRED" --app road-test   # 2. 存成該 Partner Service 的 secret
-printf '%s' "$CRED" | sha256sum | cut -d' ' -f1       # 3. 算 SHA-256（不要多一個換行）
+flyctl ssh console --app road-test -C "printenv VCR_SERVICE_CREDENTIAL" | uv run python scripts/set_service_token.py road-test
 ```
 
-把第 3 步的雜湊加進 router 的 `VCR_SERVICE_TOKENS`，三個服務放在同一個 JSON 物件裡，每次設定都要寫出完整的物件：
+這是 dry run；確認後在最後加 `--apply` 再跑一次。`flyctl ssh console` 需要一台在跑的機器：會自動停機的服務（例如 road-test）先打開它的網站，或 `flyctl machine start --app road-test`。沒有機器在跑時它什麼都不印，腳本回 `No credential on stdin`，不寫入。stdin 多於一行時腳本也拒絕。
 
-```bash
-fly secrets set --app vans-coding-router VCR_SERVICE_TOKENS='{"<mcp 的雜湊>":"vans-mcp-server","<pokemon 的雜湊>":"pokemon-world-mcp","<road-test 的雜湊>":"road-test"}'
-```
+Render 和 Vercel 上的服務沒有這種讀法：從 dashboard 複製值，用 `read -rs CRED` 貼上，再照第 3 步。
 
-JSON 帶雙引號，請用 Git Bash 的 `fly secrets set` 直接設，不要放進 `fly.secrets.env` 經 `deploy-fly.ps1` 傳（PowerShell 傳給原生程式時會吃掉雙引號）。新設定在 router 重新部署或重啟後生效。
+**輪換**（不中斷服務）：照樣先存 credential，但 Partner Service 先不部署，讓它繼續用舊的：
 
-**輪換**（不中斷服務）：
+1. 產生新 credential（上面第 1 步），存到 Partner Service 但不部署：
 
-1. 照上面產生新 credential，**先**把新雜湊加進 `VCR_SERVICE_TOKENS`（同一個服務名稱暫時對應新舊兩個雜湊），部署 router。
-2. 換掉該 Partner Service 的 `VCR_SERVICE_CREDENTIAL`，部署那個服務。確認它的 Key Check 正常。
-3. 最後從 `VCR_SERVICE_TOKENS` 刪掉舊雜湊，部署 router。
+   - Fly：`printf 'VCR_SERVICE_CREDENTIAL=%s\n' "$CRED" | flyctl secrets import --stage --app road-test`
+   - Render：設好 `ROUTER_SERVICE_CREDENTIAL` 後選 **Save only**，不選會部署的選項。
+   - Vercel：只改 Environment Variable，先不 redeploy。
+
+2. 加 `--keep-old` 寫入 router。同一個服務暫時對應新舊兩個雜湊：
+
+   ```bash
+   printf '%s' "$CRED" | uv run python scripts/set_service_token.py road-test --apply --keep-old
+   ```
+
+3. 部署 Partner Service，讓它改用新 credential。Fly：`flyctl secrets deploy --app road-test`。Render：**Manual Deploy**。Vercel：**Redeploy**。確認它的 Key Check 正常。
+4. 不加 `--keep-old` 再跑一次 `--apply`，刪掉舊雜湊。
 
 某個服務的 credential 外洩時，只換那一組；其他服務的雜湊不動。
+
+**Windows 的兩個坑**（腳本已處理；手動操作時要注意）：
+
+- 在非互動的 Git Bash 裡，`flyctl ssh console -C` 輸出正確，但 exit code 是 1。腳本只看輸出，不看 exit code。手動接 `&&` 時第二個指令不會跑。
+- 不要在整個 shell 設 `MSYS_NO_PATHCONV=1`：它讓 `curl -o /dev/null` 失敗（exit 23）。腳本用 Python 直接啟動 `flyctl`、用 Python 打 Key Check，不需要這個變數，也不用 `curl`。
 
 **沒設定時**：正式環境（有 `FLY_APP_NAME`）沒設 `VCR_SERVICE_TOKENS` 會拒絕啟動，所以第一次上線 Key Check 前要先設好。本機沒設定時照常啟動，Key Check 一律回 401。
 
