@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Any, Protocol
+from typing import Any, Protocol, Sequence
 
 from src.domain.auto_tier import TierSelection
 from src.domain.entities.agent_action_audit import AgentActionAudit
@@ -329,7 +329,9 @@ class RouterRepositoryPort(Protocol):
         start_at: str | None = None,
         end_at: str | None = None,
         limit: int = 100,
+        api_endpoints: Sequence[str] | None = None,
     ) -> list[dict[str, Any]]:
+        """`api_endpoints`, when given, keeps only logs whose endpoint is in it."""
         ...
 
     def list_personal_prompt_logs(
@@ -339,6 +341,7 @@ class RouterRepositoryPort(Protocol):
         start_at: str | None = None,
         end_at: str | None = None,
         limit: int = 100,
+        api_endpoints: Sequence[str] | None = None,
     ) -> list[dict[str, Any]]:
         ...
 

@@ -12,6 +12,7 @@ from src.infrastructure.logging.message_preview import (
     EMBEDDINGS_PATH,
     IMAGE_ONLY_LABEL,
     IMAGES_PATH,
+    REALTIME_PATH,
     RESPONSES_PATH,
     WEB_FETCH_PATH,
     WEB_SEARCH_PATH,
@@ -1184,7 +1185,7 @@ class ApiUseCase:
             client_ip,
             auth_context,
             transcript_text=transcript_text,
-            api_endpoint="/v1/realtime",
+            api_endpoint=REALTIME_PATH,
         )
 
     def _prepare_audio_transcriptions_fields(self, fields: dict[str, Any]) -> None:

@@ -181,6 +181,9 @@
             <input id="myLogsKeyword" placeholder="prompt 關鍵字" />
             <input id="myLogsStart" type="datetime-local" />
             <input id="myLogsEnd" type="datetime-local" />
+            <select id="myLogsResourceType" class="log-resource-type" aria-label="資源類型" onchange="loadMyLogs()">
+              <option value="">全部類型</option>
+            </select>
             <button onclick="loadMyLogs()">查詢</button>
           </div>
           <div id="myLogsHint" class="hint"></div>
@@ -237,6 +240,9 @@
             <input id="monitorKeyword" placeholder="姓名 / Gmail / prompt 關鍵字" />
             <input id="monitorStart" type="datetime-local" />
             <input id="monitorEnd" type="datetime-local" />
+            <select id="monitorResourceType" class="log-resource-type" aria-label="資源類型" onchange="onMonitorSessionChange()">
+              <option value="">全部類型</option>
+            </select>
             <button onclick="loadLogs()">查詢</button>
             <button class="btn-secondary" onclick="loadUsage()">用量</button>
           </div>
@@ -958,8 +964,9 @@
     }
 
     // An upstream's logo, named for screen readers (and on hover unless `hover` is false, so a
-    // surrounding title wins); an upstream without a logo is named in text.
-    function upstreamLogoHtml(upstream, { hover = true } = {}) {
+    // surrounding title wins); an upstream without a logo is named in text, or with `unknownIcon`
+    // drawn as the default icon that still carries its name for screen readers.
+    function upstreamLogoHtml(upstream, { hover = true, unknownIcon = false } = {}) {
       const logos = {
         ollama_cloud: { label: 'Ollama', file: 'ollama' },
         openrouter: { label: 'OpenRouter', file: 'openrouter' },
@@ -967,6 +974,10 @@
         openai: { label: 'OpenAI', file: 'openai' },
       };
       const logo = logos[upstream];
+      if (!logo && unknownIcon) {
+        const name = escapeHtml(upstream);
+        return `<i class="upstream-logo upstream-logo-unknown" role="img" aria-label="${name}"${hover ? ` title="${name}"` : ''}></i>`;
+      }
       if (!logo) return `<span class="session-model-upstream">${escapeHtml(upstream)}</span>`;
       const title = hover ? ` title="${logo.label}"` : '';
       return `<i class="upstream-logo upstream-logo-${logo.file}" role="img" aria-label="${logo.label}"${title}></i>`;
@@ -1394,7 +1405,7 @@
       });
       setTeacherMenuOpen(false);
       syncClassroomInviteCard();
-      if (id === 'monitorTab') syncMonitorCourseSelect();
+      if (id === 'monitorTab') { syncMonitorCourseSelect(); ensureLogResourceTypes(); }
       // One poll feeds both upstream views; only the visible tab keeps it running.
       if (id === 'monitorTab' || id === 'classTab') startUpstreamPoolsPoll();
       else stopUpstreamPoolsPoll();
@@ -2058,6 +2069,11 @@
       '/v1/images': ['images', 'tag-endpoint-images'],
       '/v1/embeddings': ['embeddings', 'tag-endpoint-embeddings'],
       '/v1/audio/speech': ['audio-speech', 'tag-endpoint-audio'],
+      '/v1/audio/transcriptions': ['transcriptions', 'tag-endpoint-audio'],
+      '/v1/realtime': ['realtime', 'tag-endpoint-audio'],
+      '/v1/decisions': ['decisions', 'tag-endpoint-chat'],
+      '/v1/search': ['search', 'tag-endpoint-web'],
+      '/v1/fetch': ['fetch', 'tag-endpoint-web'],
     };
 
     function renderLogEndpointTag(item) {
@@ -2070,13 +2086,72 @@
       return `<span class="tag tag-ended">${escapeHtml(endpoint)}</span>`;
     }
 
-    // Model ID, plus `名稱 · 信心` of the Auto Tier the vcr-auto selector chose, when stored.
-    function renderLogModel(item) {
-      const model = escapeHtml(item.model || '-');
+    // Model ID → teacher-given name, from a Session Chat Language Models document or a Router Model Template.
+    function modelNamesOf(document) {
+      const names = {};
+      if (!Array.isArray(document)) return names;
+      for (const provider of document) {
+        for (const model of (provider && Array.isArray(provider.models) ? provider.models : [])) {
+          if (model && typeof model.id === 'string' && model.id && model.name) names[model.id] = model.name;
+        }
+      }
+      return names;
+    }
+
+    // The name a log shows for its model: the teacher-given name, a Chinese name for a model of the
+    // router itself (no upstream), or the short Model ID.
+    function logModelName(id, names) {
+      if (names && names[id]) return names[id];
+      const routerNames = { 'vcr-auto': '自動選模', 'web-search': '網路搜尋', 'web-fetch': '網頁讀取' };
+      if (!id.includes('@')) return routerNames[id] || id;
+      return shortModelName(id);
+    }
+
+    // The model of a log as one tag, the same in every log: the upstream logo (the router icon when
+    // the id has no upstream, the default icon for an upstream without a logo), then the name; full id on hover.
+    function logModelTagHtml(item, names, extraClass = '') {
+      const id = (item.model || '').trim();
+      if (!id) return '';
+      const logo = id.includes('@')
+        ? upstreamLogoHtml(modelIdPrefix(id), { hover: false, unknownIcon: true })
+        : '<i class="upstream-logo upstream-logo-router" role="img" aria-label="VCRouter"></i>';
+      const classes = extraClass ? `tag log-model-tag ${extraClass}` : 'tag log-model-tag';
+      return `<span class="${classes}" title="${escapeHtml(id)}">${logo}<span class="model-label-name">${escapeHtml(logModelName(id, names))}</span></span>`;
+    }
+
+    // The model tag, plus `名稱 · 信心` of the Auto Tier the vcr-auto selector chose, when stored.
+    function renderLogModel(item, names) {
+      const model = logModelTagHtml(item, names) || '-';
       const name = (item.tier_name || '').trim();
       const confidence = Number(item.tier_confidence);
       if (!name || item.tier_confidence == null || !Number.isFinite(confidence)) return model;
       return `${model}<div class="hint">${escapeHtml(name)} · ${confidence.toFixed(2)}</div>`;
+    }
+
+    // Options of a log's resource type filter, from GET /me/log-resource-types; empty value = every type.
+    function logResourceTypeOptionsHtml(types, selected) {
+      return ['<option value="">全部類型</option>', ...(types || []).map((type) => (
+        `<option value="${escapeHtml(type.key)}"${type.key === selected ? ' selected' : ''}>${escapeHtml(type.label)}</option>`
+      ))].join('');
+    }
+
+    let logResourceTypes = null;
+
+    // Fill each resource type select once with the types the router sends, keeping its choice.
+    async function ensureLogResourceTypes() {
+      if (!logResourceTypes) {
+        try {
+          logResourceTypes = await api('/me/log-resource-types');
+        } catch (_) {
+          return [];
+        }
+      }
+      for (const select of document.querySelectorAll('select.log-resource-type')) {
+        if (select.dataset.filled) continue;
+        select.innerHTML = logResourceTypeOptionsHtml(logResourceTypes, select.value);
+        select.dataset.filled = '1';
+      }
+      return logResourceTypes;
     }
 
     function formatLogDetailRole(role) {
@@ -2167,7 +2242,8 @@
     }
 
     // Shared by the Class list and 我的對話紀錄. personal drops the student column; both open the same detail view.
-    function renderPromptLogTable(items, personal) {
+    // `names` maps a Model ID to its teacher-given name for the model tag.
+    function renderPromptLogTable(items, personal, names) {
       return `<table>
           <tr><th>時間</th>${personal ? '' : '<th>學生</th>'}<th>端點</th><th>模型</th><th>狀態</th>${personal ? '<th>Token</th>' : ''}<th>使用者預覽</th><th>操作</th></tr>
           ${items.map(item => `
@@ -2175,7 +2251,7 @@
               <td>${escapeHtml(formatLocalDateTime(item.created_at))}</td>
               ${personal ? '' : `<td>${escapeHtml(item.user_name || item.user_email || '-')}</td>`}
               <td>${renderLogEndpointTag(item)}</td>
-              <td>${renderLogModel(item)}</td>
+              <td>${renderLogModel(item, names)}</td>
               <td>${renderStatusTag('prompt', item.status === 'rejected' ? 'rejected' : 'ok')}</td>
               ${personal ? `<td>${escapeHtml(formatTokenCount(item.total_tokens))}</td>` : ''}
               <td><div class="logs-message-preview">${escapeHtml(formatLogPreview(item))}</div></td>
@@ -2188,7 +2264,8 @@
     function renderPromptLogs(payload) {
       const items = payload.items || [];
       const logs = document.getElementById('logs');
-      logs.innerHTML = items.length ? renderPromptLogTable(items, false) : '<p class="hint">尚無資料</p>';
+      const names = Object.assign({}, ...monitorSessions.map((s) => modelNamesOf(s.session_chat_language_models)));
+      logs.innerHTML = items.length ? renderPromptLogTable(items, false, names) : '<p class="hint">尚無資料</p>';
       const sessionId = getSelectedMonitorSessionId();
       const sessionLabel = sessionId
         ? monitorSessionOptionLabel(monitorSessions.find(s => s.id === sessionId) || {})
@@ -2419,6 +2496,7 @@
     let courseCardSessions = {};      // classId -> sessions, newest first
     let courseCardOpen = {};          // classId -> Set of open session ids (this page load)
     let courseCardFilter = {};        // sessionId -> { email, name } student filter on the latest logs
+    let courseCardType = {};          // sessionId -> resource type key filter on the latest logs
     let courseUsageCache = {};        // classId -> items[] from GET /teacher/classes/{id}/usage
     let courseCardTimer = null;
 
@@ -2695,23 +2773,38 @@
       loadCourseCardLogs(classId, sessionId).catch(() => {});
     }
 
-    function renderCourseCardLogsHead(classId, sessionId) {
+    // The head of a card's latest logs: the student filter, and the resource type filter when logs are kept.
+    function renderCourseCardLogsHead(classId, sessionId, withType = true) {
       const head = document.getElementById(`course-card-logs-head-${sessionId}`);
       if (!head) return;
       const filter = courseCardFilter[sessionId];
-      head.innerHTML = filter
+      const title = filter
         ? `最新紀錄 · ${escapeHtml(filter.name)} <button type="button" class="btn-secondary btn-sm" onclick="clearCourseCardFilter(${classId}, ${sessionId})">清除</button>`
         : '最新紀錄';
+      const type = withType
+        ? ` <select class="course-card-log-type" id="course-card-log-type-${sessionId}" aria-label="資源類型" onchange="filterCourseCardByType(${classId}, ${sessionId}, this.value)">${logResourceTypeOptionsHtml(logResourceTypes, courseCardType[sessionId] || '')}</select>`
+        : '';
+      head.innerHTML = title + type;
+      if (withType && !logResourceTypes) {
+        ensureLogResourceTypes().then((types) => {
+          if (types.length) renderCourseCardLogsHead(classId, sessionId);
+        });
+      }
     }
 
-    // The model that served a log, drawn like the sitting's model list: upstream logo, then the
-    // teacher-given name or the short id; the full id on hover. A rejected log reached no model.
+    function filterCourseCardByType(classId, sessionId, key) {
+      if (key) courseCardType[sessionId] = key;
+      else delete courseCardType[sessionId];
+      loadCourseCardLogs(classId, sessionId).catch(() => {});
+    }
+
+    // The model that served a log, as the same tag every log draws, with the sitting's teacher-given
+    // names. A rejected log reached no model.
     function courseCardLogModelTag(item, session) {
-      const id = (item.model || '').trim();
-      if (!id || item.status === 'rejected') return '';
-      const named = session ? sessionModels(session).find((model) => model.id === id && model.name) : null;
-      const upstream = id.includes('@') ? modelIdPrefix(id) : '';
-      return ` <span class="tag course-card-log-model" title="${escapeHtml(id)}">${modelLabelHtml(upstream, id, named && named.name)}</span>`;
+      if (item.status === 'rejected') return '';
+      const names = session ? modelNamesOf(session.session_chat_language_models) : null;
+      const tag = logModelTagHtml(item, names, 'course-card-log-model');
+      return tag ? ` ${tag}` : '';
     }
 
     // With a student filter the name is dropped, except on a log whose prompt merely mentions that Gmail.
@@ -2734,7 +2827,8 @@
       const session = (courseCardSessions[classId] || []).find((s) => s.id === sessionId);
       if (session && !sessionPromptLoggingEnabled(session)) {
         delete courseCardFilter[sessionId];
-        renderCourseCardLogsHead(classId, sessionId);
+        delete courseCardType[sessionId];
+        renderCourseCardLogsHead(classId, sessionId, false);
         box.innerHTML = '<p class="hint course-card-no-logs">此課堂未記錄 Prompt 內容</p>';
         return;
       }
@@ -2742,6 +2836,7 @@
       const filter = courseCardFilter[sessionId];
       const params = new URLSearchParams({ session_id: String(sessionId) });
       if (filter) params.set('keyword', filter.email);
+      if (courseCardType[sessionId]) params.set('resource_type', courseCardType[sessionId]);
       try {
         const payload = await api(`/teacher/classes/${classId}/prompt-logs?${params.toString()}`);
         const target = document.getElementById(`course-card-logs-${sessionId}`);
@@ -5551,15 +5646,21 @@ snippets:
       const keyword = document.getElementById('myLogsKeyword').value;
       const start = document.getElementById('myLogsStart').value;
       const end = document.getElementById('myLogsEnd').value;
+      const resourceType = document.getElementById('myLogsResourceType').value;
       if (keyword) params.set('keyword', keyword);
       if (start) params.set('start_at', datetimeLocalToUtcIso(start));
       if (end) params.set('end_at', datetimeLocalToUtcIso(end));
+      if (resourceType) params.set('resource_type', resourceType);
       const hint = document.getElementById('myLogsHint');
       const box = document.getElementById('myLogs');
+      ensureLogResourceTypes();
       try {
-        const payload = await api(`/me/prompt-logs?${params.toString()}`);
+        const [payload, template] = await Promise.all([
+          api(`/me/prompt-logs?${params.toString()}`),
+          loadRouterModelTemplate().catch(() => []),
+        ]);
         const items = payload.items || [];
-        box.innerHTML = items.length ? renderPromptLogTable(items, true) : '<p class="hint">尚無資料</p>';
+        box.innerHTML = items.length ? renderPromptLogTable(items, true, modelNamesOf(template)) : '<p class="hint">尚無資料</p>';
         hint.textContent = payload.has_filter
           ? `共 ${items.length} 筆（最多 ${payload.limit} 筆）`
           : `未篩選，顯示最新 ${payload.limit} 筆`;
@@ -5580,7 +5681,9 @@ snippets:
       const keyword = document.getElementById('monitorKeyword').value;
       const start = document.getElementById('monitorStart').value;
       const end = document.getElementById('monitorEnd').value;
+      const resourceType = document.getElementById('monitorResourceType').value;
       if (sessionId) params.set('session_id', String(sessionId));
+      if (resourceType) params.set('resource_type', resourceType);
       if (keyword) params.set('keyword', keyword);
       if (start) params.set('start_at', datetimeLocalToUtcIso(start));
       if (end) params.set('end_at', datetimeLocalToUtcIso(end));

@@ -2630,7 +2630,9 @@ def test_portal_malformed_body_keeps_fastapi_default_validation_response(tmp_pat
     assert detail[0]["loc"] == ["body", "email"]
 
 
-def _personal_log(repo, user, raw_prompt, *, message_preview="", response_preview=""):
+def _personal_log(
+    repo, user, raw_prompt, *, message_preview="", response_preview="", api_endpoint="/v1/chat/completions"
+):
     from src.domain.entities.auth import AuthContext
 
     repo.log_prompt(
@@ -2642,7 +2644,7 @@ def _personal_log(repo, user, raw_prompt, *, message_preview="", response_previe
         None,
         message_preview=message_preview,
         response_preview=response_preview,
-        api_endpoint="/v1/chat/completions",
+        api_endpoint=api_endpoint,
     )
 
 
@@ -2810,3 +2812,62 @@ def test_me_prompt_log_detail_returns_one_404_for_missing_other_and_classroom_lo
         assert response.status_code == 404
         assert response.json() == {"detail": "prompt log not found"}
     assert client.get(f"/me/prompt-logs/{other_id}").status_code == 401
+
+
+def test_log_resource_types_lists_every_type_for_a_signed_in_user(tmp_path):
+    client, repo, teacher, _other, _student = _me_logs_setup(tmp_path)
+
+    response = client.get("/me/log-resource-types", cookies=_portal_cookie(repo, teacher))
+
+    assert response.status_code == 200
+    keys = [item["key"] for item in response.json()]
+    assert keys == ["text", "decision", "image", "transcript", "speech", "embedding", "web"]
+    assert response.json()[3] == {"key": "transcript", "label": "Transcript"}
+    assert client.get("/me/log-resource-types").status_code == 401
+
+
+def test_me_prompt_logs_filter_by_resource_type(tmp_path):
+    client, repo, teacher, _other, _student = _me_logs_setup(tmp_path)
+    _personal_log(repo, teacher, "chat", api_endpoint="/v1/chat/completions")
+    _personal_log(repo, teacher, "responses", api_endpoint="/v1/responses")
+    _personal_log(repo, teacher, "upload", api_endpoint="/v1/audio/transcriptions")
+    _personal_log(repo, teacher, "live", api_endpoint="/v1/realtime")
+    _personal_log(repo, teacher, "decide", api_endpoint="/v1/decisions")
+    cookies = _portal_cookie(repo, teacher)
+
+    text = client.get("/me/prompt-logs", params={"resource_type": "text"}, cookies=cookies).json()
+    transcript = client.get("/me/prompt-logs", params={"resource_type": "transcript"}, cookies=cookies).json()
+    image = client.get("/me/prompt-logs", params={"resource_type": "image"}, cookies=cookies).json()
+    unknown = client.get("/me/prompt-logs", params={"resource_type": "video"}, cookies=cookies)
+
+    assert sorted(item["api_endpoint"] for item in text["items"]) == ["/v1/chat/completions", "/v1/responses"]
+    assert text["has_filter"] is True and text["limit"] == 100
+    assert sorted(item["api_endpoint"] for item in transcript["items"]) == ["/v1/audio/transcriptions", "/v1/realtime"]
+    assert image["items"] == []
+    assert unknown.status_code == 400
+
+
+def test_teacher_prompt_logs_filter_by_resource_type(tmp_path):
+    client, repo, _ = _client(tmp_path)
+    teacher = repo.upsert_google_user("teacher@example.com", "Teacher")
+    repo.update_user(teacher["id"], role="teacher")
+    student = repo.upsert_google_user("student@example.com", "Student")
+    klass = repo.create_class(teacher["id"], "AI", None)
+    session = repo.create_class_session(klass["id"], teacher["id"], "第一堂")
+    context = repo.verify_api_key_context(repo.redeem_invite(session["invite_code"], student["id"])["api_key"])
+    for endpoint in ("/v1/chat/completions", "/v1/images", "/v1/decisions"):
+        repo.log_prompt(context, endpoint, endpoint, "openai@m", "ok", None, api_endpoint=endpoint)
+    cookies = _portal_cookie(repo, teacher)
+
+    decision = client.get(
+        f"/teacher/classes/{klass['id']}/prompt-logs",
+        params={"session_id": session["id"], "resource_type": "decision"},
+        cookies=cookies,
+    )
+    unknown = client.get(
+        f"/teacher/classes/{klass['id']}/prompt-logs", params={"resource_type": "video"}, cookies=cookies
+    )
+
+    assert decision.status_code == 200
+    assert [item["api_endpoint"] for item in decision.json()["items"]] == ["/v1/decisions"]
+    assert unknown.status_code == 400
