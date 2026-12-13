@@ -31,8 +31,8 @@ from src.infrastructure.config import REGISTERED_CLIENT_ID_PREFIX, OAuthClientSe
 REGISTERED_CLIENT_SCOPE = "student key"
 _REGISTERED_CLIENT_SCOPE_TOKENS = tuple(REGISTERED_CLIENT_SCOPE.split())
 # The old name of REGISTERED_CLIENT_SCOPE (ADR 0109). A client_id signed before ADR 0109
-# holds it, and the router accepts that client_id for good. A registration request that
-# sends it is refused, as every other old scope name is (ADR 0109, Rollout step 4).
+# holds it, and the router accepts that client_id for good. The router refuses a
+# registration request that sends it (ADR 0109, Rollout step 4).
 _OLD_REGISTERED_CLIENT_SCOPE = "classroom"
 REGISTERED_CLIENT_GRANT_TYPES = ("authorization_code", "refresh_token")
 REGISTERED_CLIENT_RESPONSE_TYPES = ("code",)
@@ -178,7 +178,7 @@ def _check_client_name(metadata: dict[str, Any]) -> str | None:
 def _check_scope(metadata: dict[str, Any]) -> None:
     """No scope means `student key`, the only scope a Registered Client may ask for.
 
-    The old name `classroom` is refused like any other scope (ADR 0109, Rollout step 4).
+    The router refuses every other scope, the old name `classroom` too (ADR 0109, Rollout step 4).
     """
     scope = metadata.get("scope")
     if scope is None:

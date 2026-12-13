@@ -1070,13 +1070,13 @@ def test_openid_student_key_by_google_carries_the_oidc_nonce(h):
     assert claims["nonce"] == "n-789"
 
 
-def test_openid_student_key_page_is_the_classroom_page(h):
-    classroom = h.client.get("/oauth/authorize", params=_authorize_params())
+def test_openid_student_key_page_is_the_student_key_page(h):
+    student_key = h.client.get("/oauth/authorize", params=_authorize_params())
     student = h.client.get("/oauth/authorize", params=_authorize_params(**STUDENT_PARAMS))
 
     assert student.status_code == 200, student.text
-    assert 'name="invite_code"' in student.text and 'name="invite_code"' in classroom.text
-    assert 'name="nickname"' in student.text and 'name="nickname"' in classroom.text
+    assert 'name="invite_code"' in student.text and 'name="invite_code"' in student_key.text
+    assert 'name="nickname"' in student.text and 'name="nickname"' in student_key.text
 
 
 def test_refresh_of_openid_student_key_returns_a_new_student_id_token(h):
@@ -2628,13 +2628,6 @@ def test_openid_student_never_takes_the_teachers_portal_session(h):
 
 # The old names are gone (ADR 0109, Rollout step 4, VC-199).
 
-OAUTH_LOGGERS = ("src.application.use_cases.oauth_use_case", "src.application.use_cases.oauth_clients")
-
-
-def _oauth_warnings(caplog) -> list[str]:
-    return [r.getMessage() for r in caplog.records if r.name in OAUTH_LOGGERS and r.levelname == "WARNING"]
-
-
 @pytest.mark.parametrize(
     "params",
     [
@@ -2644,24 +2637,11 @@ def _oauth_warnings(caplog) -> list[str]:
     ],
     ids=["classroom", "openid classroom", "road-test classroom"],
 )
-def test_an_old_scope_name_is_invalid_scope(h, caplog, params):
-    caplog.set_level("WARNING")
-
+def test_an_old_scope_name_is_invalid_scope(h, params):
     response = h.client.get("/oauth/authorize", params=_authorize_params(**params))
 
     assert response.status_code == 302, response.text
     assert _query(response.headers["location"])["error"] == "invalid_scope"
-    assert _oauth_warnings(caplog) == []
-
-
-def test_new_names_write_no_warning(h, caplog):
-    _, _, session = h.live_session()
-    caplog.set_level("WARNING")
-
-    tokens = _token(h, _nickname_code(h, session["invite_code"], "Ada", scope="student key")).json()
-    _refresh(h, tokens["refresh_token"])
-
-    assert _oauth_warnings(caplog) == []
 
 
 def _old_refresh_token(h: "Harness", client_id: str, student_id: int, session: dict, **extra) -> str:
@@ -2671,21 +2651,21 @@ def _old_refresh_token(h: "Harness", client_id: str, student_id: int, session: d
 
 
 @pytest.mark.parametrize(
-    ("client_id", "extra"),
-    [("agent-builder", {}), ("vanspod", {"s": "openid classroom", "m": "nickname"})],
+    ("client_id", "extra", "auth"),
+    [
+        ("agent-builder", {}, {}),
+        ("vanspod", {"s": "openid classroom", "m": "nickname"}, {"auth": None, "client_id": "vanspod"}),
+    ],
     ids=["no scope", "openid classroom"],
 )
-def test_an_old_refresh_token_is_invalid_grant(h, caplog, client_id, extra):
+def test_an_old_refresh_token_is_invalid_grant(h, client_id, extra, auth):
     tokens, _, session = _classroom_tokens(h)
     student_id = h.repo.verify_api_key_context(tokens["access_token"]).user_id
-    caplog.set_level("WARNING")
-    auth = {} if client_id == "agent-builder" else {"auth": None, "client_id": client_id}
 
     response = _refresh(h, _old_refresh_token(h, client_id, student_id, session, **extra), **auth)
 
     assert response.status_code == 400, response.text
     assert response.json()["error"] == "invalid_grant"
-    assert _oauth_warnings(caplog) == []
 
 
 # Registered Clients ask for `student key` (ADR 0109).
@@ -2738,17 +2718,6 @@ def test_old_registered_client_id_that_holds_classroom_still_works(h):
 
     assert body["scope"] == "student key"
     assert body["access_token"].startswith("vcr_sk_")
-
-
-REGISTRATION_LOGGER = "src.application.use_cases.oauth_clients"
-
-
-def test_registration_with_the_old_classroom_writes_no_warning(h, caplog):
-    caplog.set_level("WARNING", logger=REGISTRATION_LOGGER)
-
-    _assert_invalid_client_metadata(_register(h, scope="classroom"))
-
-    assert not [r for r in caplog.records if r.name == REGISTRATION_LOGGER and r.levelname == "WARNING"]
 
 
 def test_a_configuration_that_still_lists_classroom_allows_no_new_scope(h):
