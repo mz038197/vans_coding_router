@@ -8,7 +8,6 @@ only service names and counts. The repo is public, and terminal output gets past
 
 from __future__ import annotations
 
-import hashlib
 import json
 import shutil
 import subprocess
@@ -17,7 +16,11 @@ import urllib.request
 from collections.abc import Callable, Mapping
 from typing import Protocol
 
-from src.infrastructure.auth.service_credentials import SERVICE_TOKENS_ENV, load_service_tokens
+from src.infrastructure.auth.service_credentials import (
+    SERVICE_TOKENS_ENV,
+    credential_hash,
+    load_service_tokens,
+)
 
 
 class RouterOnFly(Protocol):
@@ -29,8 +32,8 @@ class RouterOnFly(Protocol):
     def import_tokens(self, raw: str) -> int:
         """Set `VCR_SERVICE_TOKENS` to `raw` and deploy. The exit code."""
 
-    def key_check(self, credential: str) -> int:
-        """The HTTP status of a Key Check call with `credential` and an empty body."""
+    def key_check(self, credential: str) -> int | None:
+        """The HTTP status of a Key Check call with `credential` and the body `{}`, or None."""
 
 
 def merge_service_token(
@@ -96,7 +99,7 @@ def set_service_token(
     if len(credential.splitlines()) > 1:
         say("The credential on stdin must be one line. Nothing is written.")
         return 2
-    new_hash = hashlib.sha256(credential.encode("utf-8")).hexdigest()
+    new_hash = credential_hash(credential)
 
     exit_code, stdout = fly.read_tokens()
     current = tokens_from_output(stdout)
@@ -121,9 +124,17 @@ def set_service_token(
         return 1
     say(f"{SERVICE_TOKENS_ENV} is written, and the router is deployed.")
 
-    # An empty body is a 400 for an accepted credential and a 401 for a refused one,
-    # and it never reaches a student's key.
+    # Read the map again: the write must keep every other Partner Service.
+    if tokens_from_output(fly.read_tokens()[1]) != merged:
+        say(f"The router does not hold the {SERVICE_TOKENS_ENV} that the script wrote. Run the dry run to see it.")
+        return 1
+
+    # The body `{}` has no `api_key`: an accepted credential gets 400 and a refused one 401,
+    # and the call never reaches a student's key.
     status = fly.key_check(credential)
+    if status is None:
+        say(f"Key Check did not answer. {SERVICE_TOKENS_ENV} is written; check Key Check again later.")
+        return 1
     if status != 400:
         say(f"Key Check answered {status}, not 400: the router does not accept this credential.")
         return 1
@@ -168,7 +179,7 @@ class FlyCli:
         )
         return done.returncode
 
-    def key_check(self, credential: str) -> int:
+    def key_check(self, credential: str) -> int | None:
         request = urllib.request.Request(
             f"{self._router_url}/internal/key-check",
             data=b"{}",
@@ -180,3 +191,5 @@ class FlyCli:
                 return response.status
         except urllib.error.HTTPError as exc:
             return exc.code
+        except (urllib.error.URLError, TimeoutError):
+            return None

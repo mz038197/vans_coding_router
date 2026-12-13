@@ -56,15 +56,18 @@ class FakeFly:
         self.read_stdout = json.dumps(tokens) + "\n" if read_stdout is None else read_stdout
         self.imported: list[str] = []
         self.key_check_status = 400
+        self.keeps_writes = True
 
     def read_tokens(self) -> tuple[int, str]:
         return self.read_exit_code, self.read_stdout
 
     def import_tokens(self, raw: str) -> int:
         self.imported.append(raw)
+        if self.keeps_writes:
+            self.read_stdout = raw + "\n"
         return 0
 
-    def key_check(self, credential: str) -> int:
+    def key_check(self, credential: str) -> int | None:
         return self.key_check_status
 
 
@@ -174,3 +177,25 @@ def test_a_credential_with_a_windows_line_ending_is_accepted():
 
     assert code == 0
     assert [json.loads(raw) for raw in fly.imported] == [{CREDENTIAL_HASH: "road-test"}]
+
+
+def test_apply_fails_when_the_router_does_not_hold_the_written_map_afterwards():
+    fly = FakeFly({OLD_ROAD: "road-test", OLD_MCP: "vans-mcp-server"})
+    fly.keeps_writes = False
+
+    code, output = run(fly, apply=True)
+
+    assert code != 0
+    assert len(fly.imported) == 1
+    assert_no_secret_in(output)
+
+
+def test_apply_says_the_map_is_written_when_key_check_does_not_answer():
+    fly = FakeFly({OLD_ROAD: "road-test"})
+    fly.key_check_status = None
+
+    code, output = run(fly, apply=True)
+
+    assert code != 0
+    assert "did not answer" in output
+    assert "is written" in output
