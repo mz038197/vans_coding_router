@@ -2822,7 +2822,7 @@ def test_log_resource_types_lists_every_type_for_a_signed_in_user(tmp_path):
     assert response.status_code == 200
     keys = [item["key"] for item in response.json()]
     assert keys == ["text", "decision", "image", "transcript", "speech", "embedding", "web"]
-    assert response.json()[3] == {"key": "transcript", "label": "Transcript"}
+    assert response.json()[3] == {"key": "transcript", "label": "語音轉寫"}
     assert client.get("/me/log-resource-types").status_code == 401
 
 

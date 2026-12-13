@@ -240,7 +240,7 @@
             <input id="monitorKeyword" placeholder="姓名 / Gmail / prompt 關鍵字" />
             <input id="monitorStart" type="datetime-local" />
             <input id="monitorEnd" type="datetime-local" />
-            <select id="monitorResourceType" class="log-resource-type" aria-label="資源類型" onchange="onMonitorSessionChange()">
+            <select id="monitorResourceType" class="log-resource-type" aria-label="資源類型" onchange="onMonitorResourceTypeChange()">
               <option value="">全部類型</option>
             </select>
             <button onclick="loadLogs()">查詢</button>
@@ -2050,6 +2050,12 @@
       }
     }
 
+    function onMonitorResourceTypeChange() {
+      if (document.getElementById('monitorClassId').value) {
+        loadLogs().catch(err => showLogsError(err.message));
+      }
+    }
+
     function onMonitorSessionChange() {
       if (document.getElementById('monitorClassId').value) {
         loadLogs().catch(err => showLogsError(err.message));
@@ -2098,11 +2104,11 @@
       return names;
     }
 
-    // The name a log shows for its model: the teacher-given name, a Chinese name for a model of the
-    // router itself (no upstream), or the short Model ID.
+    // The name a log shows for its model: the teacher-given name, a Chinese name for Web Search and
+    // Web Fetch (models of the router itself, with no upstream), or the short Model ID.
     function logModelName(id, names) {
       if (names && names[id]) return names[id];
-      const routerNames = { 'vcr-auto': '自動選模', 'web-search': '網路搜尋', 'web-fetch': '網頁讀取' };
+      const routerNames = { 'web-search': '網路搜尋', 'web-fetch': '網頁讀取' };
       if (!id.includes('@')) return routerNames[id] || id;
       return shortModelName(id);
     }

@@ -90,7 +90,7 @@ test("a router model with no upstream gets the router icon and a Chinese name", 
   assert.match(search, /upstream-logo-router/);
   assert.match(search, />網路搜尋</);
   assert.match(logModelTagHtml({ model: "web-fetch" }), />網頁讀取</);
-  assert.match(logModelTagHtml({ model: "vcr-auto" }), />自動選模</);
+  assert.match(logModelTagHtml({ model: "vcr-auto" }), /upstream-logo-router[^]*>vcr-auto</);
   assert.match(logModelTagHtml({ model: "fake-model" }), /upstream-logo-router[^]*>fake-model</);
 });
 
@@ -116,18 +116,19 @@ test("the log table cell shows the tag, then the Auto Tier name and confidence",
 test("the resource type filter lists every type the router sent, with 全部類型 first", () => {
   const { logResourceTypeOptionsHtml } = load();
   const html = logResourceTypeOptionsHtml(
-    [{ key: "text", label: "文字對話" }, { key: "transcript", label: "Transcript" }],
+    [{ key: "text", label: "文字對話" }, { key: "transcript", label: "語音轉寫" }],
     "transcript",
   );
   assert.equal(
     html,
-    '<option value="">全部類型</option><option value="text">文字對話</option><option value="transcript" selected>Transcript</option>',
+    '<option value="">全部類型</option><option value="text">文字對話</option><option value="transcript" selected>語音轉寫</option>',
   );
 });
 
 test("the default and router icons have a style of their own", () => {
   assert.match(portalCss, /\.upstream-logo-unknown \{/);
-  assert.match(portalCss, /\.upstream-logo-router \{[^}]*brand-icon\.svg/);
+  // The router icon is the route V as a mask, monochrome like the other logos (ADR 0045: colour means status).
+  assert.match(portalCss, /\.upstream-logo-router \{ --logo: url\("data:image\/svg\+xml/);
 });
 
 test("both logs and the monitor have a resource type filter", () => {
