@@ -136,12 +136,12 @@ def _student_purpose(request: AuthorizationRequest) -> str:
     return _KEY_PURPOSE if request.gives_key else _IDENTITY_PURPOSE
 
 
-def _google_choice(label: str, kind: str, hint: str = "") -> str:
-    """The one Google button of a Sign-in Page form, after the Invite Code block (VC-249).
+def _google_block(label: str, kind: str, hint: str = "") -> str:
+    """The one Google button of a Sign-in Page form, with its notes (VC-249).
 
-    It is in the same form as the Invite Code, so a typed code goes along with it. It skips the
-    form's checks (``formnovalidate``): the router decides if Google needs the code. It comes after
-    「以暱稱加入」, so Enter in a field still presses 「以暱稱加入」.
+    The caller puts it in the same form as the Invite Code, so a typed code goes along with it.
+    The caller also puts it after 「以暱稱加入」, so Enter in a field still presses 「以暱稱加入」.
+    The button skips the form's checks (``formnovalidate``): the router decides if Google needs the code.
     """
     hint_line = f'\n      <p class="hint">{hint}</p>' if hint else ""
     return f"""
@@ -158,7 +158,7 @@ def _invite_fields(invite_code: str, nickname: str, *, signed_in_as: str | None 
     who is signed in takes the seat first, with no Google and no nickname (``method=current``);
     a nickname makes another student.
     """
-    invite =f"""      <label for="invite_code">邀請碼</label>
+    invite = f"""      <label for="invite_code">邀請碼</label>
       <input id="invite_code" class="code" type="text" name="invite_code" value="{escape(invite_code)}"
         autocomplete="off" autocapitalize="characters" spellcheck="false" required />"""
     nickname_fields = f"""      <label for="nickname">暱稱</label>
@@ -195,7 +195,11 @@ def sign_in_page(
     """
     opened = " open" if (invite_code or nickname or not google) else ""
     google_choice = (
-        _google_choice("以 Google 帳號登入", "primary", "有填邀請碼，就用 Google 帳號加入那堂課；沒填，就只登入。")
+        _google_block(
+            "以 Google 帳號登入",
+            "primary",
+            "老師直接按這個按鈕登入。學生有填邀請碼，就用 Google 帳號加入那堂課；沒填，就只登入。",
+        )
         if google
         else ""
     )
@@ -243,7 +247,7 @@ def authorize_sign_in_page(
     <p class="muted">{client}{escape(_student_purpose(request))}請輸入老師給的邀請碼，再用暱稱加入。</p>
 {_registered_note(request)}{_error(error)}    <form method="post" action="{AUTHORIZE_SIGN_IN_PATH}">
 {pending}
-{_invite_fields(invite_code, nickname, signed_in_as=signed_in_as)}{_google_choice("以 Google 帳號加入", "secondary") if google else ""}
+{_invite_fields(invite_code, nickname, signed_in_as=signed_in_as)}{_google_block("以 Google 帳號加入", "secondary") if google else ""}
     </form>"""
         return _page("加入課堂", body)
     body = f"""    <h1>教師登入</h1>

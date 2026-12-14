@@ -12,8 +12,7 @@ Three modes, set by the place that sent the person:
 - **student mode** and **teacher mode** (``/oauth/signin``, VC-232): the Authorization Page
   sent the person for one pending request, and the request's scope sets the mode. Student
   mode offers the Invite Code, then Nickname Redeem or Google; Google also needs the
-  Invite Code. Teacher mode offers only
-  Google. The page names the OAuth Client and what it gets. Each form carries the id of the
+  Invite Code. Teacher mode offers only Google. The page names the OAuth Client and what it gets. Each form carries the id of the
   pending request, and a post with another id is refused. After the sign-in, the router
   records the new Router Sign-in for that pending request and returns to the Authorization
   Page's resume step. A person who is already signed in (「用其他邀請碼」, VC-233) may also
