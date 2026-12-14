@@ -54,24 +54,24 @@ import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import parse_qsl, unquote_plus, urlencode, urlsplit, urlunsplit
 
-from src.application.use_cases.classroom_sign_in import (
-    LOGIN_METHODS,
-    ClassroomSignIn,
-    ClassroomSignIns,
-    LoginMethod,
-)
 from src.application.use_cases.key_check_use_case import LAST_USED_WRITE_INTERVAL, check_students_classroom_key
 from src.application.use_cases.oauth_clients import OAuthClients, is_loopback_redirect_uri
 from src.application.use_cases.oauth_seals import b64url, derive_key, open_seal, seal
 from src.application.use_cases.portal_use_case import PortalUseCase
+from src.application.use_cases.standing import Standings, StudentStanding
+from src.domain.entities.auth import SIGN_IN_METHODS
 from src.domain.ports.router_repository import RouterRepositoryPort
 from src.infrastructure.auth.oauth_signing import OAuthSigningKey
 from src.infrastructure.config import OAuthClientSettings, RouterSettings
 from src.infrastructure.repositories.router_repository_helpers import parse_dt
 
+
+# How the student signed in: the Router Sign-in's method (ADR 0113). The Student ID Token names it.
+LoginMethod = Literal["nickname", "google"]
+LOGIN_METHODS: frozenset[str] = SIGN_IN_METHODS
 
 # The four scope tokens, one meaning each (ADR 0109).
 SCOPE_OPENID = "openid"
@@ -166,7 +166,7 @@ class AuthorizationRequest:
 
     @property
     def is_student(self) -> bool:
-        """The request takes the person as a student: an Invite Code or a Classroom Sign-in."""
+        """The request takes the person as a student: one of the person's student Standings."""
         return SCOPE_SHAPES[self.scope].joins_as_student
 
     @property
@@ -222,14 +222,6 @@ class _StudentSitting:
 
 
 @dataclass(frozen=True)
-class AuthorizationOutcome:
-    """Where the Authorization Page sends the browser, and the Classroom Sign-in it keeps, if any."""
-
-    url: str
-    sign_in: ClassroomSignIn | None = None
-
-
-@dataclass(frozen=True)
 class PendingAuthorization:
     """An authorization request that waits while the person signs in, and its id.
 
@@ -277,6 +269,10 @@ class AuthorizationRequestError(Exception):
         self.state = state
 
 
+class NoStudentStandingError(ValueError):
+    """「以 … 繼續」 named a sitting in which the user has no student Standing now."""
+
+
 class TeacherOnlyError(PermissionError):
     """The `openid teacher` scope met a Google user who is neither a teacher nor an admin."""
 
@@ -318,7 +314,7 @@ class OAuthUseCase:
         self._pending_key = derive_key(secret, b"vcr-oauth-pending-authorization")
         self._refresh_key = derive_key(secret, b"vcr-oauth-classroom-refresh")
         self._fresh_key = derive_key(secret, b"vcr-oauth-fresh-sign-in")
-        self.sign_ins = ClassroomSignIns(repo, secret, clock)
+        self.standings = Standings(repo, clock)
         self.clients = OAuthClients(settings.oauth, settings.auth.session_secret, clock)
 
     # Discovery
@@ -448,25 +444,36 @@ class OAuthUseCase:
 
     # Authorization Page outcomes
 
-    def continue_with_classroom_sign_in(self, request: AuthorizationRequest, sign_in: ClassroomSignIn) -> str:
-        """The code redirect for a Classroom Sign-in: the same key, no new seat (ADR 0108).
+    def student_choices(self, user_id: int) -> list[StudentStanding]:
+        """The 「以 … 繼續」 buttons of a student request: every student Standing of the user now (ADR 0113).
 
-        The caller takes ``sign_in`` only from ``sign_ins.review`` or from a fresh sign-in, never from a form.
+        A sitting that has not started, or that ended, gives no Standing. A teacher or admin
+        Standing is never one of them.
+        """
+        return self.standings.student_standings(user_id)
+
+    def continue_as_student(
+        self, request: AuthorizationRequest, user_id: int, class_session_id: int, login_method: LoginMethod
+    ) -> str:
+        """The code redirect for 「以 … 繼續」: the same key, no new seat (ADR 0113).
+
+        The caller takes ``user_id`` and ``login_method`` only from the browser's Router Sign-in,
+        never from a form; the form names only the sitting. No student Standing in that sitting
+        raises NoStudentStandingError.
         """
         if not request.is_student:
-            raise ValueError("這個登入只接受 Google 帳號。")
-        return self._code_redirect(request, sign_in.user_id, sign_in.session_id, sign_in.login_method)
+            raise ValueError("這個登入只接受教師。")
+        if self.standings.student_standing(int(user_id), int(class_session_id)) is None:
+            raise NoStudentStandingError("找不到這堂課的座位，請重新選擇或用其他邀請碼加入。")
+        return self._code_redirect(request, user_id, class_session_id, login_method)
 
     def authorize_teacher(self, request: AuthorizationRequest, user_id: int) -> str:
         """The code redirect for ``openid teacher``. A user with no teacher or admin Standing raises TeacherOnlyError."""
-        user = self.repo.get_user(user_id)
-        if user is None or not _may_teach(user):
-            raise TeacherOnlyError(str((user or {}).get("name") or ""))
+        if not self.standings.is_teacher_or_admin(user_id):
+            raise TeacherOnlyError(self.display_name(user_id))
         return self._code_redirect(request, user_id, None, None)
 
-    def finish_fresh_sign_in(
-        self, request: AuthorizationRequest, user_id: int, fresh: FreshSignIn
-    ) -> AuthorizationOutcome:
+    def finish_fresh_sign_in(self, request: AuthorizationRequest, user_id: int, fresh: FreshSignIn) -> str:
         """The result for a person who just signed in on the Sign-in Page for this request (ADR 0113).
 
         The caller checked that ``fresh`` belongs to the pending request, and that the browser's
@@ -474,23 +481,23 @@ class OAuthUseCase:
         that the Sign-in Page took. A teacher request needs a teacher or admin Standing.
         """
         if not request.is_student:
-            return AuthorizationOutcome(url=self.authorize_teacher(request, user_id))
+            return self.authorize_teacher(request, user_id)
         if fresh.class_session_id is None or fresh.login_method is None:
             raise ValueError("請先輸入邀請碼。")
-        sign_in = ClassroomSignIn(
-            user_id=int(user_id), session_id=fresh.class_session_id, login_method=fresh.login_method
-        )
-        return AuthorizationOutcome(url=self.continue_with_classroom_sign_in(request, sign_in), sign_in=sign_in)
+        return self._code_redirect(request, user_id, fresh.class_session_id, fresh.login_method)
 
     def teacher_name(self, user_id: int) -> str | None:
-        """The Display Name of a user who may sign in with ``openid teacher``, else None (ADR 0108).
+        """The Display Name of a user with a teacher or admin Standing, else None (ADR 0113).
 
         The Display Name is the user's name and never the email, as in the teacher's ID token.
         """
-        user = self.repo.get_user(user_id)
-        if user is None or not _may_teach(user):
+        if not self.standings.is_teacher_or_admin(user_id):
             return None
-        return str(user.get("name") or "")
+        return self.display_name(user_id)
+
+    def display_name(self, user_id: int) -> str:
+        """The user's Display Name, never the email."""
+        return str((self.repo.get_user(user_id) or {}).get("name") or "")
 
     def _code_redirect(
         self,

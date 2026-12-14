@@ -14,7 +14,9 @@ Three modes, set by the place that sent the person:
   Google. The page names the OAuth Client and what it gets. Each form carries the id of the
   pending request, and a post with another id is refused. After the sign-in, the router
   records the new Router Sign-in for that pending request and returns to the Authorization
-  Page's resume step.
+  Page's resume step. A person who is already signed in (「用其他邀請碼」, VC-233) may also
+  take the seat as that user, with no Google and no nickname (``method=current``); a
+  nickname student does so only in the own Class.
 
 The Google login keeps its return place in the signed Google state (``RETURN_PLACES``),
 in place of the old ``oauth_client`` cookie. For the Authorization Page, the state also
@@ -30,10 +32,11 @@ from collections.abc import Callable
 from fastapi import APIRouter, Cookie, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from src.application.use_cases.classroom_sign_in import LOGIN_GOOGLE, LOGIN_NICKNAME
 from src.application.use_cases.oauth_use_case import FreshSignIn, OAuthUseCase, PendingAuthorization
 from src.application.use_cases.portal_use_case import PortalUseCase
 from src.application.use_cases.sign_in_use_case import SignedIn, SignInUseCase
+from src.domain.entities.auth import SIGN_IN_GOOGLE as LOGIN_GOOGLE
+from src.domain.entities.auth import SIGN_IN_NICKNAME as LOGIN_NICKNAME
 from src.infrastructure.auth.google_oauth import GoogleOAuthService
 from src.infrastructure.config import RouterSettings
 from src.presentation.fastapi import oauth_pages
@@ -291,14 +294,19 @@ def _add_authorize_modes(
     # Local development: the Portal's development login stands in for Google, as before.
     dev_google = not google.is_configured() and settings.auth.dev_auth_enabled
 
+    def current_sign_in(request: Request):
+        return portal_use_case.authenticate_router_sign_in(current_token(request, public_url) or "")
+
     def page(
         pending: PendingAuthorization,
+        request: Request,
         *,
         error: str | None = None,
         status_code: int = 200,
         invite_code: str = "",
         nickname: str = "",
     ) -> HTMLResponse:
+        context = current_sign_in(request) if pending.request.is_student else None
         content = oauth_pages.authorize_sign_in_page(
             pending.request,
             pending.pending_id,
@@ -306,6 +314,7 @@ def _add_authorize_modes(
             error=error,
             invite_code=invite_code,
             nickname=nickname,
+            signed_in_as=oauth.display_name(context.user_id) if context is not None else None,
         )
         headers = form_page_headers(pending.request, google=google.is_configured())
         return HTMLResponse(content, status_code=status_code, headers=headers)
@@ -323,7 +332,7 @@ def _add_authorize_modes(
         if pending is None:
             return _refusal(_PENDING_GONE)
         notice, invite_code = read_notice(request)
-        response = page(pending, error=notice, status_code=400 if notice else 200, invite_code=invite_code)
+        response = page(pending, request, error=notice, status_code=400 if notice else 200, invite_code=invite_code)
         if notice:
             forget_authorization_cookies(response, NOTICE_COOKIE)
         return response
@@ -350,7 +359,7 @@ def _add_authorize_modes(
                     invite_code, nickname, request_browser_description(request), current_token(request, public_url)
                 )
             except ValueError as exc:
-                return page(pending, error=str(exc), status_code=400, invite_code=invite_code, nickname=nickname)
+                return page(pending, request, error=str(exc), status_code=400, invite_code=invite_code, nickname=nickname)
             assert signed.seat is not None
             fresh = FreshSignIn(
                 pending_id=pending.pending_id,
@@ -359,27 +368,50 @@ def _add_authorize_modes(
                 login_method=LOGIN_NICKNAME,
             )
             return back_to_authorize(fresh, signed.token)
+        if method == "current" and is_student:
+            return seat_for_current_sign_in(request, pending, invite_code)
         if method != "google":
-            return page(pending, error="請選擇加入方式。", status_code=400, invite_code=invite_code, nickname=nickname)
+            return page(pending, request, error="請選擇加入方式。", status_code=400, invite_code=invite_code, nickname=nickname)
         if is_student and not invite_code:
-            return page(pending, error="請先輸入邀請碼，再改用 Google 帳號加入。", status_code=400, nickname=nickname)
+            return page(pending, request, error="請先輸入邀請碼，再改用 Google 帳號加入。", status_code=400, nickname=nickname)
         if google.is_configured():
             return to_google(f"{RETURN_AUTHORIZE}.{pending.pending_id}", invite_code if is_student else None, 303)
         if dev_google:
             return dev_google_sign_in(request, pending, invite_code)
-        return page(pending, error="Google 登入尚未設定。", status_code=503, invite_code=invite_code)
+        return page(pending, request, error="Google 登入尚未設定。", status_code=503, invite_code=invite_code)
+
+    def seat_for_current_sign_in(request: Request, pending: PendingAuthorization, invite_code: str) -> Response:
+        """「以 小明 加入」: the signed-in user takes the seat, with no Google and no nickname (ADR 0113).
+
+        The person acted on this page, which names the client, so the result goes straight back.
+        """
+        context = current_sign_in(request)
+        if context is None:
+            return page(pending, request, error="你目前沒有登入，請用暱稱或 Google 帳號加入。", status_code=401, invite_code=invite_code)
+        try:
+            seat = sign_ins.seat_for_current_sign_in(context, invite_code)
+        except ValueError as exc:
+            return page(pending, request, error=str(exc), status_code=400, invite_code=invite_code)
+        return back_to_authorize(
+            FreshSignIn(
+                pending_id=pending.pending_id,
+                sign_in_id=context.session_id,
+                class_session_id=seat.class_session_id,
+                login_method=LOGIN_NICKNAME if context.sign_in_method == LOGIN_NICKNAME else LOGIN_GOOGLE,
+            )
+        )
 
     def dev_google_sign_in(request: Request, pending: PendingAuthorization, invite_code: str) -> Response:
         """Local development only: the development login's Router Sign-in stands in for Google."""
         context = portal_use_case.authenticate_router_sign_in(current_token(request, public_url) or "")
         if context is None:
-            return page(pending, error="Google 登入沒有完成，請再試一次。", status_code=401, invite_code=invite_code)
+            return page(pending, request, error="Google 登入沒有完成，請再試一次。", status_code=401, invite_code=invite_code)
         seat = None
         if pending.request.is_student:
             try:
                 seat = sign_ins.google_redeem(context.user_id, invite_code)
             except ValueError as exc:
-                return page(pending, error=str(exc), status_code=400, invite_code=invite_code)
+                return page(pending, request, error=str(exc), status_code=400, invite_code=invite_code)
         return back_to_authorize(
             FreshSignIn(
                 pending_id=pending.pending_id,

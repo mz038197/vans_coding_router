@@ -822,7 +822,7 @@ class RouterRepositoryBase(ABC):
         `/v1/*` leaves `last_used_write_interval` unset and writes on every pass. The
         Key Check passes a minute, so a key's `last_used_at` is written at most once
         in that interval (ADR 0077). `now` is the moment the check is made. A check
-        that only looks, such as the Classroom Sign-in review, sets `record_use=False`.
+        that only looks, such as the student Standing (ADR 0113), sets `record_use=False`.
         """
         from src.infrastructure.auth.client_api_key import normalize_api_key
 

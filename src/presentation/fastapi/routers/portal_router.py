@@ -28,9 +28,9 @@ from src.infrastructure.vscode.install_vscode_models_script import (
     render_install_vscode_models_command,
     render_install_vscode_models_script,
 )
-from src.presentation.fastapi.classroom_sign_in_cookie import forget_classroom_sign_ins
 from src.presentation.fastapi.cookie_security import serves_https
 from src.presentation.fastapi.router_sign_in_cookie import (
+    forget_old_classroom_sign_in,
     request_browser_description,
     router_sign_in_cookie_name,
     set_router_sign_in_cookie,
@@ -358,7 +358,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
             samesite="lax",
         )
         response.delete_cookie("session_user_id", path="/")
-        forget_classroom_sign_ins(response, settings.public_url)
+        forget_old_classroom_sign_in(response, settings.public_url)
         if oauth.is_configured():
             # ADR 0111: also sign the shared browser out of Google.
             return {"success": True, "google_logout_url": GOOGLE_LOGOUT_URL}

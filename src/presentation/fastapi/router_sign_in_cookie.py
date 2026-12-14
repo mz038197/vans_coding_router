@@ -47,6 +47,39 @@ def current_token(request: Request, public_url: str) -> str | None:
     return request.cookies.get(router_sign_in_cookie_name(public_url))
 
 
+def forget_router_sign_in_cookie(response: Response, public_url: str) -> None:
+    """Delete the Router Sign-in cookie after a Sign-out."""
+    response.delete_cookie(
+        router_sign_in_cookie_name(public_url),
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=serves_https(public_url),
+    )
+
+
+def old_classroom_sign_in_cookie_name(public_url: str) -> str:
+    """The Classroom Sign-in cookie of ADR 0108. The router never reads it (ADR 0113)."""
+    if serves_https(public_url):
+        return "__Host-vcr_classroom_sign_in"
+    return "vcr_classroom_sign_in"
+
+
+def forget_old_classroom_sign_in(response: Response, public_url: str) -> None:
+    """Delete a Classroom Sign-in cookie from before ADR 0113.
+
+    Source: VC-233 (ADR 0113). Delete this once no browser can still hold the cookie: it
+    lasted until its sitting's end, so a few days after the deploy are enough.
+    """
+    response.delete_cookie(
+        old_classroom_sign_in_cookie_name(public_url),
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=serves_https(public_url),
+    )
+
+
 def set_router_sign_in_cookie(response: Response, token: str, public_url: str) -> None:
     # ADR 0111: no max_age, so the cookie ends when the browser closes.
     response.set_cookie(

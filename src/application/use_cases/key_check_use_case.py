@@ -66,7 +66,7 @@ def check_students_classroom_key(
 ) -> tuple[AuthContext | None, str | None]:
     """The Key Check rule on the student's Classroom API Key for one sitting (ADR 0109).
 
-    The Student Check, the refresh token and the Classroom Sign-in all ask this, so a
+    The Student Check, the refresh token and the student Standing all ask this, so a
     student gets one verdict everywhere. The answer is the Key Check verdict for that key:
     the context when it passes, else None and the cause. A student who never joined the
     sitting, or ids that do not exist, give no stored key, so the cause is `invalid`.

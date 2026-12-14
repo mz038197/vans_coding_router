@@ -6,6 +6,9 @@ form uses, so no page keeps its own copy:
 
 - **Nickname Redeem**: the Invite Code and a Classroom Nickname name the user.
 - **Google redeem**: a Google user takes a seat with the Invite Code.
+- **Seat for the current Router Sign-in** (「用其他邀請碼」): a person who is already signed in
+  takes a seat with no Google and no nickname. A nickname student does so only in the own
+  Class; another Class needs a new nickname, so that student is another user.
 
 Only the Sign-in Page uses them: in Portal mode, and in student mode for an OAuth Client.
 The Authorization Page no longer signs a person in.
@@ -18,6 +21,7 @@ from typing import Any
 
 from src.application.use_cases.portal_use_case import PortalUseCase
 from src.domain.entities.auth import SIGN_IN_GOOGLE, SIGN_IN_NICKNAME, RouterSignInContext
+from src.infrastructure.repositories.router_repository_base import OTHER_CLASS_INVITE_NOTICE
 
 # Redeem refusals the repository raises in English; the pages show them in Traditional Chinese.
 _REDEEM_NOTICES = {
@@ -26,6 +30,10 @@ _REDEEM_NOTICES = {
     "classroom nickname is required": "請輸入暱稱。",
     "classroom nickname is too long": "暱稱最多 64 個字。",
 }
+
+
+# On the Sign-in Page the nickname field is on the same page, so the notice points there.
+OTHER_CLASS_SIGN_IN_NOTICE = "這個邀請碼屬於其他班級。請在下方輸入暱稱，以那個班級的另一位學生加入。"
 
 
 def redeem_notice(exc: Exception) -> str:
@@ -73,6 +81,24 @@ class SignInUseCase:
         except ValueError as exc:
             raise ValueError(redeem_notice(exc)) from None
         return Seat(user_id=int(user_id), class_session_id=int(result["session"]["id"]))
+
+    def seat_for_current_sign_in(self, router_sign_in: RouterSignInContext, invite_code: str) -> Seat:
+        """A seat for the user of the current Router Sign-in, with no new sign-in (ADR 0113).
+
+        A nickname student gets a seat only in the own Class. A refusal raises ValueError with its notice.
+        """
+        if not (invite_code or "").strip():
+            raise ValueError("請輸入邀請碼。")
+        user_id = int(router_sign_in.user_id)
+        try:
+            result = self.portal.redeem(
+                user_id, invite_code, own_class_only=router_sign_in.sign_in_method == SIGN_IN_NICKNAME
+            )
+        except ValueError as exc:
+            if str(exc) == OTHER_CLASS_INVITE_NOTICE:
+                raise ValueError(OTHER_CLASS_SIGN_IN_NOTICE) from None
+            raise ValueError(redeem_notice(exc)) from None
+        return Seat(user_id=user_id, class_session_id=int(result["session"]["id"]))
 
     def sign_in_with_nickname(
         self, invite_code: str, nickname: str, browser_description: str, current_token: str | None

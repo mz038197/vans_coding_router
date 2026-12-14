@@ -122,14 +122,15 @@ class PortalUseCase:
             self.repo.revoke_router_sign_in(current.user_id, current.session_id, "switch_user")
         return self.repo.create_router_sign_in(user_id, browser_description, sign_in_method=sign_in_method)
 
-    def revoke_current_router_sign_in(self, token: str) -> bool:
+    def revoke_current_router_sign_in(self, token: str, reason: str = "user_logout") -> bool:
+        """A Sign-out (ADR 0114): 登出 on the Portal (``user_logout``) or 「不是我」 (``not_me``)."""
         context = self.repo.authenticate_router_sign_in(token)
         if context is None:
             return False
         return self.repo.revoke_router_sign_in(
             context.user_id,
             context.session_id,
-            "user_logout",
+            reason,
         )
 
     def router_sign_ins(
