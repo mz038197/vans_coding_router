@@ -2,7 +2,7 @@
 
 Status: proposed (VC-227, includes VC-203). Builds on ADR 0113. Replaces the "Logout" item of ADR 0108 ("Origin checks stay with each service"). Amends ADR 0109 (the Student Check and Teacher Classes also check the Router Sign-in) and ADR 0111 (Partner Services follow the two-hour limit).
 
-A teacher pressed 登出 on club-booking-board, then 登入 again, and the router at once offered 「以 Vans Tsai 繼續」. club-booking-board cleared only its own cookie. A sign-out on the router also left every website signed in: each kept its own teacher cookie for 12 hours. The router had no logout endpoint, and the Student Check and Teacher Classes did not look at any router sign-in. vans_quizzes_system never asked the router again after the sign-in.
+A teacher pressed 登出 on club-booking-board, then 登入 again, and the router at once offered 「以 Vans Tsai 繼續」. club-booking-board cleared only its own cookie. A sign-out on the router also left every website signed in: each kept its own teacher cookie for 12 hours. The router had no logout endpoint, and the Student Check and Teacher Classes did not look at any router sign-in. So the 60-second checks that club-booking-board, road-test, and vans_quizzes_system (its ADR 0018) already make kept saying yes after a sign-out.
 
 ## The rule
 
@@ -27,7 +27,7 @@ Every website sign-in hangs from one Router Sign-in. When the Router Sign-in end
 2. **Each Partner Service**, in its own PR, in any order:
    - **club-booking-board**: keep `sid`, send it to Teacher Classes, clear the cookie on a refusal, drop `Max-Age`, and send 登出 to the router.
    - **road-test**: the same for the teacher and the student cookies, with the Student Check for students.
-   - **vans_quizzes_system**: get a Service Credential, ask Teacher Classes with `sid` on each teacher request with a 60-second cache, clear the cookie on a refusal, drop `Max-Age`, and send 登出 to the router. This replaces the "no check" part of its ADR 0007.
+   - **vans_quizzes_system**: keep `sid`, send it to Teacher Classes, drop `Max-Age`, and send 登出 to the router. It already asks Teacher Classes on each teacher request with a 60-second cache and clears the cookie on a refusal (its ADR 0018).
    A cookie from before the change has no `sid`. Each Partner Service treats it as signed out, so each person signs in once more.
 3. **The router** makes `sid` required in its own PR, after all three Partner Services ship.
 
@@ -47,7 +47,7 @@ Every website sign-in hangs from one Router Sign-in. When the Router Sign-in end
 - After a sign-out anywhere, every website ends its sign-in within 60 seconds, and the next sign-in on any website goes through Google or the Invite Code again. No website offers 「以 XXX 繼續」 from the old sign-in.
 - A website sign-in lasts at most two hours and ends when the browser closes, for teachers and for students. A road-test student in a sitting longer than two hours signs in again.
 - A website sign-out ends at Google's sign-out page, not on the website.
-- vans_quizzes_system becomes a Partner Service that checks the router, and it calls the router once a minute for each signed-in teacher.
+- The number of calls to the router does not change: club-booking-board, road-test, and vans_quizzes_system already ask once a minute for each signed-in person. Only the question gets `sid`.
 - A forgotten sign-in on a shared computer still stays for up to two hours, and the Google sign-in stays after that (ADR 0111, "The risk that stays").
 - Contracts change: `docs/contracts/id-token/`, `docs/contracts/student-check/`, and `docs/contracts/teacher-classes/` add `sid` and the `signed_out` cause.
 - Glossary: `GLOSSARY.md` (Sign-out, Router Sign-in, Student ID Token, Student Check, Teacher Classes, Partner Service).
