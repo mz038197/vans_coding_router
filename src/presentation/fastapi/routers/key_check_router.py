@@ -38,14 +38,17 @@ BAD_REQUEST_BODY = {
 STUDENT_CHECK_BAD_REQUEST_BODY = {
     "error": {
         "code": "invalid_student_check_body",
-        "message": 'The body must be a JSON object with an integer "student_id" and an integer "class_session_id".',
+        "message": (
+            'The body must be a JSON object with an integer "student_id", an integer "class_session_id", '
+            'and an optional integer "sid".'
+        ),
     }
 }
 
 TEACHER_CLASSES_BAD_REQUEST_BODY = {
     "error": {
         "code": "invalid_teacher_classes_body",
-        "message": 'The body must be a JSON object with an integer "user_id".',
+        "message": 'The body must be a JSON object with an integer "user_id" and an optional integer "sid".',
     }
 }
 
@@ -85,8 +88,23 @@ async def _api_key_from_body(request: Request) -> str | None:
     return api_key if isinstance(api_key, str) else None
 
 
+def _is_integer(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 async def _integers_from_body(request: Request, *fields: str) -> tuple[int, ...] | None:
     """The integer `fields` of the body, or None when the body cannot be read."""
+    found = await _integers_and_sid_from_body(request, *fields)
+    return found[0] if found is not None else None
+
+
+async def _integers_and_sid_from_body(
+    request: Request, *fields: str
+) -> tuple[tuple[int, ...], int | None] | None:
+    """The integer `fields` and the optional integer `sid` of the body (ADR 0114).
+
+    None when the body cannot be read, or when `sid` is present and is not an integer.
+    """
     try:
         body = json.loads(await request.body())
     except (ValueError, UnicodeDecodeError):
@@ -94,9 +112,11 @@ async def _integers_from_body(request: Request, *fields: str) -> tuple[int, ...]
     if not isinstance(body, dict):
         return None
     values = tuple(body.get(field) for field in fields)
-    if any(isinstance(value, bool) or not isinstance(value, int) for value in values):
+    if not all(_is_integer(value) for value in values):
         return None
-    return values
+    if "sid" in body and not _is_integer(body["sid"]):
+        return None
+    return values, body.get("sid")
 
 
 def create_key_check_router(
@@ -138,22 +158,22 @@ def create_key_check_router(
     async def student_check_endpoint(request: Request) -> JSONResponse:
         if (refused := _refuse_counted_call(request)) is not None:
             return refused
-        ids = await _integers_from_body(request, "student_id", "class_session_id")
-        if ids is None:
+        found = await _integers_and_sid_from_body(request, "student_id", "class_session_id")
+        if found is None:
             return JSONResponse(STUDENT_CHECK_BAD_REQUEST_BODY, status_code=400)
-        student_id, class_session_id = ids
-        return JSONResponse(key_check.student_check(student_id, class_session_id))
+        (student_id, class_session_id), sid = found
+        return JSONResponse(key_check.student_check(student_id, class_session_id, sid))
 
     @router.post("/internal/teacher-classes")
     async def teacher_classes_endpoint(request: Request) -> JSONResponse:
         # Not counted by the Key Check rate limit: it names a user id, not a key to guess.
         if _partner_service(request, service_tokens) is None:
             return JSONResponse(UNAUTHORIZED_BODY, status_code=401)
-        ids = await _integers_from_body(request, "user_id")
-        if ids is None:
+        found = await _integers_and_sid_from_body(request, "user_id")
+        if found is None:
             return JSONResponse(TEACHER_CLASSES_BAD_REQUEST_BODY, status_code=400)
-        (user_id,) = ids
-        return JSONResponse(key_check.teacher_classes(user_id))
+        (user_id,), sid = found
+        return JSONResponse(key_check.teacher_classes(user_id, sid))
 
     @router.post("/internal/class-session-status")
     async def class_session_status_endpoint(request: Request) -> JSONResponse:
