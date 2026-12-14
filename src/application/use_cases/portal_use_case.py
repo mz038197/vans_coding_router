@@ -611,8 +611,16 @@ class PortalUseCase:
             raise PermissionError("無效的 Classroom API Key")
         return {"course_catalog_yaml": yaml_text}
 
-    def redeem(self, user_id: int, invite_code: str) -> dict[str, Any]:
-        return _student_redemption(self.repo.redeem_invite(invite_code, user_id))
+    def redeem(self, user_id: int, invite_code: str, *, own_class_only: bool = False) -> dict[str, Any]:
+        """A seat for the user with the Invite Code.
+
+        With ``own_class_only`` (a nickname student, ADR 0113) the sitting must be in the
+        Class of the student's Classroom Nickname. Another Class needs a new nickname,
+        so that student is a different user and signs in on the Sign-in Page.
+        """
+        return _student_redemption(
+            self.repo.redeem_invite(invite_code, user_id, own_class_only=own_class_only)
+        )
 
     def redeem_with_nickname(self, invite_code: str, nickname: str) -> dict[str, Any]:
         cleaned = (nickname or "").strip()

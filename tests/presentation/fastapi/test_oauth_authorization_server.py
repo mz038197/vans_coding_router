@@ -35,6 +35,7 @@ from src.infrastructure.config import (
 from src.infrastructure.repositories.sqlite_router_repository import SqliteRouterRepository
 from src.presentation.fastapi.routers.oauth_router import create_oauth_router
 from src.presentation.fastapi.routers.portal_router import create_portal_router
+from src.presentation.fastapi.routers.sign_in_router import create_sign_in_router
 
 PUBLIC_URL = "http://testserver"
 AGENT_CALLBACK = "https://agent.example/oauth/callback"
@@ -144,6 +145,7 @@ class Harness:
         )
         app = FastAPI()
         app.include_router(create_portal_router(portal, self.settings))
+        app.include_router(create_sign_in_router(portal, self.settings))
         app.include_router(create_oauth_router(oauth, self.settings))
         self.client = TestClient(
             app,
@@ -782,16 +784,18 @@ def test_google_choice_goes_to_google_login_for_the_authorization_page(tmp_path)
     assert session["invite_code"] not in chosen.headers["location"]
     assert login.status_code == 302
     assert login.headers["location"].startswith("https://accounts.google.com/")
-    assert login.cookies.get("oauth_client") == "authorize"
+    # The return place is in the signed Google state, not in a cookie (ADR 0113).
+    assert "oauth_client" not in login.cookies
 
 
 def test_google_callback_failure_returns_to_the_authorization_page(tmp_path):
     h = Harness(tmp_path, google=True)
     _, _, session = h.live_session()
-    _choose_google(h, session["invite_code"])
-    h.client.cookies.set("oauth_client", "authorize")
+    chosen = _choose_google(h, session["invite_code"])
+    login = h.client.get(chosen.headers["location"])
+    state = parse_qs(urlsplit(login.headers["location"]).query)["state"][0]
 
-    callback = h.client.get("/auth/google/callback", params={"error": "access_denied"})
+    callback = h.client.get("/auth/google/callback", params={"error": "access_denied", "state": state})
     page = h.client.get(callback.headers["location"])
 
     assert callback.headers["location"].startswith("/oauth/authorize/resume?login_error=")

@@ -42,6 +42,10 @@ _DEFAULT_SESSION_LENGTH = timedelta(hours=2)
 ROUTER_SIGN_IN_LIFETIME = timedelta(hours=2)
 
 
+# A nickname student's Invite Code card takes only a sitting of the own Class (ADR 0113).
+OTHER_CLASS_INVITE_NOTICE = "這個邀請碼屬於其他班級。要加入那個班級，請到登入頁（/signin）輸入邀請碼和新的暱稱，成為那個班級的另一位學生。"
+
+
 def _router_sign_in_expires_at(created_at: datetime) -> datetime:
     """Return when a Router Sign-in stops. Only created_at counts (ADR 0111)."""
     return created_at + ROUTER_SIGN_IN_LIFETIME
@@ -1582,6 +1586,16 @@ class RouterRepositoryBase(ABC):
         digest = hashlib.sha256(f"{class_id}\0{nickname}".encode("utf-8")).hexdigest()[:32]
         return f"nn.{class_id}.{digest}@nickname.invalid"
 
+    def _has_classroom_nickname(self, conn: Any, class_id: int, user_id: int) -> bool:
+        row = conn.execute(
+            self._sql(
+                "SELECT 1 AS n FROM class_members "
+                "WHERE class_id = ? AND user_id = ? AND classroom_nickname IS NOT NULL"
+            ),
+            (class_id, user_id),
+        ).fetchone()
+        return row is not None
+
     def _nickname_user_id(self, conn: Any, class_id: int, nickname: str) -> int | None:
         row = conn.execute(
             self._sql(
@@ -1630,10 +1644,12 @@ class RouterRepositoryBase(ABC):
                 raise
             return raced
 
-    def redeem_invite(self, invite_code: str, user_id: int) -> dict[str, Any]:
+    def redeem_invite(self, invite_code: str, user_id: int, *, own_class_only: bool = False) -> dict[str, Any]:
         with self._connect() as conn:
             session = self._live_session_by_invite(conn, invite_code)
             session_id = int(session["id"])
+            if own_class_only and not self._has_classroom_nickname(conn, int(session["class_id"]), user_id):
+                raise ValueError(OTHER_CLASS_INVITE_NOTICE)
             seat_limit = self._lock_class_session(conn, session_id)
             self._reject_if_user_inactive(conn, user_id, "此學生已被停用，無法領取")
             self._reject_if_session_seats_full(conn, session_id, user_id, seat_limit)

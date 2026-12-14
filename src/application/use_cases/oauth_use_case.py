@@ -69,6 +69,7 @@ from src.application.use_cases.key_check_use_case import LAST_USED_WRITE_INTERVA
 from src.application.use_cases.oauth_clients import OAuthClients, is_loopback_redirect_uri
 from src.application.use_cases.oauth_seals import b64url, derive_key, open_seal, seal
 from src.application.use_cases.portal_use_case import PortalUseCase
+from src.application.use_cases.sign_in_use_case import SignInUseCase
 from src.domain.ports.router_repository import RouterRepositoryPort
 from src.infrastructure.auth.oauth_signing import OAuthSigningKey
 from src.infrastructure.config import OAuthClientSettings, RouterSettings
@@ -151,14 +152,6 @@ REQUEST_PARAMETERS = (
 
 _PKCE_VALUE = re.compile(r"[A-Za-z0-9\-._~]{43,128}")
 _MAX_STATE_LEN = 2048
-
-# Redeem refusals the repository raises in English; the page shows them in Traditional Chinese.
-_REDEEM_NOTICES = {
-    "invalid invite": "邀請碼無效，請確認後再輸入。",
-    "expired invite": "這堂課已結束，邀請碼無法再使用。",
-    "classroom nickname is required": "請輸入暱稱。",
-    "classroom nickname is too long": "暱稱最多 64 個字。",
-}
 
 
 def _utc_now() -> datetime:
@@ -279,11 +272,6 @@ class TokenRequestError(Exception):
         self.status_code = status_code
 
 
-def redeem_notice(exc: Exception) -> str:
-    message = str(exc)
-    return _REDEEM_NOTICES.get(message, message)
-
-
 class OAuthUseCase:
     def __init__(
         self,
@@ -307,6 +295,7 @@ class OAuthUseCase:
         self._pending_key = derive_key(secret, b"vcr-oauth-pending-authorization")
         self._refresh_key = derive_key(secret, b"vcr-oauth-classroom-refresh")
         self.sign_ins = ClassroomSignIns(repo, secret, clock)
+        self.seats = SignInUseCase(portal)
         self.clients = OAuthClients(settings.oauth, settings.auth.session_secret, clock)
 
     # Discovery
@@ -445,15 +434,10 @@ class OAuthUseCase:
         """
         if not request.is_student:
             raise ValueError("這個登入只接受 Google 帳號。")
-        if not (invite_code or "").strip():
-            raise ValueError("請輸入邀請碼。")
-        try:
-            result = self.portal.redeem_with_nickname(invite_code, nickname)
-        except ValueError as exc:
-            raise ValueError(redeem_notice(exc)) from None
+        seat = self.seats.nickname_redeem(invite_code, nickname)
         sign_in = ClassroomSignIn(
-            user_id=int(self._redeemed_user_id(result)),
-            session_id=int(result["session"]["id"]),
+            user_id=seat.user_id,
+            session_id=seat.class_session_id,
             login_method=LOGIN_NICKNAME,
         )
         return AuthorizationOutcome(url=self.continue_with_classroom_sign_in(request, sign_in), sign_in=sign_in)
@@ -475,14 +459,9 @@ class OAuthUseCase:
         A classroom redeem names the Classroom Sign-in that the browser keeps (ADR 0108).
         """
         if request.is_student:
-            if not (invite_code or "").strip():
-                raise ValueError("請輸入邀請碼。")
-            try:
-                result = self.portal.redeem(user_id, invite_code or "")
-            except ValueError as exc:
-                raise ValueError(redeem_notice(exc)) from None
+            seat = self.seats.google_redeem(user_id, invite_code or "")
             sign_in = ClassroomSignIn(
-                user_id=int(user_id), session_id=int(result["session"]["id"]), login_method=LOGIN_GOOGLE
+                user_id=int(user_id), session_id=seat.class_session_id, login_method=LOGIN_GOOGLE
             )
             return AuthorizationOutcome(url=self.continue_with_classroom_sign_in(request, sign_in), sign_in=sign_in)
         user = self.repo.get_user(user_id)
@@ -499,12 +478,6 @@ class OAuthUseCase:
         if user is None or not _may_teach(user):
             return None
         return str(user.get("name") or "")
-
-    def _redeemed_user_id(self, result: dict[str, Any]) -> int:
-        context = self.repo.verify_api_key_context(result["api_key"])
-        if context is None or context.user_id is None:
-            raise ValueError("無法領取這堂課的 API Key，請稍後再試。")
-        return int(context.user_id)
 
     def _code_redirect(
         self,

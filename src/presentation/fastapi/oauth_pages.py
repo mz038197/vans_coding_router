@@ -74,6 +74,9 @@ button, .button { display: flex; align-items: center; justify-content: center; w
 .error { color: var(--error-fg); background: var(--error-bg); border: 1px solid var(--error-border);
   border-radius: var(--radius); padding: 10px 12px; font-size: 14px; margin: 0 0 16px; }
 .hint { color: var(--text-muted); font-size: 13px; margin: 8px 0 0; }
+details.invite { margin-top: 20px; border-top: 1px solid var(--border); padding-top: 12px; }
+details.invite > summary { cursor: pointer; font-size: 15px; font-weight: 600; padding: 8px 0; }
+details.invite > summary:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 1px; }
 """
 
 
@@ -133,6 +136,29 @@ def _student_purpose(request: AuthorizationRequest) -> str:
     return _KEY_PURPOSE if request.gives_key else _IDENTITY_PURPOSE
 
 
+def _invite_fields(invite_code: str, nickname: str, *, google: bool) -> str:
+    """The Invite Code, then Nickname Redeem or Google: the one copy of this form (ADR 0113).
+
+    The Authorization Page for ``student`` and the Sign-in Page both use it.
+    """
+    google_choice = (
+        """
+      <div class="divider">或</div>
+      <button class="secondary" type="submit" name="method" value="google" formnovalidate>改用 Google 帳號加入</button>
+      <p class="hint">暱稱和 Google 帳號是兩位不同的學生，請每次用同一種方式加入。</p>"""
+        if google
+        else ""
+    )
+    return f"""      <label for="invite_code">邀請碼</label>
+      <input id="invite_code" class="code" type="text" name="invite_code" value="{escape(invite_code)}"
+        autocomplete="off" autocapitalize="characters" spellcheck="false" required />
+      <label for="nickname">暱稱</label>
+      <input id="nickname" type="text" name="nickname" value="{escape(nickname)}" maxlength="64"
+        autocomplete="nickname" spellcheck="false" />
+      <p class="hint">同一堂課用同一個暱稱，就是同一位學生。大小寫不同就是不同的暱稱。</p>
+      <button class="primary" type="submit" name="method" value="nickname">以暱稱加入</button>{google_choice}"""
+
+
 def classroom_page(
     request: AuthorizationRequest,
     *,
@@ -145,19 +171,45 @@ def classroom_page(
     <p class="muted">「{client}」{escape(_student_purpose(request))}請輸入老師給的邀請碼，再用暱稱加入。</p>
 {_registered_note(request)}{_error(error)}    <form method="post" action="/oauth/authorize">
 {_hidden(request)}
-      <label for="invite_code">邀請碼</label>
-      <input id="invite_code" class="code" type="text" name="invite_code" value="{escape(invite_code)}"
-        autocomplete="off" autocapitalize="characters" spellcheck="false" required />
-      <label for="nickname">暱稱</label>
-      <input id="nickname" type="text" name="nickname" value="{escape(nickname)}" maxlength="64"
-        autocomplete="nickname" spellcheck="false" />
-      <p class="hint">同一堂課用同一個暱稱，就是同一位學生。大小寫不同就是不同的暱稱。</p>
-      <button class="primary" type="submit" name="method" value="nickname">以暱稱加入</button>
-      <div class="divider">或</div>
-      <button class="secondary" type="submit" name="method" value="google" formnovalidate>改用 Google 帳號加入</button>
-      <p class="hint">暱稱和 Google 帳號是兩位不同的學生，請每次用同一種方式加入。</p>
+{_invite_fields(invite_code, nickname, google=True)}
     </form>"""
     return _page("加入課堂", body)
+
+
+SIGN_IN_PATH = "/signin"
+
+
+def sign_in_page(
+    *,
+    google: bool,
+    error: str | None = None,
+    invite_code: str = "",
+    nickname: str = "",
+) -> str:
+    """The Sign-in Page in Portal mode (ADR 0113): Google, or 「用邀請碼加入」.
+
+    A Google user signs in with no Invite Code. 「用邀請碼加入」 opens the Invite Code,
+    then Nickname Redeem or Google. The form posts only to the Sign-in Page.
+    """
+    opened = " open" if (invite_code or nickname or not google) else ""
+    google_form = (
+        f"""    <form method="post" action="{SIGN_IN_PATH}">
+      <button class="primary" type="submit" name="method" value="google">以 Google 帳號登入</button>
+    </form>
+    <p class="hint">老師和用 Google 帳號的學生，直接用 Google 帳號登入。</p>
+"""
+        if google
+        else ""
+    )
+    body = f"""    <h1>登入</h1>
+    <p class="muted">登入後回到 VCRouter Portal。</p>
+{_error(error)}{google_form}    <details class="invite"{opened}>
+      <summary>用邀請碼加入</summary>
+      <form method="post" action="{SIGN_IN_PATH}">
+{_invite_fields(invite_code, nickname, google=google)}
+      </form>
+    </details>"""
+    return _page("登入", body)
 
 
 @dataclass(frozen=True)

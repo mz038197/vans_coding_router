@@ -26,7 +26,7 @@ from src.presentation.fastapi.classroom_sign_in_cookie import (
     write_classroom_sign_ins,
 )
 from src.presentation.fastapi.cookie_security import serves_https
-from src.presentation.fastapi.routers.portal_router import router_sign_in_cookie_name
+from src.presentation.fastapi.router_sign_in_cookie import router_sign_in_cookie_name
 
 logger = logging.getLogger(__name__)
 

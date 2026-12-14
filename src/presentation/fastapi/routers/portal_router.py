@@ -1,16 +1,16 @@
 from pathlib import Path
-from urllib.parse import quote
 import logging
 from datetime import UTC, datetime
 from ipaddress import ip_address
 
 from typing import Any
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 from pydantic import BaseModel
 
 from src.application.use_cases.portal_use_case import PortalUseCase
+from src.domain.entities.auth import SIGN_IN_NICKNAME
 from src.domain.errors import ApiKeyExpiredError, ApiKeyNotStartedError, MissingTargetError, QuarantineReleaseCooldownError
 from src.domain.log_resource_type import public_log_resource_types
 from src.infrastructure.auth.client_api_key import normalize_api_key
@@ -30,6 +30,11 @@ from src.infrastructure.vscode.install_vscode_models_script import (
 )
 from src.presentation.fastapi.classroom_sign_in_cookie import forget_classroom_sign_ins
 from src.presentation.fastapi.cookie_security import serves_https
+from src.presentation.fastapi.router_sign_in_cookie import (
+    request_browser_description,
+    router_sign_in_cookie_name,
+    set_router_sign_in_cookie,
+)
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 PORTAL_HTML_PATH = WEB_DIR / "portal.html"
@@ -60,26 +65,6 @@ def _is_loopback_host(host: str | None) -> bool:
         return ip_address(host).is_loopback
     except ValueError:
         return False
-
-
-def _browser_description(user_agent: str) -> str:
-    value = user_agent.lower()
-    browser = (
-        "Edge" if "edg/" in value else
-        "Chrome" if "chrome/" in value else
-        "Firefox" if "firefox/" in value else
-        "Safari" if "safari/" in value else
-        "Browser"
-    )
-    platform = (
-        "Windows" if "windows" in value else
-        "macOS" if "mac os" in value else
-        "Android" if "android" in value else
-        "iOS" if "iphone" in value or "ipad" in value else
-        "Linux" if "linux" in value else
-        "Unknown OS"
-    )
-    return f"{browser} on {platform}"
 
 
 def _webmcp_invocation_channel(request: Request) -> str | None:
@@ -167,17 +152,6 @@ class QuarantineReleaseRequest(BaseModel):
     reason: str | None = None
 
 
-def router_sign_in_cookie_name(public_url: str) -> str:
-    """The Router Sign-in cookie; `__Host-` on HTTPS. It keeps the Portal Session name (ADR 0113)."""
-    if serves_https(public_url):
-        return "__Host-vcr_portal_session"
-    return "vcr_portal_session"
-
-
-# Google login clients whose callback goes somewhere other than the Portal.
-_GOOGLE_LOGIN_CLIENTS = frozenset({"authorize"})
-# The Authorization Page (ADR 0094) picks up after Google login here.
-OAUTH_AUTHORIZE_RESUME_PATH = "/oauth/authorize/resume"
 # /auth/logout is a fetch POST, so the page goes to this URL itself (ADR 0111).
 GOOGLE_LOGOUT_URL = "https://accounts.google.com/Logout"
 
@@ -236,26 +210,10 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         return portal_session_context(request).user_id
 
     def _set_session(response: Response, user_id: int, request: Request) -> None:
-        browser_description = _browser_description(request.headers.get("user-agent") or "")
         token, _ = portal_use_case.sign_in(
-            user_id, browser_description, request.cookies.get(portal_session_cookie)
+            user_id, request_browser_description(request), request.cookies.get(portal_session_cookie)
         )
-        # ADR 0111: no max_age, so the cookie ends when the browser closes.
-        response.set_cookie(
-            portal_session_cookie,
-            token,
-            httponly=True,
-            samesite="lax",
-            secure=secure_cookie,
-            path="/",
-        )
-        response.delete_cookie("session_user_id", path="/")
-
-    def _portal_redirect(error: str | None = None) -> RedirectResponse:
-        target = "/portal"
-        if error:
-            target = f"/portal?login_error={quote(error)}"
-        return RedirectResponse(url=target, status_code=302)
+        set_router_sign_in_cookie(response, token, settings.public_url)
 
     async def _enforce_portal_origin(request: Request) -> None:
         if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
@@ -340,83 +298,6 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
             "public_url": settings.public_url.rstrip("/"),
             "open_registration": portal_use_case.settings.auth.open_registration,
         }
-
-    @router.get("/auth/google/login")
-    async def google_login_start(client: str | None = Query(default=None)):
-        if not oauth.is_configured():
-            raise HTTPException(status_code=503, detail="Google OAuth 尚未設定")
-        state = oauth.create_state()
-        redirect = RedirectResponse(url=oauth.authorize_url(state), status_code=302)
-        redirect.set_cookie(
-            "oauth_state",
-            state,
-            httponly=True,
-            samesite="lax",
-            max_age=600,
-            secure=secure_cookie,
-        )
-        login_client = (client or "").strip().lower()
-        if login_client in _GOOGLE_LOGIN_CLIENTS:
-            redirect.set_cookie(
-                "oauth_client",
-                login_client,
-                httponly=True,
-                samesite="lax",
-                max_age=600,
-                secure=secure_cookie,
-            )
-        else:
-            redirect.delete_cookie("oauth_client")
-        return redirect
-
-    @router.get("/auth/google/callback")
-    async def google_login_callback(
-        request: Request,
-        code: str | None = None,
-        state: str | None = None,
-        error: str | None = None,
-        oauth_state: str | None = Cookie(default=None),
-        oauth_client: str | None = Cookie(default=None),
-    ):
-        for_authorize = (oauth_client or "").strip().lower() == "authorize"
-
-        def failed(message: str) -> RedirectResponse:
-            if not for_authorize:
-                return _portal_redirect(message)
-            redirect = RedirectResponse(
-                url=f"{OAUTH_AUTHORIZE_RESUME_PATH}?login_error={quote(message)}",
-                status_code=302,
-            )
-            redirect.delete_cookie("oauth_client")
-            return redirect
-
-        if error:
-            return failed("Google 登入已取消")
-        if not code or not state or not oauth_state:
-            return failed("Google 登入參數不完整")
-        if state != oauth_state or not oauth.verify_state(state):
-            return failed("Google 登入狀態驗證失敗")
-        try:
-            claims = await oauth.exchange_code(code)
-            user = portal_use_case.google_login(claims.email, claims.name, claims.google_sub)
-        except ValueError as exc:
-            return failed(str(exc))
-        except Exception:
-            logger.exception("Google login callback failed")
-            return failed("Google 登入失敗，請稍後再試")
-
-        if for_authorize:
-            redirect = RedirectResponse(url=OAUTH_AUTHORIZE_RESUME_PATH, status_code=302)
-            redirect.delete_cookie("oauth_state")
-            redirect.delete_cookie("oauth_client")
-            _set_session(redirect, user["id"], request)
-            return redirect
-
-        redirect = _portal_redirect()
-        redirect.delete_cookie("oauth_state")
-        redirect.delete_cookie("oauth_client")
-        _set_session(redirect, user["id"], request)
-        return redirect
 
     @router.post("/auth/google")
     async def google_login_dev(data: GoogleLoginRequest, response: Response, request: Request):
@@ -874,8 +755,16 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         return detail
 
     @router.post("/sessions/redeem")
-    async def redeem(data: RedeemRequest, session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie)):
-        return portal_call(lambda: portal_use_case.redeem(current_user_id(session_user_id), data.invite_code))
+    async def redeem(data: RedeemRequest, request: Request):
+        # The Invite Code card: a nickname student only for a sitting of the own Class (ADR 0113).
+        context = portal_session_context(request)
+        return portal_call(
+            lambda: portal_use_case.redeem(
+                context.user_id,
+                data.invite_code,
+                own_class_only=context.sign_in_method == SIGN_IN_NICKNAME,
+            )
+        )
 
     @router.get("/portal/download/install-vscode-models.ps1")
     async def download_install_vscode_models(

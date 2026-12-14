@@ -60,7 +60,7 @@ test("the expired notice shows when an API call returns 401", () => {
   assert.deepEqual(notice(at("2026-12-14T10:00:00Z"), 401), {
     kind: "expired",
     message: "登入已過期",
-    action: "使用 Google 帳號登入",
+    action: "重新登入",
   });
 });
 
@@ -90,20 +90,13 @@ function loadRender({ oauthEnabled }) {
   return { context, elements };
 }
 
-test("the Google sign-in button returns the user to /portal", () => {
+test("the sign-in button opens the Sign-in Page, which returns to /portal", () => {
   const { context, elements } = loadRender({ oauthEnabled: true });
-  context.renderPortalSessionNotice({ kind: "expired", message: "登入已過期", action: "使用 Google 帳號登入" });
+  context.renderPortalSessionNotice({ kind: "expired", message: "登入已過期", action: "重新登入" });
   assert.equal(elements.portalSessionNotice.hidden, false);
   assert.equal(elements.portalSessionNoticeText.textContent, "登入已過期");
-  assert.equal(elements.portalSessionNoticeAction.textContent, "使用 Google 帳號登入");
-  // Google login always comes back to /portal.
-  assert.equal(elements.portalSessionNoticeAction.href, "/auth/google/login");
-});
-
-test("with no Google login, the button opens /portal to show the dev sign-in", () => {
-  const { context, elements } = loadRender({ oauthEnabled: false });
-  context.renderPortalSessionNotice({ kind: "expiring", message: "登入將在 5 分鐘後過期", action: "重新登入" });
-  assert.equal(elements.portalSessionNoticeAction.href, "/portal");
+  assert.equal(elements.portalSessionNoticeAction.textContent, "重新登入");
+  assert.equal(elements.portalSessionNoticeAction.href, "/signin");
 });
 
 test("no notice hides the notice", () => {
@@ -145,13 +138,13 @@ function loadNoticeFlow({ expiresAt }) {
   return { context, elements };
 }
 
-test("a 401 after sign-in shows 登入已過期 with the Google sign-in button", () => {
+test("a 401 after sign-in shows 登入已過期 with the sign-in button", () => {
   const { context, elements } = loadNoticeFlow({ expiresAt: "2999-01-01T00:00:00Z" });
   context.notePortalApiStatus(401);
   assert.equal(elements.portalSessionNotice.hidden, false);
   assert.equal(elements.portalSessionNoticeText.textContent, "登入已過期");
-  assert.equal(elements.portalSessionNoticeAction.textContent, "使用 Google 帳號登入");
-  assert.equal(elements.portalSessionNoticeAction.href, "/auth/google/login");
+  assert.equal(elements.portalSessionNoticeAction.textContent, "重新登入");
+  assert.equal(elements.portalSessionNoticeAction.href, "/signin");
 });
 
 test("a 401 on a first visit with no sign-in does not show 登入已過期", () => {

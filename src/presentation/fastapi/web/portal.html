@@ -61,13 +61,8 @@
         <div class="login-dither" aria-hidden="true"></div>
         <h1>歡迎回來</h1>
         <p class="login-subtitle">課堂 LLM 路由與 API Key 管理</p>
-        <div id="loginError" class="error hidden"></div>
-        <div id="oauthLogin" class="hidden">
-          <a class="oauth-btn" href="/auth/google/login">
-            <i class="fab fa-google"></i>
-            使用 Google 帳號登入
-          </a>
-        </div>
+        <!-- ADR 0113: one 登入 button; the Sign-in Page holds every sign-in form and returns to /portal. -->
+        <a id="signInButton" class="oauth-btn" href="/signin">登入</a>
         <div id="devLogin" class="hidden">
           <input id="email" placeholder="Gmail" />
           <input id="displayName" placeholder="姓名" />
@@ -100,7 +95,7 @@
     <main class="page-main neural-grid">
       <div id="portalSessionNotice" class="portal-session-notice" role="status" hidden>
         <span id="portalSessionNoticeText"></span>
-        <a id="portalSessionNoticeAction" class="btn-secondary" href="/auth/google/login"></a>
+        <a id="portalSessionNoticeAction" class="btn-secondary" href="/signin"></a>
       </div>
       <section id="deviceSessions" class="glass-card hidden">
         <div class="cell-with-action">
@@ -1227,33 +1222,23 @@
 
     function renderProfileLine(me) {
       const roles = me.roles || [me.role];
+      // A nickname student's email is made up by the router; show only the Classroom Nickname.
+      const email = me.email && !String(me.email).endsWith('@nickname.invalid') ? ` (${escapeHtml(me.email)})` : '';
       return `<span class="profile-line">
-        <span>${escapeHtml(me.name)} (${escapeHtml(me.email)})</span>
+        <span>${escapeHtml(me.name)}${email}</span>
         <span class="tag-row">${renderRoleTags(roles)}</span>
       </span>`;
-    }
-
-    function showLoginError(message) {
-      const box = document.getElementById('loginError');
-      if (!message) {
-        box.classList.add('hidden');
-        box.textContent = '';
-        return;
-      }
-      box.textContent = message;
-      box.classList.remove('hidden');
     }
 
     // ADR 0111: a Portal Session stops two hours after the sign-in. The Portal warns
     // 5 minutes before, and says 「登入已過期」 after a 401.
     let portalSessionExpiresAt = null;
     let lastPortalApiStatus = null;
-    let portalOauthEnabled = false;
 
     function portalSessionNotice(expiresAt, now, lastApiStatus) {
       // The expiring text below says 5 minutes. Change both together.
       const EXPIRING_WINDOW_MS = 5 * 60 * 1000;
-      const expired = {kind: 'expired', message: '登入已過期', action: '使用 Google 帳號登入'};
+      const expired = {kind: 'expired', message: '登入已過期', action: '重新登入'};
       if (lastApiStatus === 401) return expired;
       const end = expiresAt ? new Date(expiresAt).getTime() : NaN;
       if (Number.isNaN(end)) return null;
@@ -1277,8 +1262,8 @@
       document.getElementById('portalSessionNoticeText').textContent = notice.message;
       const action = document.getElementById('portalSessionNoticeAction');
       action.textContent = notice.action;
-      // Google login always comes back to /portal. With no Google login, /portal shows the dev sign-in.
-      action.href = portalOauthEnabled ? '/auth/google/login' : '/portal';
+      // ADR 0113: the Sign-in Page always returns to /portal.
+      action.href = '/signin';
       box.hidden = false;
     }
 
@@ -1395,12 +1380,8 @@
     }
 
     async function initLogin() {
-      const params = new URLSearchParams(location.search);
-      showLoginError(params.get('login_error'));
       const config = await api('/auth/config');
       if (config.public_url) portalPublicUrl = config.public_url;
-      portalOauthEnabled = Boolean(config.oauth_enabled);
-      document.getElementById('oauthLogin').classList.toggle('hidden', !config.oauth_enabled);
       document.getElementById('devLogin').classList.toggle('hidden', config.oauth_enabled);
       document.getElementById('loginHint').classList.toggle('hidden', !config.open_registration);
       if (!document.getElementById('loginShell').classList.contains('hidden')) {

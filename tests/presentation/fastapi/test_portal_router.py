@@ -18,6 +18,7 @@ from src.infrastructure.config import AuthSettings, DatabaseSettings, RouterSett
 from src.infrastructure.repositories.sqlite_router_repository import SqliteRouterRepository
 from src.presentation.fastapi.error_handlers import register_error_handlers
 from src.presentation.fastapi.routers.portal_router import create_portal_router
+from src.presentation.fastapi.routers.sign_in_router import create_sign_in_router
 
 
 def _settings(
@@ -48,9 +49,9 @@ def _client(tmp_path, llm_gateway=None, base_url="http://127.0.0.1", **settings_
     settings = _settings(tmp_path, **settings_kwargs)
     repo = SqliteRouterRepository(settings.database.path, settings)
     app = FastAPI()
-    app.include_router(
-        create_portal_router(PortalUseCase(repo, settings, llm_gateway=llm_gateway), settings)
-    )
+    portal = PortalUseCase(repo, settings, llm_gateway=llm_gateway)
+    app.include_router(create_portal_router(portal, settings))
+    app.include_router(create_sign_in_router(portal, settings))
     return (
         TestClient(
             app,
@@ -87,6 +88,18 @@ def test_google_oauth_state_rejects_tampered_signature():
     )
     state = service.create_state()
     assert not service.verify_state(state + "x")
+
+
+def test_google_oauth_state_names_its_return_place_and_a_changed_one_fails():
+    service = GoogleOAuthService(
+        client_id="client-id",
+        client_secret="client-secret",
+        redirect_uri="http://testserver/auth/google/callback",
+        session_secret="secret",
+    )
+    state = service.create_state("authorize")
+    assert service.state_return(state) == "authorize"
+    assert service.state_return(state.replace(":authorize:", ":portal:")) is None
 
 
 def test_google_oauth_state_rejects_expired_state():
@@ -493,7 +506,9 @@ def test_portal_login_is_a_split_page_with_brand_panel_and_no_top_nav(tmp_path):
     pane = shell[shell.index('id="login"'):]
     assert "<h1>歡迎回來</h1>" in pane
     assert "VCRouter" not in pane and "CRouter" not in pane
-    assert "/auth/google/login" in pane
+    # ADR 0113: one 登入 button opens the Sign-in Page; the Portal has no Google button.
+    assert 'href="/signin"' in pane
+    assert "/auth/google/login" not in pane
     # Only shown when /auth/config says registration is open.
     assert 'id="loginHint" class="login-hint hidden"' in pane
 
@@ -614,7 +629,9 @@ def test_https_portal_uses_host_prefixed_secure_cookie(tmp_path):
     settings = replace(settings, public_url="https://portal.example.com")
     repo = SqliteRouterRepository(settings.database.path, settings)
     app = FastAPI()
-    app.include_router(create_portal_router(PortalUseCase(repo, settings), settings))
+    portal = PortalUseCase(repo, settings)
+    app.include_router(create_portal_router(portal, settings))
+    app.include_router(create_sign_in_router(portal, settings))
     client = TestClient(app, base_url=settings.public_url)
     oauth = GoogleOAuthService(
         client_id="cid",
@@ -655,7 +672,9 @@ def test_google_login_sets_a_portal_session_cookie_that_ends_with_the_browser(tm
     settings = replace(settings, public_url="https://portal.example.com")
     repo = SqliteRouterRepository(settings.database.path, settings)
     app = FastAPI()
-    app.include_router(create_portal_router(PortalUseCase(repo, settings), settings))
+    portal = PortalUseCase(repo, settings)
+    app.include_router(create_portal_router(portal, settings))
+    app.include_router(create_sign_in_router(portal, settings))
     client = TestClient(app, base_url=settings.public_url)
     oauth = GoogleOAuthService(
         client_id="cid",
@@ -763,8 +782,10 @@ def test_google_callback_rejects_invalid_state(tmp_path):
         cookies={"oauth_state": "wrong-state"},
         follow_redirects=False,
     )
-    assert response.status_code == 302
-    assert "login_error=" in response.headers["location"]
+    # The Sign-in Page shows the notice itself; no text goes into the address (ADR 0113).
+    assert response.status_code == 400
+    assert "Google 登入狀態驗證失敗" in response.text
+    assert "vcr_portal_session" not in response.cookies
 
 
 def test_auth_me_rejects_forged_legacy_user_id_cookie(tmp_path):
@@ -2708,7 +2729,9 @@ def test_portal_malformed_body_keeps_fastapi_default_validation_response(tmp_pat
     repo = SqliteRouterRepository(settings.database.path, settings)
     app = FastAPI()
     register_error_handlers(app)
-    app.include_router(create_portal_router(PortalUseCase(repo, settings), settings))
+    portal = PortalUseCase(repo, settings)
+    app.include_router(create_portal_router(portal, settings))
+    app.include_router(create_sign_in_router(portal, settings))
     client = TestClient(app, base_url="http://127.0.0.1", headers={"Origin": "http://testserver"})
 
     response = client.post("/auth/google", json={"name": "Teacher"})

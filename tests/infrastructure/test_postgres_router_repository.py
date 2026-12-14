@@ -655,3 +655,22 @@ def test_postgres_portal_session_from_before_the_sign_in_method_becomes_a_google
     assert context is not None
     assert context.session_id == issued.session_id
     assert context.sign_in_method == "google"
+
+
+def test_postgres_a_nickname_student_redeems_only_a_sitting_of_the_own_class(postgres_repo):
+    repo = postgres_repo
+    teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")
+    klass = repo.create_class(teacher["id"], "302", None)
+    first = repo.create_class_session(klass["id"], teacher["id"], "Week 1")
+    second = repo.create_class_session(klass["id"], teacher["id"], "Week 2")
+    other = repo.create_class_session(repo.create_class(teacher["id"], "305", None)["id"], teacher["id"], "Week 1")
+    student_id = repo.verify_api_key_context(
+        repo.redeem_invite_with_nickname(first["invite_code"], "Ada")["api_key"]
+    ).user_id
+
+    same_class = repo.redeem_invite(second["invite_code"], student_id, own_class_only=True)
+
+    assert repo.verify_api_key_context(same_class["api_key"]).user_id == student_id
+    with pytest.raises(ValueError, match="暱稱"):
+        repo.redeem_invite(other["invite_code"], student_id, own_class_only=True)
+    assert set(repo.seat_session_ids(student_id)) == {first["id"], second["id"]}

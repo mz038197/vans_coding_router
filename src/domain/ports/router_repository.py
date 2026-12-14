@@ -260,7 +260,8 @@ class RouterRepositoryPort(Protocol):
     def is_web_search_enabled(self, session_id: int) -> bool:
         ...
 
-    def redeem_invite(self, invite_code: str, user_id: int) -> dict[str, Any]:
+    def redeem_invite(self, invite_code: str, user_id: int, *, own_class_only: bool = False) -> dict[str, Any]:
+        """A seat for the user. ``own_class_only``: only a sitting of the Class of the user's Classroom Nickname."""
         ...
 
     def redeem_invite_with_nickname(self, invite_code: str, nickname: str) -> dict[str, Any]:
