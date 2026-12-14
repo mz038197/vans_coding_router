@@ -23,6 +23,7 @@ from src.presentation.fastapi.error_handlers import register_error_handlers
 from src.presentation.fastapi.middleware.api_key_middleware import ApiKeyMiddleware
 from src.presentation.fastapi.routers.api_router import create_api_router
 from src.presentation.fastapi.routers.portal_router import create_portal_router
+from src.presentation.fastapi.routers.sign_in_router import create_sign_in_router
 
 
 def _settings(tmp_path, *, google_client_id: str = "", google_client_secret: str = "") -> RouterSettings:
@@ -50,7 +51,9 @@ def _client(tmp_path, **settings_kwargs):
     api_use_case = ApiUseCase(gateway=FakeLLMGateway(), api_key_repo=repo, logger=FakeRequestLogger())
     app.add_middleware(ApiKeyMiddleware, auth_use_case=auth_use_case)
     app.include_router(create_api_router(api_use_case))
-    app.include_router(create_portal_router(PortalUseCase(repo, settings), settings))
+    portal = PortalUseCase(repo, settings)
+    app.include_router(create_portal_router(portal, settings))
+    app.include_router(create_sign_in_router(portal, settings))
     return TestClient(
         app,
         base_url="http://127.0.0.1",
@@ -83,7 +86,7 @@ def _router_only_fields(document) -> set[str]:
 
 
 def _portal_cookie(repo, user_id: int) -> dict[str, str]:
-    token, _ = repo.create_portal_session(user_id, "Test browser")
+    token, _ = repo.create_router_sign_in(user_id, "Test browser")
     return {"vcr_portal_session": token}
 
 

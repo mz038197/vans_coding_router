@@ -13,6 +13,9 @@ from google.oauth2 import id_token
 
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+# The Google sign-out after a router Sign-out on a shared browser (ADR 0111). The Portal's
+# /auth/logout is a fetch POST, so the page goes there itself; GET /oauth/logout redirects there.
+GOOGLE_LOGOUT_URL = "https://accounts.google.com/Logout"
 STATE_MAX_AGE_SECONDS = 600
 
 
@@ -40,37 +43,45 @@ class GoogleOAuthService:
     def is_configured(self) -> bool:
         return bool(self.client_id and self.client_secret)
 
-    def create_state(self) -> str:
+    def create_state(self, return_to: str = "portal") -> str:
+        """A signed, 10-minute state that names where the sign-in returns (ADR 0113).
+
+        ``return_to`` is a key of the caller's fixed list, never an address.
+        """
+        if not return_to or ":" in return_to:
+            raise ValueError("return_to must be a plain key")
         nonce = secrets.token_urlsafe(32)
         ts = str(int(time.time()))
-        payload = f"{nonce}:{ts}"
-        sig = hmac.new(
-            self.session_secret.encode("utf-8"),
-            payload.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
-        return f"{payload}:{sig}"
+        payload = f"{nonce}:{ts}:{return_to}"
+        return f"{payload}:{self._sign(payload)}"
 
     def verify_state(self, state: str) -> bool:
+        return self.state_return(state) is not None
+
+    def state_return(self, state: str) -> str | None:
+        """The return key of a valid state, or None when it is forged, malformed or old."""
         parts = state.split(":")
-        if len(parts) != 3:
-            return False
-        nonce, ts_text, sig = parts
-        if not nonce or not ts_text or not sig:
-            return False
+        if len(parts) != 4:
+            return None
+        nonce, ts_text, return_to, sig = parts
+        if not nonce or not ts_text or not return_to or not sig:
+            return None
         try:
             ts = int(ts_text)
         except ValueError:
-            return False
+            return None
         if time.time() - ts > STATE_MAX_AGE_SECONDS:
-            return False
-        payload = f"{nonce}:{ts_text}"
-        expected = hmac.new(
+            return None
+        if not hmac.compare_digest(self._sign(f"{nonce}:{ts_text}:{return_to}"), sig):
+            return None
+        return return_to
+
+    def _sign(self, payload: str) -> str:
+        return hmac.new(
             self.session_secret.encode("utf-8"),
             payload.encode("utf-8"),
             hashlib.sha256,
         ).hexdigest()
-        return hmac.compare_digest(expected, sig)
 
     def authorize_url(self, state: str) -> str:
         params = {

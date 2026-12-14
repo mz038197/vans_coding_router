@@ -5,7 +5,7 @@ from typing import Any, Protocol, Sequence
 
 from src.domain.auto_tier import TierSelection
 from src.domain.entities.agent_action_audit import AgentActionAudit
-from src.domain.entities.auth import AuthContext, PortalSessionContext
+from src.domain.entities.auth import SIGN_IN_GOOGLE, AuthContext, RouterSignInContext
 from src.domain.session_model_allowlist import (
     MODEL_ALLOWLIST_UNCHANGED,
     SESSION_CHAT_LANGUAGE_MODELS_UNCHANGED,
@@ -45,30 +45,31 @@ class RouterRepositoryPort(Protocol):
     def get_user_by_email(self, email: str) -> dict[str, Any] | None:
         ...
 
-    def create_portal_session(
+    def create_router_sign_in(
         self,
         user_id: int,
         browser_description: str,
         now: datetime | None = None,
-    ) -> tuple[str, PortalSessionContext]:
+        sign_in_method: str = SIGN_IN_GOOGLE,
+    ) -> tuple[str, RouterSignInContext]:
         ...
 
-    def authenticate_portal_session(
+    def authenticate_router_sign_in(
         self,
         token: str,
         now: datetime | None = None,
         refresh_activity: bool = True,
-    ) -> PortalSessionContext | None:
+    ) -> RouterSignInContext | None:
         ...
 
-    def list_portal_sessions(
+    def list_router_sign_ins(
         self,
         user_id: int,
         now: datetime | None = None,
     ) -> list[dict[str, Any]]:
         ...
 
-    def revoke_portal_session(
+    def revoke_router_sign_in(
         self,
         user_id: int,
         session_id: int,
@@ -78,7 +79,7 @@ class RouterRepositoryPort(Protocol):
     ) -> bool:
         ...
 
-    def revoke_other_portal_sessions(
+    def revoke_other_router_sign_ins(
         self,
         user_id: int,
         current_session_id: int,
@@ -87,7 +88,7 @@ class RouterRepositoryPort(Protocol):
     ) -> int:
         ...
 
-    def revoke_all_portal_sessions(
+    def revoke_all_router_sign_ins(
         self,
         user_id: int,
         reason: str,
@@ -96,7 +97,7 @@ class RouterRepositoryPort(Protocol):
     ) -> int:
         ...
 
-    def purge_portal_sessions(
+    def purge_router_sign_ins(
         self,
         now: datetime | None = None,
         retention_days: int = 30,
@@ -144,6 +145,10 @@ class RouterRepositoryPort(Protocol):
 
     def classroom_api_key(self, user_id: int, session_id: int) -> str:
         """The Classroom API Key a redeem of this student into this sitting returns. Writes nothing."""
+        ...
+
+    def seat_session_ids(self, user_id: int) -> list[int]:
+        """The Class Sessions in which the user holds a seat (Standing, ADR 0113)."""
         ...
 
     def get_active_keys(self, user_id: int) -> list[dict[str, Any]]:
@@ -255,7 +260,8 @@ class RouterRepositoryPort(Protocol):
     def is_web_search_enabled(self, session_id: int) -> bool:
         ...
 
-    def redeem_invite(self, invite_code: str, user_id: int) -> dict[str, Any]:
+    def redeem_invite(self, invite_code: str, user_id: int, *, own_class_only: bool = False) -> dict[str, Any]:
+        """A seat for the user. ``own_class_only``: only a sitting of the Class of the user's Classroom Nickname."""
         ...
 
     def redeem_invite_with_nickname(self, invite_code: str, nickname: str) -> dict[str, Any]:

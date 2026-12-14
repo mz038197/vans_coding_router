@@ -21,7 +21,7 @@ async def run_archive_once(
         now=now,
         delete_after_days=delete_after_days,
     )
-    sessions_deleted = await asyncio.to_thread(repo.purge_portal_sessions, now=now)
+    sessions_deleted = await asyncio.to_thread(repo.purge_router_sign_ins, now=now)
     return {
         "archived": archived.get("archived", 0),
         "deleted": purged.get("deleted", 0),

@@ -97,6 +97,7 @@ SHARED_TABLE_COLUMNS: dict[str, frozenset[str]] = {
         "revocation_reason",
         "revoked_at",
         "revoked_by",
+        "sign_in_method",
         "token_hash",
         "user_id",
     }),

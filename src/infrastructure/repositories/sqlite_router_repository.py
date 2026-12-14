@@ -210,6 +210,9 @@ class SqliteRouterRepository(RouterRepositoryBase):
                 );
                 """
             )
+            # VC-230 (ADR 0113): each Portal Session becomes a Router Sign-in; old rows are Google.
+            # Delete after production and the owner's SQLite have both run it.
+            self._ensure_column(conn, "portal_sessions", "sign_in_method", "TEXT NOT NULL DEFAULT 'google'")
 
     def _ensure_column(self, conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
         columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}

@@ -3,9 +3,16 @@ from datetime import UTC, datetime
 import time
 from typing import Any
 
+from src.application.use_cases.standing import Standings
 from src.domain.entities.agent_action_audit import AgentActionAudit
-from src.domain.entities.auth import PortalSessionContext
-from src.domain.errors import ApiKeyExpiredError, ApiKeyNotStartedError, MissingTargetError, QuarantineReleaseCooldownError
+from src.domain.entities.auth import SIGN_IN_GOOGLE, RouterSignInContext
+from src.domain.errors import (
+    ApiKeyExpiredError,
+    ApiKeyNotStartedError,
+    MissingTargetError,
+    QuarantineReleaseCooldownError,
+    RedeemRefusedError,
+)
 from src.domain.ports.router_repository import RouterRepositoryPort
 from src.domain.log_resource_type import endpoints_of_resource_type
 from src.application.upstream_model_catalog import (
@@ -67,6 +74,7 @@ class PortalUseCase:
         catalog_retry_delays_sec: tuple[float, ...] = CATALOG_RETRY_DELAYS_SEC,
     ):
         self.repo = repo
+        self.standings = Standings(repo)
         self._base_settings = base_settings
         self._llm_gateway = llm_gateway
         self._agent_quarantine_release_at: dict[tuple[str, int], float] = {}
@@ -91,73 +99,108 @@ class PortalUseCase:
             raise ValueError("尚未開放註冊")
         return self.repo.upsert_google_user(email=email, name=name, google_sub=google_sub)
 
-    def authenticate_portal_session(
+    def authenticate_router_sign_in(
         self,
         token: str,
         *,
         refresh_activity: bool = True,
-    ) -> PortalSessionContext | None:
-        return self.repo.authenticate_portal_session(
+    ) -> RouterSignInContext | None:
+        return self.repo.authenticate_router_sign_in(
             token,
             refresh_activity=refresh_activity,
         )
 
-    def create_portal_session(
+    def sign_in(
         self,
         user_id: int,
         browser_description: str,
-    ) -> tuple[str, PortalSessionContext]:
-        return self.repo.create_portal_session(user_id, browser_description)
+        current_token: str | None,
+        sign_in_method: str = SIGN_IN_GOOGLE,
+    ) -> tuple[str, RouterSignInContext]:
+        """Make a new Router Sign-in for this browser (ADR 0113).
 
-    def revoke_current_portal_session(self, token: str) -> bool:
-        context = self.repo.authenticate_portal_session(token)
+        One browser holds one user. When the browser already holds a Router Sign-in of
+        another user, that one ends first, with the reason 換人 (`switch_user`). This is a
+        Sign-out (ADR 0114).
+        """
+        current = self.repo.authenticate_router_sign_in(current_token or "", refresh_activity=False)
+        if current is not None and current.user_id != user_id:
+            self.repo.revoke_router_sign_in(current.user_id, current.sign_in_id, "switch_user")
+        return self.repo.create_router_sign_in(user_id, browser_description, sign_in_method=sign_in_method)
+
+    def revoke_current_router_sign_in(self, token: str, reason: str = "user_logout") -> bool:
+        """A Sign-out (ADR 0114): 登出 on the Portal (``user_logout``) or 「不是我」 (``not_me``)."""
+        context = self.repo.authenticate_router_sign_in(token)
         if context is None:
             return False
-        return self.repo.revoke_portal_session(
+        return self.repo.revoke_router_sign_in(
             context.user_id,
-            context.session_id,
-            "user_logout",
+            context.sign_in_id,
+            reason,
         )
 
-    def portal_sessions(
+    def router_sign_ins(
         self,
         user_id: int,
         current_session_id: int,
     ) -> list[dict[str, Any]]:
-        sessions = self.repo.list_portal_sessions(user_id)
+        sessions = self.repo.list_router_sign_ins(user_id)
         return [
             {**session, "current": int(session["id"]) == current_session_id}
             for session in sessions
         ]
 
-    def revoke_portal_session(self, user_id: int, session_id: int) -> None:
-        if not self.repo.revoke_portal_session(
+    def revoke_router_sign_in(self, user_id: int, session_id: int) -> None:
+        if not self.repo.revoke_router_sign_in(
             user_id,
             session_id,
             "user_device_revoke",
         ):
             raise ValueError("找不到登入裝置")
 
-    def revoke_other_portal_sessions(self, user_id: int, current_session_id: int) -> int:
-        return self.repo.revoke_other_portal_sessions(
+    def revoke_other_router_sign_ins(self, user_id: int, current_session_id: int) -> int:
+        return self.repo.revoke_other_router_sign_ins(
             user_id,
             current_session_id,
             "user_revoke_others",
         )
+
+    def my_sittings(self, user_id: int) -> list[dict[str, Any]]:
+        """「我的課堂」: one row for each student Standing of the user (ADR 0113)."""
+        return [
+            {
+                "class_session_id": standing.class_session_id,
+                "class_name": standing.class_name,
+                "session_name": standing.session_name,
+                "display_name": standing.display_name,
+                "expires_at": standing.expires_at,
+            }
+            for standing in self.standings.student_standings(user_id)
+        ]
+
+    def my_sitting_api_key(self, user_id: int, class_session_id: int) -> dict[str, str]:
+        """The Classroom API Key of one sitting, only while the user has that student Standing."""
+        if self.standings.student_standing(user_id, class_session_id) is None:
+            raise MissingTargetError("找不到這堂課")
+        return {"api_key": self.repo.classroom_api_key(user_id, class_session_id)}
 
     def me(self, user_id: int) -> dict[str, Any] | None:
         user = self.repo.get_user(user_id)
         if not user:
             return None
         user["keys"] = self.repo.get_active_keys(user_id)
-        if self._has_role(user, "teacher") or self._has_role(user, "admin"):
+        # ADR 0113: the Portal shows the teacher and admin parts from the Standing, not from `roles`.
+        standing = {
+            "admin": self.standings.is_admin(user_id),
+            "teacher": self.standings.is_teacher(user_id),
+        }
+        user["standing"] = standing
+        if standing["admin"] or standing["teacher"]:
             user["classes"] = self.repo.list_classes(teacher_id=user_id)
         return user
 
     def teacher_key(self, user_id: int) -> dict[str, str]:
-        user = self.repo.get_user(user_id)
-        if not user or not (self._has_role(user, "teacher") or self._has_role(user, "admin")):
-            raise PermissionError("teacher only")
+        self._assert_teacher(user_id)
         return {"api_key": self.repo.issue_long_lived_key(user_id)}
 
     async def upstream_pools(self, user_id: int) -> dict[str, Any]:
@@ -575,15 +618,23 @@ class PortalUseCase:
             raise PermissionError("無效的 Classroom API Key")
         return {"course_catalog_yaml": yaml_text}
 
-    def redeem(self, user_id: int, invite_code: str) -> dict[str, Any]:
-        return _student_redemption(self.repo.redeem_invite(invite_code, user_id))
+    def redeem(self, user_id: int, invite_code: str, *, own_class_only: bool = False) -> dict[str, Any]:
+        """A seat for the user with the Invite Code.
+
+        With ``own_class_only`` (a nickname student, ADR 0113) the sitting must be in the
+        Class of the student's Classroom Nickname. Another Class needs a new nickname,
+        so that student is a different user and signs in on the Sign-in Page.
+        """
+        return _student_redemption(
+            self.repo.redeem_invite(invite_code, user_id, own_class_only=own_class_only)
+        )
 
     def redeem_with_nickname(self, invite_code: str, nickname: str) -> dict[str, Any]:
         cleaned = (nickname or "").strip()
         if not cleaned:
-            raise ValueError("classroom nickname is required")
+            raise RedeemRefusedError(RedeemRefusedError.NICKNAME_REQUIRED, "classroom nickname is required")
         if len(cleaned) > _NICKNAME_MAX_LEN:
-            raise ValueError("classroom nickname is too long")
+            raise RedeemRefusedError(RedeemRefusedError.NICKNAME_TOO_LONG, "classroom nickname is too long")
         return _student_redemption(self.repo.redeem_invite_with_nickname(invite_code, cleaned))
 
     def router_model_template(self, user_id: int) -> list[dict[str, Any]]:
@@ -837,13 +888,12 @@ class PortalUseCase:
         return self.repo.delete_prompt_logs_for_users(ids)
 
     def _assert_teacher(self, user_id: int) -> None:
-        user = self.repo.get_user(user_id)
-        if not user or not (self._has_role(user, "teacher") or self._has_role(user, "admin")):
+        """A teacher or admin Standing, from the role table at each use (ADR 0113)."""
+        if not self.standings.is_teacher_or_admin(user_id):
             raise PermissionError("teacher only")
 
     def _assert_admin(self, user_id: int) -> None:
-        user = self.repo.get_user(user_id)
-        if not user or not self._has_role(user, "admin"):
+        if not self.standings.is_admin(user_id):
             raise PermissionError("admin only")
 
     def _assert_class_owner(self, teacher_id: int, class_id: int) -> None:
@@ -855,18 +905,12 @@ class PortalUseCase:
             raise PermissionError("class not owned by teacher")
 
     def _assert_class_owner_or_admin(self, user_id: int, class_id: int) -> None:
-        user = self.repo.get_user(user_id)
-        if not user:
-            raise PermissionError("teacher only")
-        if self._has_role(user, "admin"):
+        if self.standings.is_admin(user_id):
             klass = self.repo.get_class(class_id)
             if not klass:
                 raise MissingTargetError("找不到課程")
             return
         self._assert_class_owner(user_id, class_id)
-
-    def _has_role(self, user: dict[str, Any], role: str) -> bool:
-        return role in set(user.get("roles") or [user.get("role")])
 
 
 def _student_redemption(result: dict[str, Any]) -> dict[str, Any]:

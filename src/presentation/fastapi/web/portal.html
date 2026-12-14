@@ -61,13 +61,8 @@
         <div class="login-dither" aria-hidden="true"></div>
         <h1>歡迎回來</h1>
         <p class="login-subtitle">課堂 LLM 路由與 API Key 管理</p>
-        <div id="loginError" class="error hidden"></div>
-        <div id="oauthLogin" class="hidden">
-          <a class="oauth-btn" href="/auth/google/login">
-            <i class="fab fa-google"></i>
-            使用 Google 帳號登入
-          </a>
-        </div>
+        <!-- ADR 0113: one 登入 button; the Sign-in Page holds every sign-in form and returns to /portal. -->
+        <a id="signInButton" class="oauth-btn" href="/signin">登入</a>
         <div id="devLogin" class="hidden">
           <input id="email" placeholder="Gmail" />
           <input id="displayName" placeholder="姓名" />
@@ -100,7 +95,7 @@
     <main class="page-main neural-grid">
       <div id="portalSessionNotice" class="portal-session-notice" role="status" hidden>
         <span id="portalSessionNoticeText"></span>
-        <a id="portalSessionNoticeAction" class="btn-secondary" href="/auth/google/login"></a>
+        <a id="portalSessionNoticeAction" class="btn-secondary" href="/signin"></a>
       </div>
       <section id="deviceSessions" class="glass-card hidden">
         <div class="cell-with-action">
@@ -145,10 +140,13 @@
             <p class="hint">若遺失 API Key，可再次輸入同一邀請碼取回（課堂未過期前）。</p>
             <input id="invite" placeholder="輸入老師提供的邀請碼" />
             <button onclick="redeem()">領取 API Key</button>
+            <p id="redeemNotice" class="hint hidden" role="alert"><span id="redeemNoticeText"></span> <a id="redeemNoticeSignIn" href="/signin">到登入頁用邀請碼加入</a></p>
             <div id="redeemResultWrap" class="hidden">
               <pre id="redeemResult" class="key-display"></pre>
               <button class="btn-secondary" id="copyRedeemKeyBtn" onclick="copyText(this, lastRedeemedKey)">複製 API Key</button>
             </div>
+            <h3>我的課堂</h3>
+            <div id="mySittings" class="table-wrap"></div>
             <h3>VS Code 一鍵設定</h3>
             <p id="vscodeInstallHint" class="hint"></p>
             <div id="vscodeInstallPrimary" class="vscode-install-primary"></div>
@@ -1172,6 +1170,47 @@
       document.getElementById('keys').innerHTML = renderActiveKeysTable(items);
     }
 
+    // ADR 0113: one row for each student Standing. The key comes back only on a click.
+    function renderMySittings(items) {
+      if (!items || !items.length) return '<p class="hint">目前沒有進行中的課堂</p>';
+      return `<table>
+        <tr><th>課程</th><th>課堂</th><th>名稱</th><th>到期</th><th></th></tr>
+        ${items.map(item => `<tr>
+            <td>${escapeHtml(item.class_name)}</td>
+            <td>${escapeHtml(item.session_name)}</td>
+            <td>${escapeHtml(item.display_name)}</td>
+            <td>${escapeHtml(formatLocalDateTime(item.expires_at))}</td>
+            <td><button type="button" class="btn-secondary" onclick="revealSittingKey(${Number(item.class_session_id)})">取回 API Key</button></td>
+          </tr>`).join('')}
+      </table>`;
+    }
+
+    async function loadMySittings() {
+      const box = document.getElementById('mySittings');
+      if (!box) return;
+      try {
+        const payload = await api('/me/sittings');
+        box.innerHTML = renderMySittings(payload.items || []);
+      } catch (_) {
+        box.innerHTML = '<p class="hint">無法載入我的課堂</p>';
+      }
+    }
+
+    async function revealSittingKey(classSessionId) {
+      const data = await api(`/me/sittings/${encodeURIComponent(classSessionId)}/api-key`, {method: 'POST'});
+      lastRedeemedKey = data.api_key;
+      document.getElementById('redeemResult').textContent =
+        `API Key: ${data.api_key}\nOPENAI_BASE_URL=${portalPublicUrl}/v1`;
+      document.getElementById('redeemResultWrap').classList.remove('hidden');
+    }
+
+    // ADR 0113: the teacher parts follow the Standing from /auth/me, never the roles.
+    function portalStanding(me) {
+      const standing = (me && me.standing) || {};
+      const admin = Boolean(standing.admin);
+      return { teacher: admin || Boolean(standing.teacher), admin };
+    }
+
     function renderTeacherKeyMeta(keys) {
       const longLived = (keys || []).filter(k => !k.session_id);
       const box = document.getElementById('teacherKeyMeta');
@@ -1184,33 +1223,23 @@
 
     function renderProfileLine(me) {
       const roles = me.roles || [me.role];
+      // A nickname student's email is made up by the router; show only the Classroom Nickname.
+      const email = me.email && !String(me.email).endsWith('@nickname.invalid') ? ` (${escapeHtml(me.email)})` : '';
       return `<span class="profile-line">
-        <span>${escapeHtml(me.name)} (${escapeHtml(me.email)})</span>
+        <span>${escapeHtml(me.name)}${email}</span>
         <span class="tag-row">${renderRoleTags(roles)}</span>
       </span>`;
-    }
-
-    function showLoginError(message) {
-      const box = document.getElementById('loginError');
-      if (!message) {
-        box.classList.add('hidden');
-        box.textContent = '';
-        return;
-      }
-      box.textContent = message;
-      box.classList.remove('hidden');
     }
 
     // ADR 0111: a Portal Session stops two hours after the sign-in. The Portal warns
     // 5 minutes before, and says 「登入已過期」 after a 401.
     let portalSessionExpiresAt = null;
     let lastPortalApiStatus = null;
-    let portalOauthEnabled = false;
 
     function portalSessionNotice(expiresAt, now, lastApiStatus) {
       // The expiring text below says 5 minutes. Change both together.
       const EXPIRING_WINDOW_MS = 5 * 60 * 1000;
-      const expired = {kind: 'expired', message: '登入已過期', action: '使用 Google 帳號登入'};
+      const expired = {kind: 'expired', message: '登入已過期', action: '重新登入'};
       if (lastApiStatus === 401) return expired;
       const end = expiresAt ? new Date(expiresAt).getTime() : NaN;
       if (Number.isNaN(end)) return null;
@@ -1234,8 +1263,8 @@
       document.getElementById('portalSessionNoticeText').textContent = notice.message;
       const action = document.getElementById('portalSessionNoticeAction');
       action.textContent = notice.action;
-      // Google login always comes back to /portal. With no Google login, /portal shows the dev sign-in.
-      action.href = portalOauthEnabled ? '/auth/google/login' : '/portal';
+      // ADR 0113: the Sign-in Page always returns to /portal.
+      action.href = '/signin';
       box.hidden = false;
     }
 
@@ -1352,12 +1381,8 @@
     }
 
     async function initLogin() {
-      const params = new URLSearchParams(location.search);
-      showLoginError(params.get('login_error'));
       const config = await api('/auth/config');
       if (config.public_url) portalPublicUrl = config.public_url;
-      portalOauthEnabled = Boolean(config.oauth_enabled);
-      document.getElementById('oauthLogin').classList.toggle('hidden', !config.oauth_enabled);
       document.getElementById('devLogin').classList.toggle('hidden', config.oauth_enabled);
       document.getElementById('loginHint').classList.toggle('hidden', !config.open_registration);
       if (!document.getElementById('loginShell').classList.contains('hidden')) {
@@ -1440,7 +1465,8 @@
         document.getElementById('inviteTab').classList.toggle('hidden', !showInvite);
         return;
       }
-      card.classList.toggle('hidden', devicesOpen || !currentRoles.includes('student'));
+      // ADR 0113: every Router Sign-in sees the student page; the role table's student gives nothing.
+      card.classList.toggle('hidden', devicesOpen);
     }
 
     function setTeacherMenuOpen(open) {
@@ -1940,13 +1966,15 @@
       showAppShell();
       document.getElementById('navWho').innerHTML = renderProfileLine(me);
       renderActiveKeysSection(me.keys || []);
-      const teacherOn = currentRoles.includes('teacher') || currentRoles.includes('admin');
+      loadMySittings();
+      const standing = portalStanding(me);
+      const teacherOn = standing.teacher;
       document.getElementById('teacher').classList.toggle('hidden', !teacherOn);
       document.getElementById('appShell').classList.toggle('has-teacher-menu', teacherOn);
       placeClassroomInviteCard(teacherOn);
       setTeacherMenuOpen(false);
       if (teacherOn) {
-        document.getElementById('adminBtn').classList.toggle('hidden', !currentRoles.includes('admin'));
+        document.getElementById('adminBtn').classList.toggle('hidden', !standing.admin);
         teacherClasses = me.classes || [];
         renderTeacherKeyMeta(me.keys || []);
         syncCourseSelect();
@@ -2362,7 +2390,17 @@
     }
 
     async function redeem() {
-      const data = await api('/sessions/redeem', {method:'POST', body: JSON.stringify({invite_code: document.getElementById('invite').value})});
+      const notice = document.getElementById('redeemNotice');
+      notice.classList.add('hidden');
+      let data;
+      try {
+        data = await api('/sessions/redeem', {method:'POST', body: JSON.stringify({invite_code: document.getElementById('invite').value})});
+      } catch (err) {
+        // ADR 0113: a nickname student joins another Class on the Sign-in Page, so the notice links there.
+        document.getElementById('redeemNoticeText').textContent = err.message || String(err);
+        notice.classList.remove('hidden');
+        return;
+      }
       lastRedeemedKey = data.api_key;
       document.getElementById('redeemResult').textContent =
         `API Key: ${data.api_key}\nOPENAI_BASE_URL=${portalPublicUrl}/v1\n課程: ${data.session.class_name}\n課堂: ${sessionDisplayName(data.session)}\n到期: ${formatLocalDateTime(data.session.expires_at)}`;

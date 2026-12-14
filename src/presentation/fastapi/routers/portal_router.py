@@ -1,20 +1,20 @@
 from pathlib import Path
-from urllib.parse import quote
 import logging
 from datetime import UTC, datetime
 from ipaddress import ip_address
 
 from typing import Any
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 from pydantic import BaseModel
 
 from src.application.use_cases.portal_use_case import PortalUseCase
+from src.domain.entities.auth import SIGN_IN_NICKNAME
 from src.domain.errors import ApiKeyExpiredError, ApiKeyNotStartedError, MissingTargetError, QuarantineReleaseCooldownError
 from src.domain.log_resource_type import public_log_resource_types
 from src.infrastructure.auth.client_api_key import normalize_api_key
-from src.infrastructure.auth.google_oauth import GoogleOAuthService
+from src.infrastructure.auth.google_oauth import GOOGLE_LOGOUT_URL, GoogleOAuthService
 from src.infrastructure.config import RouterSettings
 from src.domain.decision_model import DECISION_MODEL_UNCHANGED
 from src.domain.classroom_model_choice import CLASSROOM_MODEL_CHOICE_UNCHANGED
@@ -28,8 +28,13 @@ from src.infrastructure.vscode.install_vscode_models_script import (
     render_install_vscode_models_command,
     render_install_vscode_models_script,
 )
-from src.presentation.fastapi.classroom_sign_in_cookie import forget_classroom_sign_ins
 from src.presentation.fastapi.cookie_security import serves_https
+from src.presentation.fastapi.router_sign_in_cookie import (
+    forget_old_classroom_sign_in,
+    request_browser_description,
+    router_sign_in_cookie_name,
+    set_router_sign_in_cookie,
+)
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 PORTAL_HTML_PATH = WEB_DIR / "portal.html"
@@ -51,7 +56,7 @@ def _classroom_api_key(request: Request) -> str:
     return normalize_api_key(request.headers.get("X-API-Key")) or ""
 
 
-def _is_loopback_host(host: str | None) -> bool:
+def is_loopback_host(host: str | None) -> bool:
     if not host:
         return False
     if host.lower() == "localhost":
@@ -60,26 +65,6 @@ def _is_loopback_host(host: str | None) -> bool:
         return ip_address(host).is_loopback
     except ValueError:
         return False
-
-
-def _browser_description(user_agent: str) -> str:
-    value = user_agent.lower()
-    browser = (
-        "Edge" if "edg/" in value else
-        "Chrome" if "chrome/" in value else
-        "Firefox" if "firefox/" in value else
-        "Safari" if "safari/" in value else
-        "Browser"
-    )
-    platform = (
-        "Windows" if "windows" in value else
-        "macOS" if "mac os" in value else
-        "Android" if "android" in value else
-        "iOS" if "iphone" in value or "ipad" in value else
-        "Linux" if "linux" in value else
-        "Unknown OS"
-    )
-    return f"{browser} on {platform}"
 
 
 def _webmcp_invocation_channel(request: Request) -> str | None:
@@ -167,21 +152,6 @@ class QuarantineReleaseRequest(BaseModel):
     reason: str | None = None
 
 
-def portal_session_cookie_name(public_url: str) -> str:
-    """The Portal Session cookie; `__Host-` on HTTPS."""
-    if serves_https(public_url):
-        return "__Host-vcr_portal_session"
-    return "vcr_portal_session"
-
-
-# Google login clients whose callback goes somewhere other than the Portal.
-_GOOGLE_LOGIN_CLIENTS = frozenset({"authorize"})
-# The Authorization Page (ADR 0094) picks up after Google login here.
-OAUTH_AUTHORIZE_RESUME_PATH = "/oauth/authorize/resume"
-# /auth/logout is a fetch POST, so the page goes to this URL itself (ADR 0111).
-GOOGLE_LOGOUT_URL = "https://accounts.google.com/Logout"
-
-
 def _iso_utc(moment: datetime) -> str:
     """ISO 8601 in UTC with a `Z` suffix, e.g. 2026-12-14T10:00:00Z."""
     return moment.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -196,7 +166,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         session_secret=settings.auth.session_secret,
     )
     secure_cookie = serves_https(settings.public_url)
-    portal_session_cookie = portal_session_cookie_name(settings.public_url)
+    sign_in_cookie = router_sign_in_cookie_name(settings.public_url)
 
     def portal_call(fn):
         try:
@@ -217,43 +187,26 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
             logger.exception("Portal request failed")
             raise HTTPException(status_code=500, detail="伺服器錯誤，請稍後再試") from None
 
-    def current_user_id(portal_session_token: str | None) -> int:
-        if not portal_session_token:
+    def current_user_id(sign_in_token: str | None) -> int:
+        if not sign_in_token:
             raise HTTPException(status_code=401, detail="尚未登入")
-        context = portal_use_case.authenticate_portal_session(portal_session_token)
+        context = portal_use_case.authenticate_router_sign_in(sign_in_token)
         if context is None:
             raise HTTPException(status_code=401, detail="尚未登入")
         return context.user_id
 
-    def portal_session_context(request: Request):
-        token = request.cookies.get(portal_session_cookie, "")
-        context = portal_use_case.authenticate_portal_session(token)
+    def router_sign_in_context(request: Request):
+        token = request.cookies.get(sign_in_cookie, "")
+        context = portal_use_case.authenticate_router_sign_in(token)
         if context is None:
             raise HTTPException(status_code=401, detail="尚未登入")
         return context
 
-    def portal_session_user_id(request: Request) -> int:
-        return portal_session_context(request).user_id
-
     def _set_session(response: Response, user_id: int, request: Request) -> None:
-        browser_description = _browser_description(request.headers.get("user-agent") or "")
-        token, _ = portal_use_case.create_portal_session(user_id, browser_description)
-        # ADR 0111: no max_age, so the cookie ends when the browser closes.
-        response.set_cookie(
-            portal_session_cookie,
-            token,
-            httponly=True,
-            samesite="lax",
-            secure=secure_cookie,
-            path="/",
+        token, _ = portal_use_case.sign_in(
+            user_id, request_browser_description(request), request.cookies.get(sign_in_cookie)
         )
-        response.delete_cookie("session_user_id", path="/")
-
-    def _portal_redirect(error: str | None = None) -> RedirectResponse:
-        target = "/portal"
-        if error:
-            target = f"/portal?login_error={quote(error)}"
-        return RedirectResponse(url=target, status_code=302)
+        set_router_sign_in_cookie(response, token, settings.public_url)
 
     async def _enforce_portal_origin(request: Request) -> None:
         if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
@@ -266,6 +219,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
             or path.startswith("/portal/teacher")
             or path.startswith("/teacher/")
             or path == "/sessions/redeem"
+            or path.startswith("/me/")
             or path.startswith("/admin/")
         )
         if not protected:
@@ -338,90 +292,13 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
             "open_registration": portal_use_case.settings.auth.open_registration,
         }
 
-    @router.get("/auth/google/login")
-    async def google_login_start(client: str | None = Query(default=None)):
-        if not oauth.is_configured():
-            raise HTTPException(status_code=503, detail="Google OAuth 尚未設定")
-        state = oauth.create_state()
-        redirect = RedirectResponse(url=oauth.authorize_url(state), status_code=302)
-        redirect.set_cookie(
-            "oauth_state",
-            state,
-            httponly=True,
-            samesite="lax",
-            max_age=600,
-            secure=secure_cookie,
-        )
-        login_client = (client or "").strip().lower()
-        if login_client in _GOOGLE_LOGIN_CLIENTS:
-            redirect.set_cookie(
-                "oauth_client",
-                login_client,
-                httponly=True,
-                samesite="lax",
-                max_age=600,
-                secure=secure_cookie,
-            )
-        else:
-            redirect.delete_cookie("oauth_client")
-        return redirect
-
-    @router.get("/auth/google/callback")
-    async def google_login_callback(
-        request: Request,
-        code: str | None = None,
-        state: str | None = None,
-        error: str | None = None,
-        oauth_state: str | None = Cookie(default=None),
-        oauth_client: str | None = Cookie(default=None),
-    ):
-        for_authorize = (oauth_client or "").strip().lower() == "authorize"
-
-        def failed(message: str) -> RedirectResponse:
-            if not for_authorize:
-                return _portal_redirect(message)
-            redirect = RedirectResponse(
-                url=f"{OAUTH_AUTHORIZE_RESUME_PATH}?login_error={quote(message)}",
-                status_code=302,
-            )
-            redirect.delete_cookie("oauth_client")
-            return redirect
-
-        if error:
-            return failed("Google 登入已取消")
-        if not code or not state or not oauth_state:
-            return failed("Google 登入參數不完整")
-        if state != oauth_state or not oauth.verify_state(state):
-            return failed("Google 登入狀態驗證失敗")
-        try:
-            claims = await oauth.exchange_code(code)
-            user = portal_use_case.google_login(claims.email, claims.name, claims.google_sub)
-        except ValueError as exc:
-            return failed(str(exc))
-        except Exception:
-            logger.exception("Google login callback failed")
-            return failed("Google 登入失敗，請稍後再試")
-
-        if for_authorize:
-            redirect = RedirectResponse(url=OAUTH_AUTHORIZE_RESUME_PATH, status_code=302)
-            redirect.delete_cookie("oauth_state")
-            redirect.delete_cookie("oauth_client")
-            _set_session(redirect, user["id"], request)
-            return redirect
-
-        redirect = _portal_redirect()
-        redirect.delete_cookie("oauth_state")
-        redirect.delete_cookie("oauth_client")
-        _set_session(redirect, user["id"], request)
-        return redirect
-
     @router.post("/auth/google")
     async def google_login_dev(data: GoogleLoginRequest, response: Response, request: Request):
         if oauth.is_configured():
             raise HTTPException(status_code=403, detail="請使用 Google OAuth 登入")
         if not settings.auth.dev_auth_enabled:
             raise HTTPException(status_code=403, detail="開發登入未啟用")
-        if not _is_loopback_host(request.url.hostname):
+        if not is_loopback_host(request.url.hostname):
             raise HTTPException(status_code=403, detail="開發登入僅限本機")
         user = portal_use_case.google_login(data.email, data.name, data.google_sub)
         _set_session(response, user["id"], request)
@@ -438,10 +315,10 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         )
 
     def _optional_portal_user_id(request: Request) -> int | None:
-        token = request.cookies.get(portal_session_cookie, "")
+        token = request.cookies.get(sign_in_cookie, "")
         if not token:
             return None
-        context = portal_use_case.authenticate_portal_session(token)
+        context = portal_use_case.authenticate_router_sign_in(token)
         return context.user_id if context is not None else None
 
     @router.get("/extension/course-catalog")
@@ -453,7 +330,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
 
     @router.get("/auth/me")
     async def me(request: Request):
-        context = portal_session_context(request)
+        context = router_sign_in_context(request)
         user = portal_use_case.me(context.user_id)
         if not user:
             raise HTTPException(status_code=404, detail="找不到使用者")
@@ -463,59 +340,59 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
 
     @router.post("/auth/logout")
     async def logout(request: Request, response: Response):
-        token = request.cookies.get(portal_session_cookie, "")
+        token = request.cookies.get(sign_in_cookie, "")
         if token:
-            portal_use_case.revoke_current_portal_session(token)
+            portal_use_case.revoke_current_router_sign_in(token)
         response.delete_cookie(
-            portal_session_cookie,
+            sign_in_cookie,
             path="/",
             secure=secure_cookie,
             httponly=True,
             samesite="lax",
         )
         response.delete_cookie("session_user_id", path="/")
-        forget_classroom_sign_ins(response, settings.public_url)
+        forget_old_classroom_sign_in(response, settings.public_url)
         if oauth.is_configured():
             # ADR 0111: also sign the shared browser out of Google.
             return {"success": True, "google_logout_url": GOOGLE_LOGOUT_URL}
         return {"success": True}
 
     @router.get("/auth/sessions")
-    async def list_portal_sessions(request: Request):
-        context = portal_session_context(request)
+    async def list_router_sign_ins(request: Request):
+        context = router_sign_in_context(request)
         return {
-            "items": portal_use_case.portal_sessions(
+            "items": portal_use_case.router_sign_ins(
                 context.user_id,
-                context.session_id,
+                context.sign_in_id,
             )
         }
 
     @router.post("/auth/sessions/revoke-others")
-    async def revoke_other_portal_sessions(request: Request):
-        context = portal_session_context(request)
-        revoked = portal_use_case.revoke_other_portal_sessions(
+    async def revoke_other_router_sign_ins(request: Request):
+        context = router_sign_in_context(request)
+        revoked = portal_use_case.revoke_other_router_sign_ins(
             context.user_id,
-            context.session_id,
+            context.sign_in_id,
         )
         return {"revoked": revoked}
 
     @router.delete("/auth/sessions/{session_id}")
-    async def revoke_portal_session(session_id: int, request: Request):
-        context = portal_session_context(request)
+    async def revoke_router_sign_in(session_id: int, request: Request):
+        context = router_sign_in_context(request)
         return portal_call(
             lambda: (
-                portal_use_case.revoke_portal_session(context.user_id, session_id)
+                portal_use_case.revoke_router_sign_in(context.user_id, session_id)
                 or {"success": True}
             )
         )
 
     @router.post("/portal/teacher/api-key")
-    async def teacher_key(session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie)):
+    async def teacher_key(session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie)):
         return portal_call(lambda: portal_use_case.teacher_key(current_user_id(session_user_id)))
 
     @router.get("/teacher/router-model-template")
     async def get_router_model_template(
-        session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
+        session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie),
     ):
         return portal_call(
             lambda: portal_use_case.router_model_template(current_user_id(session_user_id))
@@ -523,7 +400,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
 
     @router.get("/teacher/auto-tier-defaults")
     async def get_auto_tier_defaults(
-        session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
+        session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie),
     ):
         return portal_call(
             lambda: portal_use_case.auto_tier_defaults(current_user_id(session_user_id))
@@ -532,7 +409,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
     @router.put("/teacher/router-model-template")
     async def put_router_model_template(
         data: RouterModelTemplateRequest,
-        session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
+        session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie),
     ):
         return portal_call(
             lambda: portal_use_case.save_router_model_template(
@@ -544,7 +421,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
     @router.post("/teacher/session-chat-language-models/upload")
     async def post_model_document_upload(
         data: ModelDocumentUploadRequest,
-        session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
+        session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie),
     ):
         return portal_call(
             lambda: portal_use_case.draft_after_upload(
@@ -555,7 +432,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         )
 
     @router.post("/teacher/classes")
-    async def create_class(data: ClassRequest, session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie)):
+    async def create_class(data: ClassRequest, session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie)):
         return portal_call(
             lambda: portal_use_case.create_class(
                 current_user_id(session_user_id),
@@ -565,17 +442,17 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         )
 
     @router.get("/teacher/classes")
-    async def list_my_classes(session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie)):
+    async def list_my_classes(session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie)):
         return portal_call(
             lambda: {"items": portal_use_case.list_classes(current_user_id(session_user_id))}
         )
 
     @router.patch("/teacher/classes/{class_id}")
-    async def end_my_class(class_id: int, data: ClassPatchRequest, session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie)):
+    async def end_my_class(class_id: int, data: ClassPatchRequest, session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie)):
         return portal_call(lambda: portal_use_case.teacher_end_class(current_user_id(session_user_id), class_id, data.status))
 
     @router.get("/teacher/classes/{class_id}/sessions")
-    async def list_sessions(class_id: int, session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie)):
+    async def list_sessions(class_id: int, session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie)):
         return portal_call(
             lambda: {
                 "items": portal_use_case.list_sessions(current_user_id(session_user_id), class_id),
@@ -586,7 +463,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
     async def get_session(
         class_id: int,
         session_id: int,
-        session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
+        session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie),
     ):
         session = portal_call(
             lambda: portal_use_case.get_session(
@@ -602,7 +479,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         class_id: int,
         request: Request,
         data: SessionRequest | None = None,
-        session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
+        session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie),
     ):
         invocation_arguments = data.model_dump(exclude_none=True) if data else {}
         if "name" in invocation_arguments:
@@ -625,7 +502,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         session_id: int,
         request: Request,
         data: SessionPatchRequest,
-        session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
+        session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie),
     ):
         invocation_arguments = data.model_dump(exclude_none=True)
         model_allowlist = (
@@ -695,7 +572,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         return session
 
     @router.get("/teacher/classes/{class_id}/redemptions")
-    async def class_redemptions(class_id: int, session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie)):
+    async def class_redemptions(class_id: int, session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie)):
         return portal_call(lambda: {"items": portal_use_case.redemptions(current_user_id(session_user_id), class_id)})
 
     @router.patch("/teacher/classes/{class_id}/members/{user_id}")
@@ -703,7 +580,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         class_id: int,
         user_id: int,
         data: MemberPatchRequest,
-        session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
+        session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie),
     ):
         return portal_call(
             lambda: portal_use_case.update_class_member_status(
@@ -715,11 +592,11 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         )
 
     @router.get("/teacher/classes/{class_id}/usage")
-    async def class_usage(class_id: int, session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie)):
+    async def class_usage(class_id: int, session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie)):
         return portal_call(lambda: {"items": portal_use_case.class_usage(current_user_id(session_user_id), class_id)})
 
     @router.get("/teacher/upstream-pools")
-    async def upstream_pools(session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie)):
+    async def upstream_pools(session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie)):
         try:
             return await portal_use_case.upstream_pools(current_user_id(session_user_id))
         except HTTPException:
@@ -735,7 +612,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
     @router.get("/teacher/upstream-model-catalog")
     async def upstream_model_catalog(
         output_modalities: str | None = None,
-        session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
+        session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie),
     ):
         try:
             return await portal_use_case.upstream_model_catalog(
@@ -758,7 +635,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         key_index: int,
         request: Request,
         data: QuarantineReleaseRequest | None = None,
-        session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
+        session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie),
     ):
         try:
             return await portal_use_case.release_key_quarantine(
@@ -784,9 +661,19 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
             logger.exception("Portal quarantine release failed")
             raise HTTPException(status_code=500, detail="伺服器錯誤，請稍後再試") from None
 
+    @router.get("/me/sittings")
+    async def my_sittings(request: Request):
+        context = router_sign_in_context(request)
+        return portal_call(lambda: {"items": portal_use_case.my_sittings(context.user_id)})
+
+    @router.post("/me/sittings/{class_session_id}/api-key")
+    async def my_sitting_api_key(class_session_id: int, request: Request):
+        context = router_sign_in_context(request)
+        return portal_call(lambda: portal_use_case.my_sitting_api_key(context.user_id, class_session_id))
+
     @router.get("/me/log-resource-types")
     async def log_resource_types(
-        session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
+        session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie),
     ):
         current_user_id(session_user_id)
         return public_log_resource_types()
@@ -797,7 +684,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         start_at: str | None = None,
         end_at: str | None = None,
         resource_type: str | None = None,
-        session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
+        session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie),
     ):
         return portal_call(
             lambda: portal_use_case.personal_prompt_logs(
@@ -812,7 +699,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
     @router.get("/me/prompt-logs/{log_id}")
     async def my_prompt_log_detail(
         log_id: int,
-        session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
+        session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie),
     ):
         detail = portal_call(
             lambda: portal_use_case.personal_prompt_log_detail(current_user_id(session_user_id), log_id)
@@ -829,7 +716,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         start_at: str | None = None,
         end_at: str | None = None,
         resource_type: str | None = None,
-        session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
+        session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie),
     ):
         return portal_call(
             lambda: portal_use_case.prompt_logs(
@@ -847,7 +734,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
     async def prompt_log_detail(
         class_id: int,
         log_id: int,
-        session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
+        session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie),
     ):
         detail = portal_call(
             lambda: portal_use_case.prompt_log_detail(
@@ -861,13 +748,21 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         return detail
 
     @router.post("/sessions/redeem")
-    async def redeem(data: RedeemRequest, session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie)):
-        return portal_call(lambda: portal_use_case.redeem(current_user_id(session_user_id), data.invite_code))
+    async def redeem(data: RedeemRequest, request: Request):
+        # The Invite Code card: a nickname student only for a sitting of the own Class (ADR 0113).
+        context = router_sign_in_context(request)
+        return portal_call(
+            lambda: portal_use_case.redeem(
+                context.user_id,
+                data.invite_code,
+                own_class_only=context.sign_in_method == SIGN_IN_NICKNAME,
+            )
+        )
 
     @router.get("/portal/download/install-vscode-models.ps1")
     async def download_install_vscode_models(
         request: Request,
-        session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
+        session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie),
     ):
         current_user_id(session_user_id)
         template = portal_call(
@@ -885,7 +780,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
     @router.get("/portal/download/install-vscode-models.cmd")
     async def download_install_vscode_models_cmd(
         request: Request,
-        session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
+        session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie),
     ):
         current_user_id(session_user_id)
         template = portal_call(
@@ -903,7 +798,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
     @router.get("/portal/download/install-vscode-models.command")
     async def download_install_vscode_models_command(
         request: Request,
-        session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
+        session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie),
     ):
         current_user_id(session_user_id)
         template = portal_call(
@@ -921,7 +816,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
     @router.get("/portal/download/install-vscode-models.zip")
     async def download_install_vscode_models_zip(
         request: Request,
-        session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
+        session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie),
     ):
         current_user_id(session_user_id)
         template = portal_call(
@@ -937,11 +832,11 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         )
 
     @router.get("/admin/users")
-    async def admin_users(session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie)):
+    async def admin_users(session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie)):
         return portal_call(lambda: {"items": portal_use_case.admin_users(current_user_id(session_user_id))})
 
     @router.patch("/admin/users/{user_id}")
-    async def admin_update_user(user_id: int, data: UserPatchRequest, session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie)):
+    async def admin_update_user(user_id: int, data: UserPatchRequest, session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie)):
         return portal_call(
             lambda: portal_use_case.admin_update_user(
                 current_user_id(session_user_id),
@@ -953,19 +848,19 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         )
 
     @router.get("/admin/classes")
-    async def admin_classes(session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie)):
+    async def admin_classes(session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie)):
         return portal_call(lambda: {"items": portal_use_case.admin_classes(current_user_id(session_user_id))})
 
     @router.patch("/admin/classes/{class_id}")
-    async def admin_update_class(class_id: int, data: ClassPatchRequest, session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie)):
+    async def admin_update_class(class_id: int, data: ClassPatchRequest, session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie)):
         return portal_call(lambda: portal_use_case.admin_update_class(current_user_id(session_user_id), class_id, data.status))
 
     @router.get("/admin/settings")
-    async def admin_settings(session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie)):
+    async def admin_settings(session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie)):
         return portal_call(lambda: portal_use_case.admin_settings(current_user_id(session_user_id)))
 
     @router.patch("/admin/settings")
-    async def admin_update_settings(data: SettingsPatchRequest, session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie)):
+    async def admin_update_settings(data: SettingsPatchRequest, session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie)):
         return portal_call(
             lambda: portal_use_case.admin_update_settings(
                 current_user_id(session_user_id),
@@ -976,15 +871,15 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         )
 
     @router.post("/admin/archive/run")
-    async def admin_archive_run(session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie)):
+    async def admin_archive_run(session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie)):
         return portal_call(lambda: portal_use_case.admin_run_archive(current_user_id(session_user_id)))
 
     @router.post("/admin/archive/clear")
-    async def admin_archive_clear(session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie)):
+    async def admin_archive_clear(session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie)):
         return portal_call(lambda: portal_use_case.admin_clear_archive(current_user_id(session_user_id)))
 
     @router.get("/admin/prompt-logs/usage")
-    async def admin_prompt_log_usage(session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie)):
+    async def admin_prompt_log_usage(session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie)):
         return portal_call(
             lambda: {"items": portal_use_case.admin_prompt_log_usage(current_user_id(session_user_id))}
         )
@@ -992,7 +887,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
     @router.post("/admin/prompt-logs/delete")
     async def admin_delete_prompt_logs(
         data: PromptLogDeleteRequest,
-        session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
+        session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie),
     ):
         return portal_call(
             lambda: portal_use_case.admin_delete_user_prompt_logs(

@@ -11,8 +11,8 @@ from dataclasses import dataclass
 from html import escape
 from urllib.parse import urlsplit
 
-from src.application.use_cases.classroom_sign_in import SignInChoice
 from src.application.use_cases.oauth_use_case import AuthorizationRequest
+from src.application.use_cases.standing import StudentStanding
 
 # The Portal nav wordmark's pixel V (portal.html), so both surfaces carry the same brand.
 _WORDMARK_V = (
@@ -74,6 +74,9 @@ button, .button { display: flex; align-items: center; justify-content: center; w
 .error { color: var(--error-fg); background: var(--error-bg); border: 1px solid var(--error-border);
   border-radius: var(--radius); padding: 10px 12px; font-size: 14px; margin: 0 0 16px; }
 .hint { color: var(--text-muted); font-size: 13px; margin: 8px 0 0; }
+details.invite { margin-top: 20px; border-top: 1px solid var(--border); padding-top: 12px; }
+details.invite > summary { cursor: pointer; font-size: 15px; font-weight: 600; padding: 8px 0; }
+details.invite > summary:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 1px; }
 """
 
 
@@ -133,31 +136,118 @@ def _student_purpose(request: AuthorizationRequest) -> str:
     return _KEY_PURPOSE if request.gives_key else _IDENTITY_PURPOSE
 
 
-def classroom_page(
-    request: AuthorizationRequest,
+def _invite_fields(invite_code: str, nickname: str, *, google: bool, signed_in_as: str | None = None) -> str:
+    """The Invite Code, then Nickname Redeem or Google: the one copy of this form (ADR 0113).
+
+    The Sign-in Page uses it in Portal mode and in student mode. With ``signed_in_as`` (student
+    mode, after 「用其他邀請碼」) the person who is signed in takes the seat first, with no
+    Google and no nickname (``method=current``); a nickname makes another student.
+    """
+    google_choice = (
+        """
+      <div class="divider">或</div>
+      <button class="secondary" type="submit" name="method" value="google" formnovalidate>改用 Google 帳號加入</button>
+      <p class="hint">暱稱和 Google 帳號是兩位不同的學生，請每次用同一種方式加入。</p>"""
+        if google
+        else ""
+    )
+    invite = f"""      <label for="invite_code">邀請碼</label>
+      <input id="invite_code" class="code" type="text" name="invite_code" value="{escape(invite_code)}"
+        autocomplete="off" autocapitalize="characters" spellcheck="false" required />"""
+    nickname_fields = f"""      <label for="nickname">暱稱</label>
+      <input id="nickname" type="text" name="nickname" value="{escape(nickname)}" maxlength="64"
+        autocomplete="nickname" spellcheck="false" />
+      <p class="hint">同一堂課用同一個暱稱，就是同一位學生。大小寫不同就是不同的暱稱。</p>"""
+    if signed_in_as is None:
+        return f"""{invite}
+{nickname_fields}
+      <button class="primary" type="submit" name="method" value="nickname">以暱稱加入</button>{google_choice}"""
+    return f"""{invite}
+      <button class="primary" type="submit" name="method" value="current">以 {escape(signed_in_as)} 加入</button>
+      <p class="hint">你目前以「{escape(signed_in_as)}」登入。用暱稱的學生，只能這樣加入自己班級的課堂。</p>
+      <div class="divider">或以另一位學生加入</div>
+{nickname_fields}
+      <button class="secondary" type="submit" name="method" value="nickname">以暱稱加入</button>{google_choice}"""
+
+
+SIGN_IN_PATH = "/signin"
+
+
+def sign_in_page(
     *,
+    google: bool,
     error: str | None = None,
     invite_code: str = "",
     nickname: str = "",
 ) -> str:
-    client = escape(request.client_name)
-    body = f"""    <h1>加入課堂</h1>
-    <p class="muted">「{client}」{escape(_student_purpose(request))}請輸入老師給的邀請碼，再用暱稱加入。</p>
-{_registered_note(request)}{_error(error)}    <form method="post" action="/oauth/authorize">
-{_hidden(request)}
-      <label for="invite_code">邀請碼</label>
-      <input id="invite_code" class="code" type="text" name="invite_code" value="{escape(invite_code)}"
-        autocomplete="off" autocapitalize="characters" spellcheck="false" required />
-      <label for="nickname">暱稱</label>
-      <input id="nickname" type="text" name="nickname" value="{escape(nickname)}" maxlength="64"
-        autocomplete="nickname" spellcheck="false" />
-      <p class="hint">同一堂課用同一個暱稱，就是同一位學生。大小寫不同就是不同的暱稱。</p>
-      <button class="primary" type="submit" name="method" value="nickname">以暱稱加入</button>
-      <div class="divider">或</div>
-      <button class="secondary" type="submit" name="method" value="google" formnovalidate>改用 Google 帳號加入</button>
-      <p class="hint">暱稱和 Google 帳號是兩位不同的學生，請每次用同一種方式加入。</p>
+    """The Sign-in Page in Portal mode (ADR 0113): Google, or 「用邀請碼加入」.
+
+    A Google user signs in with no Invite Code. 「用邀請碼加入」 opens the Invite Code,
+    then Nickname Redeem or Google. The form posts only to the Sign-in Page.
+    """
+    opened = " open" if (invite_code or nickname or not google) else ""
+    google_form = (
+        f"""    <form method="post" action="{SIGN_IN_PATH}">
+      <button class="primary" type="submit" name="method" value="google">以 Google 帳號登入</button>
+    </form>
+    <p class="hint">老師和用 Google 帳號的學生，直接用 Google 帳號登入。</p>
+"""
+        if google
+        else ""
+    )
+    body = f"""    <h1>登入</h1>
+    <p class="muted">登入後回到 VCRouter Portal。</p>
+{_error(error)}{google_form}    <details class="invite"{opened}>
+      <summary>用邀請碼加入</summary>
+      <form method="post" action="{SIGN_IN_PATH}">
+{_invite_fields(invite_code, nickname, google=google)}
+      </form>
+    </details>"""
+    return _page("登入", body)
+
+
+AUTHORIZE_SIGN_IN_PATH = "/oauth/signin"
+
+
+def authorize_sign_in_page(
+    request: AuthorizationRequest,
+    pending_id: str,
+    *,
+    google: bool,
+    error: str | None = None,
+    invite_code: str = "",
+    nickname: str = "",
+    signed_in_as: str | None = None,
+) -> str:
+    """The Sign-in Page for one OAuth Client's request (ADR 0113).
+
+    It names the client and what the client gets. A Registered Client's name is marked
+    unverified, with where it runs. This text is the person's consent for a fresh sign-in,
+    so the Authorization Page then sends the result without a second page.
+
+    - **student mode** (``student`` in the scope): the Invite Code, then Nickname Redeem or Google.
+      With ``signed_in_as``, the signed-in person may also take the seat directly.
+    - **teacher mode** (``teacher``): Google only.
+
+    Each form carries the id of its pending request, and posts only to the Sign-in Page.
+    """
+    pending = f'      <input type="hidden" name="pending" value="{escape(pending_id)}" />'
+    client = _client_label(request)
+    if request.is_student:
+        body = f"""    <h1>加入課堂</h1>
+    <p class="muted">{client}{escape(_student_purpose(request))}請輸入老師給的邀請碼，再用暱稱加入。</p>
+{_registered_note(request)}{_error(error)}    <form method="post" action="{AUTHORIZE_SIGN_IN_PATH}">
+{pending}
+{_invite_fields(invite_code, nickname, google=google, signed_in_as=signed_in_as)}
     </form>"""
-    return _page("加入課堂", body)
+        return _page("加入課堂", body)
+    body = f"""    <h1>教師登入</h1>
+    <p class="muted">{client}要確認你是 VCRouter 的教師。只有教師或管理員帳號可以登入。</p>
+{_registered_note(request)}{_error(error)}    <form method="post" action="{AUTHORIZE_SIGN_IN_PATH}">
+{pending}
+      <button class="primary" type="submit" name="method" value="google">以 Google 帳號登入</button>
+    </form>"""
+    return _page("教師登入", body)
 
 
 @dataclass(frozen=True)
@@ -168,14 +258,14 @@ class ConfirmOption:
     fields: tuple[tuple[str, str], ...]
 
 
-def classroom_choice_options(choices: Sequence[SignInChoice]) -> list[ConfirmOption]:
-    """One button for each offered Classroom Sign-in (ADR 0108)."""
+def student_choice_options(standings: Sequence[StudentStanding]) -> list[ConfirmOption]:
+    """One button for each student Standing of the signed-in user (ADR 0113)."""
     return [
         ConfirmOption(
-            label=f"以 {c.display_name} 繼續（{c.class_name}・{c.session_name}）",
-            fields=(("method", "continue"), ("class_session_id", str(c.sign_in.session_id))),
+            label=f"以 {s.display_name} 繼續（{s.class_name}・{s.session_name}）",
+            fields=(("method", "continue"), ("class_session_id", str(s.class_session_id))),
         )
-        for c in choices
+        for s in standings
     ]
 
 
@@ -185,46 +275,63 @@ def _client_label(request: AuthorizationRequest) -> str:
     return f"{label}（未經驗證的名稱）" if request.client.registered else label
 
 
+def _button_form(request: AuthorizationRequest, fields: Sequence[tuple[str, str]], label: str, kind: str) -> str:
+    return f"""    <form method="post" action="/oauth/authorize">
+{_hidden(request)}
+{_fields(fields)}
+      <button class="{kind}" type="submit">{escape(label)}</button>
+    </form>"""
+
+
 def confirm_page(
     request: AuthorizationRequest,
     options: Sequence[ConfirmOption],
     *,
-    not_me_label: str = "不是我／用邀請碼加入其他課堂",
+    signed_in_as: str,
+    other_invite: bool,
     purpose: str | None = None,
     error: str | None = None,
 ) -> str:
-    """The confirmation page: continue as a remembered identity, or "not me" (ADR 0108).
+    """The confirmation page for a Router Sign-in that existed before this request (ADR 0113).
 
-    Each option is its own form, so a button sends only its own fields. "不是我" sends
-    ``method=not_me``.
+    Each option is its own form, so a button sends only its own fields. 「用其他邀請碼」
+    (``method=other_invite``) opens the Sign-in Page for the same request. 「不是我」
+    (``method=not_me``) is a Sign-out, then the Sign-in Page for the same request.
     """
-    buttons = "\n".join(
-        f"""    <form method="post" action="/oauth/authorize">
-{_hidden(request)}
-{_fields(option.fields)}
-      <button class="primary" type="submit">{escape(option.label)}</button>
-    </form>"""
-        for option in options
-    )
+    buttons = [_button_form(request, option.fields, option.label, "primary") for option in options]
+    if other_invite:
+        buttons.append(_button_form(request, (("method", "other_invite"),), "用其他邀請碼", "secondary"))
+    buttons.append(_button_form(request, (("method", "not_me"),), "不是我", "secondary"))
     if purpose is None:
         purpose = _student_purpose(request)
+    who = f"目前登入的是「{escape(signed_in_as)}」。" if signed_in_as else ""
+    none_left = "" if options or not other_invite else '    <p class="hint">你目前沒有進行中的課堂可以繼續。</p>\n'
     body = f"""    <h1>確認身分</h1>
-    <p class="muted">{_client_label(request)}{escape(purpose)}請確認你是誰。</p>
-{_registered_note(request)}{_error(error)}{buttons}
-    <form method="post" action="/oauth/authorize">
-{_hidden(request)}
-      <input type="hidden" name="method" value="not_me" />
-      <button class="secondary" type="submit">{escape(not_me_label)}</button>
-    </form>"""
+    <p class="muted">{_client_label(request)}{escape(purpose)}{who}請確認你是誰。</p>
+{_registered_note(request)}{_error(error)}{none_left}{chr(10).join(buttons)}"""
     return _page("確認身分", body)
 
 
+def student_confirm_page(
+    request: AuthorizationRequest,
+    standings: Sequence[StudentStanding],
+    signed_in_as: str,
+    *,
+    error: str | None = None,
+) -> str:
+    """The confirmation page for a student request: one button for each student Standing (ADR 0113)."""
+    return confirm_page(
+        request, student_choice_options(standings), signed_in_as=signed_in_as, other_invite=True, error=error
+    )
+
+
 def teacher_confirm_page(request: AuthorizationRequest, display_name: str, *, error: str | None = None) -> str:
-    """The confirmation page for ``openid teacher`` when the browser holds a teacher's Portal Session (ADR 0108)."""
+    """The confirmation page for ``openid teacher`` when the Router Sign-in's user has a teacher or admin Standing."""
     return confirm_page(
         request,
         [ConfirmOption(label=f"以 {display_name} 繼續", fields=(("method", "continue"),))],
-        not_me_label="不是我／用其他 Google 帳號登入",
+        signed_in_as="",
+        other_invite=False,
         purpose="要確認你是 VCRouter 的教師。",
         error=error,
     )
@@ -234,17 +341,6 @@ def _fields(fields: Sequence[tuple[str, str]]) -> str:
     return "\n".join(
         f'      <input type="hidden" name="{escape(name)}" value="{escape(value)}" />' for name, value in fields
     )
-
-
-def teacher_page(request: AuthorizationRequest, *, error: str | None = None) -> str:
-    client = escape(request.client_name)
-    body = f"""    <h1>教師登入</h1>
-    <p class="muted">「{client}」要確認你是 VCRouter 的教師。只有教師或管理員帳號可以登入。</p>
-{_error(error)}    <form method="post" action="/oauth/authorize">
-{_hidden(request)}
-      <button class="primary" type="submit" name="method" value="google">以 Google 帳號登入</button>
-    </form>"""
-    return _page("教師登入", body)
 
 
 def teacher_only_page(request: AuthorizationRequest, display_name: str, back_url: str) -> str:

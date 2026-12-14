@@ -125,7 +125,7 @@ def test_illegal_uploaded_tiers_are_refused_like_a_save(tmp_path):
 def test_upload_is_for_teachers(tmp_path):
     saves = _Saves(tmp_path)
     student = saves.repo.upsert_google_user("student@gmail.com", "Student")
-    cookies = {"vcr_portal_session": saves.repo.create_portal_session(student["id"], "b")[0]}
+    cookies = {"vcr_portal_session": saves.repo.create_router_sign_in(student["id"], "b")[0]}
 
     response = saves.client.post(
         UPLOAD_URL, cookies=cookies, json={"current": [], "uploaded": _document()}

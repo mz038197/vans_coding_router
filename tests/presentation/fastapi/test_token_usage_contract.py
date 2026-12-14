@@ -56,7 +56,7 @@ class World:
             )
 
     def cookie(self, user: dict) -> dict[str, str]:
-        token, _ = self.repo.create_portal_session(user["id"], "Test browser")
+        token, _ = self.repo.create_router_sign_in(user["id"], "Test browser")
         return {"vcr_portal_session": token}
 
     def student(self, email: str) -> tuple[dict, str]:

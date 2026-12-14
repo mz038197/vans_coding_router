@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient
 from src.application.use_cases.oauth_seals import derive_key, seal
 from src.application.use_cases.oauth_use_case import OAuthUseCase
 from src.application.use_cases.portal_use_case import PortalUseCase
-from src.infrastructure.auth.google_oauth import GoogleUserClaims
+from src.infrastructure.auth.google_oauth import GoogleOAuthService, GoogleUserClaims
 from src.infrastructure.auth.oauth_signing import load_oauth_signing_key
 from src.infrastructure.config import (
     AuthSettings,
@@ -35,8 +35,10 @@ from src.infrastructure.config import (
 from src.infrastructure.repositories.sqlite_router_repository import SqliteRouterRepository
 from src.presentation.fastapi.routers.oauth_router import create_oauth_router
 from src.presentation.fastapi.routers.portal_router import create_portal_router
+from src.presentation.fastapi.routers.sign_in_router import create_sign_in_router
 
 PUBLIC_URL = "http://testserver"
+LOOPBACK_URL = "http://127.0.0.1"
 AGENT_CALLBACK = "https://agent.example/oauth/callback"
 BOOKING_CALLBACK = "https://booking.example/auth/callback"
 AGENT_SECRET = "agent-builder-secret"
@@ -124,7 +126,13 @@ def _settings(tmp_path, *, session_secret: str = "test-session-secret", public_u
 
 class Harness:
     def __init__(
-        self, tmp_path, *, google: bool = False, session_secret: str = "test-session-secret", public_url: str = PUBLIC_URL
+        self,
+        tmp_path,
+        *,
+        google: bool = False,
+        session_secret: str = "test-session-secret",
+        public_url: str = PUBLIC_URL,
+        base_url: str | None = None,
     ):
         self.settings = _settings(tmp_path, session_secret=session_secret, public_url=public_url)
         if google:
@@ -144,10 +152,12 @@ class Harness:
         )
         app = FastAPI()
         app.include_router(create_portal_router(portal, self.settings))
+        app.include_router(create_sign_in_router(portal, self.settings, oauth))
         app.include_router(create_oauth_router(oauth, self.settings))
         self.client = TestClient(
             app,
-            base_url=public_url,
+            # The development login stands in for Google only on loopback, so the default harness calls 127.0.0.1.
+            base_url=base_url or (LOOPBACK_URL if public_url == PUBLIC_URL else public_url),
             headers={"Origin": public_url},
             follow_redirects=False,
         )
@@ -162,7 +172,7 @@ class Harness:
 
     def sign_in(self, email: str, name: str) -> dict:
         user = self.repo.upsert_google_user(email, name)
-        token, _ = self.repo.create_portal_session(user["id"], "Test browser")
+        token, _ = self.repo.create_router_sign_in(user["id"], "Test browser")
         self.client.cookies.set("vcr_portal_session", token)
         return user
 
@@ -194,14 +204,72 @@ def _query(location: str) -> dict[str, str]:
     return {k: v[0] for k, v in parse_qs(urlsplit(location).query).items()}
 
 
+SIGN_IN = "/oauth/signin"
+RESUME = "/oauth/authorize/resume"
+_PENDING_FIELD = re.compile(r'name="pending" value="([^"]*)"')
+
+
+def _sign_in_page(h: "Harness", **params):
+    """Open the Authorization Page like a browser and follow it to the Sign-in Page (ADR 0113).
+
+    A browser with a Router Sign-in sees the confirmation page first. For a student
+    request, its 「用其他邀請碼」 leads to the Sign-in Page and keeps the Router Sign-in.
+    For a teacher request, its 「不是我」 ends the Router Sign-in; the same user then signs
+    in again, as the development login does in place of Google.
+    """
+    start = h.client.get("/oauth/authorize", params=_authorize_params(**params))
+    if start.status_code == 200 and 'value="other_invite"' in start.text:
+        start = h.client.post("/oauth/authorize", data={**_authorize_params(**params), "method": "other_invite"})
+    elif start.status_code == 200 and 'value="not_me"' in start.text:
+        user_id = h.repo.authenticate_router_sign_in(h.client.cookies.get("vcr_portal_session")).user_id
+        start = h.client.post("/oauth/authorize", data={**_authorize_params(**params), "method": "not_me"})
+        token, _ = h.repo.create_router_sign_in(user_id, "Test browser")
+        h.client.cookies.set("vcr_portal_session", token)
+    assert start.status_code == 303, start.text
+    assert start.headers["location"] == SIGN_IN
+    page = h.client.get(SIGN_IN)
+    assert page.status_code == 200, page.text
+    return page
+
+
+def _goes_to_sign_in(response) -> bool:
+    return response.status_code == 303 and response.headers["location"] == SIGN_IN
+
+
+def _pending_id(page) -> str:
+    match = _PENDING_FIELD.search(page.text)
+    assert match, "the Sign-in Page form names no pending request"
+    return match.group(1)
+
+
+def _sign_in_post(h: "Harness", page, **form):
+    return h.client.post(SIGN_IN, data={"pending": _pending_id(page), **form})
+
+
+def _finish(h: "Harness", posted):
+    """After a sign-in that returns to the Authorization Page, open its resume step."""
+    if posted.status_code != 303 or posted.headers["location"] != RESUME:
+        return posted
+    return h.client.get(RESUME)
+
+
+def _open_page(h: "Harness", params: dict):
+    """GET the Authorization Page; a request that goes to the Sign-in Page shows that page."""
+    response = h.client.get("/oauth/authorize", params=params)
+    if response.status_code == 303 and response.headers["location"] == SIGN_IN:
+        return h.client.get(SIGN_IN)
+    return response
+
+
 def _nickname_post(h: "Harness", invite_code: str, nickname: str = "Ada", **params):
-    form = {**_authorize_params(**params), "invite_code": invite_code, "nickname": nickname, "method": "nickname"}
-    return h.client.post("/oauth/authorize", data=form)
+    """Nickname Redeem on the Sign-in Page for this request, then the resume step."""
+    page = _sign_in_page(h, **params)
+    return _finish(h, _sign_in_post(h, page, method="nickname", invite_code=invite_code, nickname=nickname))
 
 
 def _nickname_code(h: "Harness", invite_code: str, nickname: str = "Ada", **params) -> str:
     response = _nickname_post(h, invite_code, nickname, **params)
-    assert response.status_code == 303, response.text
+    assert response.status_code == 302, response.text
     query = _query(response.headers["location"])
     assert query["state"] == "xyz-state"
     return query["code"]
@@ -335,8 +403,8 @@ def test_response_type_other_than_code_is_unsupported(h):
     assert _query(response.headers["location"])["error"] == "unsupported_response_type"
 
 
-def test_classroom_page_asks_invite_code_then_nickname_or_google(h):
-    response = h.client.get("/oauth/authorize", params=_authorize_params())
+def test_student_mode_asks_invite_code_then_nickname_or_google(h):
+    response = _open_page(h, _authorize_params())
 
     assert response.status_code == 200
     page = response.text
@@ -365,23 +433,20 @@ def test_page_lets_its_form_end_at_google_and_at_the_clients_callback(tmp_path):
         ("vanspod", "http://127.0.0.1:53111/oauth/callback", "openid student key", "http://127.0.0.1:53111"),
         ("vans-classroom-extension", EXTENSION_CALLBACK, "openid student key", "vscode:"),
     ]:
-        response = h.client.get(
-            "/oauth/authorize",
-            params=_authorize_params(client_id=client_id, redirect_uri=redirect_uri, scope=scope),
-        )
+        response = _open_page(h, _authorize_params(client_id=client_id, redirect_uri=redirect_uri, scope=scope))
         assert _form_action(response) == {"'self'", "https://accounts.google.com", source}
 
 
 def test_page_without_google_allows_only_itself_and_the_callback(h):
-    response = h.client.get("/oauth/authorize", params=_authorize_params())
+    response = _open_page(h, _authorize_params())
 
     assert _form_action(response) == {"'self'", "https://agent.example"}
 
 
 def test_teacher_page_offers_google_only(h):
-    response = h.client.get(
-        "/oauth/authorize",
-        params=_authorize_params(client_id="club-booking-admin", redirect_uri=BOOKING_CALLBACK, scope="openid teacher"),
+    response = _open_page(
+        h,
+        _authorize_params(client_id="club-booking-admin", redirect_uri=BOOKING_CALLBACK, scope="openid teacher"),
     )
 
     assert response.status_code == 200
@@ -401,11 +466,49 @@ def test_teacher_page_offers_google_only(h):
 )
 def test_page_wordmark_is_the_portals_pixel_v(h, params):
     """The Authorization Page carries the Portal nav's wordmark: the pixel V with its magenta node, then CRouter."""
-    response = h.client.get("/oauth/authorize", params=params)
+    response = _open_page(h, params)
 
     assert '<span class="sr-only">V</span><svg class="wordmark-v"' in response.text
     assert 'fill="#ff3d9a"' in response.text
     assert "</svg>CRouter</p>" in response.text
+
+# The Authorization Page sends a person with no Router Sign-in to the Sign-in Page (ADR 0113)
+
+
+def test_a_student_request_with_no_sign_in_goes_to_the_sign_in_page(h):
+    response = h.client.get("/oauth/authorize", params=_authorize_params())
+
+    assert response.status_code == 303
+    assert response.headers["location"] == SIGN_IN
+    assert "vcr_oauth_pending" in response.cookies
+    page = h.client.get(SIGN_IN)
+    assert page.status_code == 200
+    assert "「Agent Builder」" in page.text
+    assert "Classroom API Key" in page.text
+    assert page.text.index('name="invite_code"') < page.text.index('name="nickname"')
+    assert page.text.index("以暱稱加入") < page.text.index("改用 Google 帳號加入")
+    assert f'action="{SIGN_IN}"' in page.text
+    assert _pending_id(page)
+
+
+def test_a_fresh_nickname_sign_in_goes_straight_back_to_the_client(h):
+    _, _, session = h.live_session()
+    page = _sign_in_page(h)
+
+    posted = _sign_in_post(h, page, method="nickname", invite_code=session["invite_code"], nickname="Ada")
+    resumed = h.client.get(RESUME)
+
+    assert posted.status_code == 303
+    assert posted.headers["location"] == RESUME
+    assert "vcr_portal_session" in posted.cookies
+    assert resumed.status_code == 302, resumed.text
+    assert resumed.headers["location"].startswith(AGENT_CALLBACK + "?")
+    assert "vcr_oauth_pending" not in h.client.cookies
+    body = _token(h, _query(resumed.headers["location"])["code"]).json()
+    context = h.repo.verify_api_key_context(body["access_token"])
+    assert context.session_id == session["id"]
+    assert h.repo.authenticate_router_sign_in(h.client.cookies["vcr_portal_session"]).user_id == context.user_id
+
 
 # Classroom scope: Nickname Redeem through the page, then the token
 
@@ -577,7 +680,7 @@ def test_nickname_redeem_respects_the_session_seat_limit(h):
     assert full.status_code == 400
     assert "location" not in full.headers
     assert "此課堂座位已滿" in full.text
-    assert rejoin.status_code == 303
+    assert rejoin.status_code == 302
 
 
 def test_sitting_not_started_shows_its_notice(h):
@@ -752,21 +855,36 @@ def test_refresh_stops_once_the_client_may_no_longer_ask_for_student_key(h):
     assert response.json()["error"] == "invalid_grant"
 
 
-# The Google path: the page hands off to Google login and resumes afterwards
+# The Google path: the Sign-in Page hands off to Google login, which returns to the resume step
 
 
 TEACHER_PARAMS = {"client_id": "club-booking-admin", "redirect_uri": BOOKING_CALLBACK, "scope": "openid teacher"}
+MING = GoogleUserClaims(email="ming@gmail.com", name="王小明", google_sub="sub-ming")
 
 
 def _choose_google(h: Harness, invite_code: str | None = None, **params):
-    form = {**_authorize_params(**params), "method": "google"}
+    """Press the Google button on the Sign-in Page for this request.
+
+    Without a configured Google (the development harness), the development login's
+    Router Sign-in stands in for Google and the post returns to the resume step.
+    """
+    page = _sign_in_page(h, **params)
+    form = {"method": "google"}
     if invite_code is not None:
         form["invite_code"] = invite_code
-    return h.client.post("/oauth/authorize", data=form)
+    return _sign_in_post(h, page, **form)
 
 
 def _resume(h: Harness, **query):
-    return h.client.get("/oauth/authorize/resume", params=query)
+    return h.client.get(RESUME, params=query)
+
+
+def _google_callback(h: Harness, chosen, claims: GoogleUserClaims = MING, **query):
+    """Pick ``claims`` at a fake Google and come back to the router's callback."""
+    assert chosen.status_code == 303, chosen.text
+    state = parse_qs(urlsplit(chosen.headers["location"]).query)["state"][0]
+    with patch.object(GoogleOAuthService, "exchange_code", new=AsyncMock(return_value=claims)):
+        return h.client.get("/auth/google/callback", params={"code": "fake", "state": state, **query})
 
 
 def test_google_choice_goes_to_google_login_for_the_authorization_page(tmp_path):
@@ -774,30 +892,57 @@ def test_google_choice_goes_to_google_login_for_the_authorization_page(tmp_path)
     _, _, session = h.live_session()
 
     chosen = _choose_google(h, session["invite_code"])
-    login = h.client.get(chosen.headers["location"])
 
     assert chosen.status_code == 303
-    assert chosen.headers["location"] == "/auth/google/login?client=authorize"
-    assert "vcr_oauth_pending" in chosen.cookies
+    assert chosen.headers["location"].startswith("https://accounts.google.com/")
+    assert "prompt=select_account" in chosen.headers["location"]
     assert session["invite_code"] not in chosen.headers["location"]
-    assert login.status_code == 302
-    assert login.headers["location"].startswith("https://accounts.google.com/")
-    assert login.cookies.get("oauth_client") == "authorize"
+    # The return place is in the signed Google state, not in a cookie (ADR 0113).
+    assert "oauth_client" not in chosen.cookies
 
 
-def test_google_callback_failure_returns_to_the_authorization_page(tmp_path):
+def test_google_callback_failure_returns_to_the_sign_in_page_of_the_same_request(tmp_path):
     h = Harness(tmp_path, google=True)
     _, _, session = h.live_session()
-    _choose_google(h, session["invite_code"])
-    h.client.cookies.set("oauth_client", "authorize")
+    page = _sign_in_page(h)
+    chosen = _sign_in_post(h, page, method="google", invite_code=session["invite_code"])
+    state = parse_qs(urlsplit(chosen.headers["location"]).query)["state"][0]
 
-    callback = h.client.get("/auth/google/callback", params={"error": "access_denied"})
-    page = h.client.get(callback.headers["location"])
+    callback = h.client.get("/auth/google/callback", params={"error": "access_denied", "state": state})
+    again = h.client.get(callback.headers["location"])
 
-    assert callback.headers["location"].startswith("/oauth/authorize/resume?login_error=")
-    assert page.status_code == 400
-    assert "Google 登入已取消" in page.text
-    assert f'value="{session["invite_code"]}"' in page.text
+    assert callback.headers["location"] == SIGN_IN
+    assert "vcr_portal_session" not in callback.cookies
+    assert again.status_code == 400
+    assert "Google 登入已取消" in again.text
+    assert f'value="{session["invite_code"]}"' in again.text
+    assert _pending_id(again) == _pending_id(page)
+    # The notice is shown once.
+    assert "Google 登入已取消" not in h.client.get(SIGN_IN).text
+
+
+def test_a_notice_cookie_that_the_router_did_not_seal_is_ignored(tmp_path):
+    h = Harness(tmp_path, google=True)
+    _, _, session = h.live_session()
+    page = _sign_in_page(h)
+    chosen = _sign_in_post(h, page, method="google", invite_code=session["invite_code"])
+    state = parse_qs(urlsplit(chosen.headers["location"]).query)["state"][0]
+    sealed = h.client.get("/auth/google/callback", params={"error": "access_denied", "state": state}).cookies[
+        "vcr_oauth_notice"
+    ]
+    forged = base64.urlsafe_b64encode(
+        json.dumps({"n": "請到 evil.example 重新登入", "i": "EVIL"}, ensure_ascii=False).encode("utf-8")
+    ).rstrip(b"=").decode("ascii")
+
+    for value in (forged, sealed.split(".", 1)[0] + ".bad-signature"):
+        h.client.cookies.delete("vcr_oauth_notice")
+        h.client.cookies.set("vcr_oauth_notice", value, path="/oauth")
+        again = h.client.get(SIGN_IN)
+
+        assert again.status_code == 200
+        assert "evil.example" not in again.text
+        assert "Google 登入已取消" not in again.text
+        assert 'value="EVIL"' not in again.text
 
 
 def test_google_sign_in_from_the_authorization_page_sets_a_portal_session_cookie_that_ends_with_the_browser(
@@ -805,18 +950,10 @@ def test_google_sign_in_from_the_authorization_page_sets_a_portal_session_cookie
 ):
     h = Harness(tmp_path, google=True)
     _, _, session = h.live_session()
-    chosen = _choose_google(h, session["invite_code"])
-    login = h.client.get(chosen.headers["location"])
-    state = parse_qs(urlsplit(login.headers["location"]).query)["state"][0]
-    claims = GoogleUserClaims(email="ming@gmail.com", name="王小明", google_sub="sub-ming")
 
-    with patch(
-        "src.presentation.fastapi.routers.portal_router.GoogleOAuthService.exchange_code",
-        new=AsyncMock(return_value=claims),
-    ):
-        callback = h.client.get("/auth/google/callback", params={"code": "fake", "state": state})
+    callback = _google_callback(h, _choose_google(h, session["invite_code"]))
 
-    assert callback.headers["location"] == "/oauth/authorize/resume"
+    assert callback.headers["location"] == RESUME
     session_cookies = [
         value
         for value in callback.headers.get_list("set-cookie")
@@ -894,12 +1031,11 @@ def test_google_redeem_respects_the_session_seat_limit(h):
     _nickname_code(h, session["invite_code"], "Ada")
     h.sign_in("ming@gmail.com", "王小明")
 
-    _choose_google(h, session["invite_code"])
-    resumed = _resume(h)
+    chosen = _choose_google(h, session["invite_code"])
 
-    assert resumed.status_code == 400
-    assert "location" not in resumed.headers
-    assert "此課堂座位已滿" in resumed.text
+    assert chosen.status_code == 400
+    assert "location" not in chosen.headers
+    assert "此課堂座位已滿" in chosen.text
 
 
 def test_google_choice_needs_the_invite_code_first(h):
@@ -907,17 +1043,31 @@ def test_google_choice_needs_the_invite_code_first(h):
 
     assert response.status_code == 400
     assert "請先輸入邀請碼" in response.text
-    assert "vcr_oauth_pending" not in response.cookies
+    assert "location" not in response.headers
 
 
-def test_resume_without_a_google_login_asks_again(h):
+def test_development_google_without_a_sign_in_asks_again(h):
     _, _, session = h.live_session()
-    _choose_google(h, session["invite_code"])
 
-    response = _resume(h)
+    response = _choose_google(h, session["invite_code"])
 
     assert response.status_code == 401
     assert "Google 登入沒有完成" in response.text
+
+
+def test_development_google_serves_only_a_loopback_request(tmp_path):
+    # 開發登入（只限 loopback）: a request to a public host name gets no stand-in for Google.
+    h = Harness(tmp_path, base_url="http://router.example")
+    _, _, session = h.live_session()
+    h.sign_in("ming@gmail.com", "王小明")
+
+    page = _sign_in_page(h)
+    chosen = _sign_in_post(h, page, method="google", invite_code=session["invite_code"])
+
+    assert 'value="google"' not in page.text
+    assert chosen.status_code == 503
+    assert "Google 登入尚未設定" in chosen.text
+    assert "vcr_oauth_signed_in" not in chosen.cookies
 
 
 def test_resume_without_a_pending_request_is_refused(h):
@@ -1011,7 +1161,7 @@ STUDENT_REDIRECT = "http://127.0.0.1:53111/oauth/callback"
 STUDENT_PARAMS = {"client_id": "vanspod", "redirect_uri": STUDENT_REDIRECT, "scope": "openid student key"}
 STUDENT_CLAIMS = {
     "iss", "aud", "sub", "iat", "exp", "name",
-    "class_id", "class_name", "class_session_id", "session_name", "login_method",
+    "class_id", "class_name", "class_session_id", "session_name", "login_method", "sid",
 }
 
 
@@ -1101,8 +1251,8 @@ def test_openid_student_key_by_google_carries_the_oidc_nonce(h):
 
 
 def test_openid_student_key_page_is_the_student_key_page(h):
-    student_key = h.client.get("/oauth/authorize", params=_authorize_params())
-    student = h.client.get("/oauth/authorize", params=_authorize_params(**STUDENT_PARAMS))
+    student_key = _open_page(h, _authorize_params())
+    student = _open_page(h, _authorize_params(**STUDENT_PARAMS))
 
     assert student.status_code == 200, student.text
     assert 'name="invite_code"' in student.text and 'name="invite_code"' in student_key.text
@@ -1244,14 +1394,17 @@ def test_web_callbacks_keep_the_direct_redirect(h, params):
 
     response = _nickname_post(h, session["invite_code"], "Ada", **params)
 
-    assert response.status_code == 303
+    assert response.status_code == 302
     assert "已加入課堂" not in response.text
 
 
-def test_extension_request_refused_after_the_post_shows_the_error_return_page(h):
-    _, _, session = h.live_session()
+def _post_changed_request(h: "Harness", **params):
+    """A confirmation page's post whose request fields were changed after the page."""
+    return h.client.post("/oauth/authorize", data={**_authorize_params(**params), "method": "continue"})
 
-    response = _nickname_post(h, session["invite_code"], "Ada", code_challenge_method="plain", **EXTENSION_PARAMS)
+
+def test_extension_request_refused_after_the_post_shows_the_error_return_page(h):
+    response = _post_changed_request(h, code_challenge_method="plain", **EXTENSION_PARAMS)
 
     assert response.status_code == 200, response.text
     assert "location" not in response.headers
@@ -1269,9 +1422,7 @@ def test_extension_request_refused_after_the_post_shows_the_error_return_page(h)
 
 
 def test_error_return_page_is_not_cached_or_framed(h):
-    _, _, session = h.live_session()
-
-    response = _nickname_post(h, session["invite_code"], "Ada", code_challenge_method="plain", **EXTENSION_PARAMS)
+    response = _post_changed_request(h, code_challenge_method="plain", **EXTENSION_PARAMS)
 
     assert response.headers["cache-control"] == "no-store"
     assert response.headers["x-frame-options"] == "DENY"
@@ -1279,9 +1430,7 @@ def test_error_return_page_is_not_cached_or_framed(h):
 
 
 def test_web_callback_refused_after_the_post_keeps_the_error_redirect(h):
-    _, _, session = h.live_session()
-
-    response = _nickname_post(h, session["invite_code"], "Ada", code_challenge_method="plain")
+    response = _post_changed_request(h, code_challenge_method="plain")
 
     assert response.status_code == 302
     assert _query(response.headers["location"])["error"] == "invalid_request"
@@ -1701,7 +1850,7 @@ def test_registered_client_may_use_its_vscode_web_redirect(h):
 
     response = _nickname_post(h, session["invite_code"], "Ada", **_registered_params(client_id, VSCODE_WEB_CALLBACK))
 
-    assert response.status_code == 303
+    assert response.status_code == 302
     assert response.headers["location"].startswith(VSCODE_WEB_CALLBACK + "?")
 
 
@@ -1788,7 +1937,7 @@ def _page_text(response) -> str:
 def test_registered_client_page_says_the_name_is_not_checked_and_runs_on_this_computer(h):
     client_id = _registered_client_id(h)
 
-    response = h.client.get("/oauth/authorize", params=_authorize_params(**_registered_params(client_id)))
+    response = _open_page(h, _authorize_params(**_registered_params(client_id)))
 
     assert response.status_code == 200
     text = _page_text(response)
@@ -1802,9 +1951,7 @@ def test_registered_client_page_says_the_name_is_not_checked_and_runs_on_this_co
 def test_registered_client_page_says_it_runs_in_vscode_for_the_web(h, redirect_uri):
     client_id = _registered_client_id(h, redirect_uris=[VSCODE_WEB_CALLBACK, VSCODE_INSIDERS_CALLBACK])
 
-    response = h.client.get(
-        "/oauth/authorize", params=_authorize_params(**_registered_params(client_id, redirect_uri))
-    )
+    response = _open_page(h, _authorize_params(**_registered_params(client_id, redirect_uri)))
 
     text = _page_text(response)
     assert REGISTERED_NOTE in text
@@ -1815,7 +1962,7 @@ def test_registered_client_page_says_it_runs_in_vscode_for_the_web(h, redirect_u
 def test_registered_client_with_a_configured_clients_name_still_gets_the_note(h):
     client_id = _registered_client_id(h, client_name="VansPod")
 
-    text = _page_text(h.client.get("/oauth/authorize", params=_authorize_params(**_registered_params(client_id))))
+    text = _page_text(_open_page(h, _authorize_params(**_registered_params(client_id))))
 
     assert "「VansPod」" in text
     assert REGISTERED_NOTE in text
@@ -1824,7 +1971,7 @@ def test_registered_client_with_a_configured_clients_name_still_gets_the_note(h)
 def test_registered_client_without_a_name_is_an_unnamed_program(h):
     client_id = _registered_client_id(h, client_name=None)
 
-    response = h.client.get("/oauth/authorize", params=_authorize_params(**_registered_params(client_id)))
+    response = _open_page(h, _authorize_params(**_registered_params(client_id)))
 
     text = _page_text(response)
     assert "「未命名的程式」" in text
@@ -1847,7 +1994,7 @@ def test_unnamed_registered_client_keeps_its_name_rule_on_the_refusal_page(h):
 def test_registered_client_name_is_html_escaped(h):
     client_id = _registered_client_id(h, client_name='<script>alert("x")</script>')
 
-    response = h.client.get("/oauth/authorize", params=_authorize_params(**_registered_params(client_id)))
+    response = _open_page(h, _authorize_params(**_registered_params(client_id)))
 
     assert "<script>alert" not in response.text
     assert "&lt;script&gt;alert" in response.text
@@ -1862,61 +2009,66 @@ def test_registered_client_name_is_html_escaped(h):
     ],
 )
 def test_configured_client_page_has_no_registered_note(h, params):
-    text = _page_text(h.client.get("/oauth/authorize", params=_authorize_params(**params)))
+    text = _page_text(_open_page(h, _authorize_params(**params)))
 
     assert "自己登記" not in text
     assert "未命名的程式" not in text
 
 
 def test_configured_client_without_a_name_still_shows_its_client_id(h):
-    text = _page_text(h.client.get("/oauth/authorize", params=_authorize_params(client_id="env-client")))
+    text = _page_text(_open_page(h, _authorize_params(client_id="env-client")))
 
     assert "「env-client」" in text
 
 
-# Classroom Sign-in (ADR 0108): the Authorization Page remembers a student's sitting in this browser.
+# Confirmation for an existing Router Sign-in (ADR 0113): every OAuth Client confirms.
 
-SIGN_IN_COOKIE = "vcr_classroom_sign_in"
-NOT_ME = "不是我／用邀請碼加入其他課堂"
+OLD_SIGN_IN_COOKIE = "vcr_classroom_sign_in"
+NOT_ME = "不是我"
+OTHER_INVITE = "用其他邀請碼"
 
 
-def _sign_in_set_cookie(response) -> str | None:
+def _set_cookie_header(response, name: str) -> str | None:
     for header in response.headers.get_list("set-cookie"):
-        if header.startswith(f"{SIGN_IN_COOKIE}="):
+        if header.startswith(f"{name}="):
             return header
     return None
 
 
-def test_nickname_redeem_sets_a_host_only_classroom_sign_in_that_carries_no_secret(h):
+def _deletes_cookie(response, name: str) -> bool:
+    header = (_set_cookie_header(response, name) or "").lower()
+    return "max-age=0" in header or "expires=thu, 01 jan 1970" in header
+
+
+def _signed_in(h: "Harness") -> bool:
+    """The browser's Router Sign-in still opens the Portal."""
+    return h.client.get("/auth/me").status_code == 200
+
+
+def _continue(h: "Harness", session_id, **params):
+    form = {**_authorize_params(**params), "method": "continue", "class_session_id": str(session_id)}
+    return h.client.post("/oauth/authorize", data=form)
+
+
+def _not_me(h: "Harness", **params):
+    return h.client.post("/oauth/authorize", data={**_authorize_params(**params), "method": "not_me"})
+
+
+def _other_invite(h: "Harness", **params):
+    """「用其他邀請碼」 on the confirmation page, then the Sign-in Page that it opens."""
+    response = h.client.post("/oauth/authorize", data={**_authorize_params(**params), "method": "other_invite"})
+    assert _goes_to_sign_in(response), response.text
+    return h.client.get(SIGN_IN)
+
+
+def test_a_sign_in_writes_no_classroom_sign_in_cookie(h):
     _, _, session = h.live_session()
 
     response = _nickname_post(h, session["invite_code"], "Ada")
 
-    assert response.status_code == 303
-    header = _sign_in_set_cookie(response)
-    assert header is not None
-    attributes = [part.strip().lower() for part in header.split(";")]
-    assert "httponly" in attributes
-    assert "samesite=lax" in attributes
-    assert "path=/" in attributes
-    assert not any(a.startswith("domain=") for a in attributes)
-    value = h.client.cookies.get(SIGN_IN_COOKIE)
-    decoded = _b64json(value.partition(".")[0])
-    text = json.dumps(decoded, ensure_ascii=False)
-    assert session["invite_code"] not in text
-    assert "vcr_sk_" not in text
-    assert "以 Ada" not in text, text
-
-
-def test_classroom_sign_in_lasts_until_the_sittings_end_in_the_browser(h):
-    _, _, session = h.live_session()
-
-    response = _nickname_post(h, session["invite_code"], "Ada")
-
-    header = _sign_in_set_cookie(response)
-    expires = next(p.strip()[len("expires="):] for p in header.split(";") if p.strip().lower().startswith("expires="))
-    browser_expiry = datetime.strptime(expires, "%a, %d %b %Y %H:%M:%S GMT").replace(tzinfo=UTC)
-    assert int(browser_expiry.timestamp()) == _sitting_expiry(session)
+    assert response.status_code == 302
+    assert _set_cookie_header(response, OLD_SIGN_IN_COOKIE) is None
+    assert h.client.cookies.get(OLD_SIGN_IN_COOKIE) is None
 
 
 def test_second_client_shows_the_confirmation_page_instead_of_the_invite_code(h):
@@ -1931,17 +2083,9 @@ def test_second_client_shows_the_confirmation_page_instead_of_the_invite_code(h)
     assert 'name="invite_code"' not in response.text
     assert "以 Ada 繼續（Demo・Week 1）" in text
     assert "「VansPod」" in text
+    assert OTHER_INVITE in text
     assert NOT_ME in text
     assert "未經驗證" not in text
-
-
-def _continue(h: "Harness", session_id, **params):
-    form = {**_authorize_params(**params), "method": "continue", "class_session_id": str(session_id)}
-    return h.client.post("/oauth/authorize", data=form)
-
-
-def _not_me(h: "Harness", **params):
-    return h.client.post("/oauth/authorize", data={**_authorize_params(**params), "method": "not_me"})
 
 
 def test_continue_gives_the_same_classroom_key_without_a_new_seat(h):
@@ -1961,7 +2105,7 @@ def test_continue_gives_the_same_classroom_key_without_a_new_seat(h):
     assert len(h.repo.list_session_redemptions(klass["id"])) == 1
 
 
-def test_openid_student_key_continue_names_the_first_join_method(h):
+def test_openid_student_key_continue_names_the_join_method(h):
     _, _, session = h.live_session()
     _nickname_code(h, session["invite_code"], "Ada")
 
@@ -1972,6 +2116,18 @@ def test_openid_student_key_continue_names_the_first_join_method(h):
     assert claims["login_method"] == "nickname"
     assert claims["name"] == "Ada"
     assert claims["class_session_id"] == session["id"]
+
+
+def test_continue_gives_an_id_token_that_names_the_current_router_sign_in(h):
+    _, _, session = h.live_session()
+    _nickname_code(h, session["invite_code"], "Ada")
+    sign_in_id = h.repo.authenticate_router_sign_in(h.client.cookies.get("vcr_portal_session")).sign_in_id
+
+    code = _query(_continue(h, session["id"], **STUDENT_PARAMS).headers["location"])["code"]
+    body = _student_token(h, code).json()
+
+    claims = _verify_rs256(body["id_token"], h.client.get("/oauth/jwks").json())
+    assert claims["sid"] == sign_in_id
 
 
 def test_two_sittings_show_two_buttons_and_each_gives_its_own_key(h):
@@ -1988,26 +2144,76 @@ def test_two_sittings_show_two_buttons_and_each_gives_its_own_key(h):
     assert picked["access_token"] == key2 != key1
 
 
-def test_not_me_removes_every_classroom_sign_in_and_shows_the_invite_code_form(h):
-    teacher, klass, week1 = h.live_session()
-    week2 = h.repo.create_class_session(klass["id"], teacher["id"], "Week 2")
-    _nickname_code(h, week1["invite_code"], "Ada")
-    _nickname_code(h, week2["invite_code"], "Ada")
+def test_a_seat_taken_on_the_portal_is_offered_on_the_authorization_page(h):
+    _, _, session = h.live_session()
+    h.sign_in("ming@gmail.com", "王小明")
+    assert h.client.post("/sessions/redeem", json={"invite_code": session["invite_code"]}).status_code == 200
+
+    page = h.client.get("/oauth/authorize", params=_authorize_params())
+
+    assert "以 王小明 繼續（Demo・Week 1）" in _page_text(page)
+    assert 'name="invite_code"' not in page.text
+
+
+def test_a_signed_in_person_with_no_sitting_still_confirms(h):
+    h.sign_in("ming@gmail.com", "王小明")
+
+    page = h.client.get("/oauth/authorize", params=_authorize_params())
+
+    assert page.status_code == 200
+    text = _page_text(page)
+    assert "王小明" in text
+    assert "繼續（" not in text
+    assert OTHER_INVITE in text
+    assert NOT_ME in text
+
+
+# 「不是我」 is a Sign-out (ADR 0113, ADR 0114).
+
+
+def test_not_me_ends_the_router_sign_in_and_opens_the_sign_in_page(h):
+    _, _, session = h.live_session()
+    _nickname_code(h, session["invite_code"], "Ada")
 
     response = _not_me(h)
 
-    assert response.status_code == 200
-    assert 'name="invite_code"' in response.text
-    header = _sign_in_set_cookie(response)
-    assert header is not None and ("max-age=0" in header.lower() or "expires=thu, 01 jan 1970" in header.lower())
-    assert h.client.cookies.get(SIGN_IN_COOKIE) is None
-    again = h.client.get("/oauth/authorize", params=_authorize_params())
-    assert 'name="invite_code"' in again.text
-    assert _continue(h, week1["id"]).status_code == 400
+    assert _goes_to_sign_in(response)
+    assert "accounts.google.com" not in response.headers["location"]
+    assert _deletes_cookie(response, "vcr_portal_session")
+    assert not _signed_in(h)
+    assert 'name="invite_code"' in h.client.get(SIGN_IN).text
+    assert _goes_to_sign_in(h.client.get("/oauth/authorize", params=_authorize_params()))
+    assert _goes_to_sign_in(_continue(h, session["id"]))
 
 
-@pytest.mark.parametrize("action", ["continue", "not_me"])
-def test_continue_or_not_me_from_another_origin_is_refused(h, action):
+def test_not_me_revokes_the_sign_in_even_if_its_token_comes_back(h):
+    _, _, session = h.live_session()
+    _nickname_code(h, session["invite_code"], "Ada")
+    token = h.client.cookies.get("vcr_portal_session")
+
+    _not_me(h)
+    h.client.cookies.set("vcr_portal_session", token)
+
+    assert not _signed_in(h)
+    assert _goes_to_sign_in(h.client.get("/oauth/authorize", params=_authorize_params()))
+
+
+def test_after_not_me_the_next_student_goes_straight_back_to_the_client(h):
+    _, _, session = h.live_session()
+    ada = _token(h, _nickname_code(h, session["invite_code"], "Ada")).json()["access_token"]
+    _not_me(h)
+
+    page = h.client.get(SIGN_IN)
+    resumed = _finish(h, _sign_in_post(h, page, method="nickname", invite_code=session["invite_code"], nickname="Bob"))
+
+    assert resumed.status_code == 302, resumed.text
+    bob = _token(h, _query(resumed.headers["location"])["code"]).json()["access_token"]
+    assert bob != ada
+    assert h.repo.verify_api_key_context(bob).name == "Bob"
+
+
+@pytest.mark.parametrize("action", ["continue", "not_me", "other_invite"])
+def test_confirmation_buttons_from_another_origin_are_refused(h, action):
     _, _, session = h.live_session()
     _nickname_code(h, session["invite_code"], "Ada")
     form = {**_authorize_params(), "method": action, "class_session_id": str(session["id"])}
@@ -2016,33 +2222,10 @@ def test_continue_or_not_me_from_another_origin_is_refused(h, action):
 
     assert response.status_code == 403
     assert "location" not in response.headers
-    assert _sign_in_set_cookie(response) is None
+    assert _signed_in(h)
 
 
-def _replace_sign_in_cookie(h: "Harness", value: str) -> None:
-    h.client.cookies.clear()
-    h.client.cookies.set(SIGN_IN_COOKIE, value)
-
-
-def test_forged_or_changed_classroom_sign_in_is_ignored(h):
-    _, _, session = h.live_session()
-    _nickname_code(h, session["invite_code"], "Ada")
-    bob = _token(h, _nickname_code(h, session["invite_code"], "Bob")).json()
-    body, _, signature = h.client.cookies.get(SIGN_IN_COOKIE).partition(".")
-    payload = _b64json(body)
-    bob_id = h.repo.verify_api_key_context(bob["access_token"]).user_id
-    payload["v"] = [dict(payload["v"][0], u=bob_id + 1)]
-    changed = base64.urlsafe_b64encode(json.dumps(payload).encode()).rstrip(b"=").decode()
-
-    for value in (f"{changed}.{signature}", "not-a-sealed-value", f"{body}.AAAA"):
-        _replace_sign_in_cookie(h, value)
-        response = h.client.get("/oauth/authorize", params=_authorize_params())
-        assert 'name="invite_code"' in response.text
-        assert NOT_ME not in _page_text(response)
-        assert _continue(h, session["id"]).status_code == 400
-
-
-def test_continue_with_a_sitting_not_in_the_cookie_is_refused(h):
+def test_continue_with_a_sitting_with_no_student_standing_is_refused(h):
     teacher, klass, week1 = h.live_session()
     week2 = h.repo.create_class_session(klass["id"], teacher["id"], "Week 2")
     _nickname_code(h, week1["invite_code"], "Ada")
@@ -2051,6 +2234,7 @@ def test_continue_with_a_sitting_not_in_the_cookie_is_refused(h):
         response = _continue(h, session_id)
         assert response.status_code == 400
         assert "location" not in response.headers
+        assert "找不到這堂課" in _page_text(response)
 
 
 def test_registered_client_name_is_marked_unverified_on_the_confirmation_page(h):
@@ -2066,64 +2250,42 @@ def test_registered_client_name_is_marked_unverified_on_the_confirmation_page(h)
     assert REGISTERED_NOTE in text
 
 
-# Classroom Sign-in validity (ADR 0108): each read applies the Key Check rules to the student's key.
-
-
-def _sign_in_sittings(h: "Harness") -> list[int]:
-    """The Class Session ids that the browser's Classroom Sign-in cookie still holds."""
-    value = h.client.cookies.get(SIGN_IN_COOKIE)
-    return [] if value is None else [entry["s"] for entry in _b64json(value.partition(".")[0])["v"]]
-
-
-def _deletes_sign_in(response) -> bool:
-    header = (_sign_in_set_cookie(response) or "").lower()
-    return "max-age=0" in header or "expires=thu, 01 jan 1970" in header
+# The student Standing (ADR 0113): each use applies the Key Check rule to the seat.
 
 
 def _end_early(h: "Harness", klass: dict, session: dict) -> None:
     h.repo.update_class_session(klass["id"], session["id"], status="ended")
 
 
-def _disable_student(h: "Harness", klass: dict, session: dict) -> None:
-    h.repo.update_user(h.repo.list_session_redemptions(klass["id"])[0]["user_id"], status="inactive")
-
-
 def _end_class(h: "Harness", klass: dict, session: dict) -> None:
     h.repo.set_class_status(klass["id"], "ended")
 
 
-def _invalid_sign_in_case(h: "Harness", invalidate) -> tuple[dict, dict]:
+@pytest.mark.parametrize("invalidate", [_end_early, _end_class])
+def test_an_ended_sitting_is_not_offered_and_cannot_continue(h, invalidate):
     _, klass, session = h.live_session()
     _nickname_code(h, session["invite_code"], "Ada")
     invalidate(h, klass, session)
-    return klass, session
+
+    page = h.client.get("/oauth/authorize", params=_authorize_params())
+    continued = _continue(h, session["id"])
+
+    assert page.status_code == 200
+    assert "以 Ada 繼續" not in _page_text(page)
+    assert continued.status_code == 400
+    assert "location" not in continued.headers
 
 
-@pytest.mark.parametrize("invalidate", [_end_early, _disable_student, _end_class])
-def test_invalid_classroom_sign_in_shows_the_invite_code_form_and_is_removed(h, invalidate):
-    _invalid_sign_in_case(h, invalidate)
+def test_a_disabled_student_has_no_sign_in_and_cannot_continue(h):
+    _, klass, session = h.live_session()
+    _nickname_code(h, session["invite_code"], "Ada")
+    h.repo.update_user(h.repo.list_session_redemptions(klass["id"])[0]["user_id"], status="inactive")
 
-    response = h.client.get("/oauth/authorize", params=_authorize_params())
-
-    assert response.status_code == 200
-    assert 'name="invite_code"' in response.text
-    assert NOT_ME not in _page_text(response)
-    assert _deletes_sign_in(response)
-    assert h.client.cookies.get(SIGN_IN_COOKIE) is None
+    assert _goes_to_sign_in(h.client.get("/oauth/authorize", params=_authorize_params()))
+    assert _goes_to_sign_in(_continue(h, session["id"]))
 
 
-@pytest.mark.parametrize("invalidate", [_end_early, _disable_student, _end_class])
-def test_invalid_classroom_sign_in_cannot_continue(h, invalidate):
-    _, session = _invalid_sign_in_case(h, invalidate)
-
-    response = _continue(h, session["id"])
-
-    assert response.status_code == 400
-    assert "location" not in response.headers
-    assert _deletes_sign_in(response)
-
-
-def test_classroom_sign_in_stops_after_the_class_end_date(h):
+def test_a_sitting_stops_being_offered_after_the_class_end_date(h):
     teacher = h.repo.upsert_google_user("teacher@school.edu", "Teacher")
     klass = h.repo.create_class(teacher["id"], "Demo", (datetime.now(UTC) + timedelta(hours=1)).isoformat())
     session = h.repo.create_class_session(klass["id"], teacher["id"], "Week 1")
@@ -2132,34 +2294,31 @@ def test_classroom_sign_in_stops_after_the_class_end_date(h):
 
     response = h.client.get("/oauth/authorize", params=_authorize_params())
 
-    assert 'name="invite_code"' in response.text
-    assert _deletes_sign_in(response)
+    assert response.status_code == 200
+    assert "以 Ada 繼續" not in _page_text(response)
 
 
-def test_sitting_moved_later_hides_its_classroom_sign_in_but_keeps_it(h):
+def test_a_sitting_that_has_not_started_is_not_offered_until_it_starts(h):
     _, klass, session = h.live_session()
     key = _token(h, _nickname_code(h, session["invite_code"], "Ada")).json()["access_token"]
-    starts = datetime.now(UTC) + timedelta(hours=3)
+    starts = datetime.now(UTC) + timedelta(minutes=30)
     h.repo.update_class_session(
         klass["id"], session["id"], session_at=starts.isoformat(), expires_at=(starts + timedelta(hours=2)).isoformat()
     )
 
     hidden = h.client.get("/oauth/authorize", params=_authorize_params())
     refused = _continue(h, session["id"])
-    h.clock_offset = timedelta(hours=4)
+    h.clock_offset = timedelta(minutes=40)
     shown = h.client.get("/oauth/authorize", params=_authorize_params())
     again = _token(h, _query(_continue(h, session["id"]).headers["location"])["code"]).json()
 
-    assert 'name="invite_code"' in hidden.text
-    assert NOT_ME not in _page_text(hidden)
-    assert not _deletes_sign_in(hidden)
+    assert "以 Ada 繼續" not in _page_text(hidden)
     assert refused.status_code == 400
-    assert not _deletes_sign_in(refused)
     assert "以 Ada 繼續（Demo・Week 1）" in _page_text(shown)
     assert again["access_token"] == key
 
 
-def test_only_the_invalid_one_of_two_classroom_sign_ins_is_removed(h):
+def test_only_the_sitting_that_ended_is_hidden(h):
     teacher, klass, week1 = h.live_session()
     week2 = h.repo.create_class_session(klass["id"], teacher["id"], "Week 2")
     _nickname_code(h, week1["invite_code"], "Ada")
@@ -2171,34 +2330,195 @@ def test_only_the_invalid_one_of_two_classroom_sign_ins_is_removed(h):
     text = _page_text(response)
     assert "以 Ada 繼續（Demo・Week 2）" in text
     assert "Week 1" not in text
-    assert _sign_in_sittings(h) == [week2["id"]]
 
 
-def test_extended_sitting_moves_the_classroom_sign_in_expiry_on_the_next_use(h):
-    _, klass, session = h.live_session()
+def test_a_second_student_in_the_same_browser_replaces_the_first(h):
+    _, _, session = h.live_session()
     _nickname_code(h, session["invite_code"], "Ada")
-    extended = h.repo.update_class_session(
-        klass["id"], session["id"], expires_at=(datetime.now(UTC) + timedelta(hours=5)).isoformat()
-    )
+    bob = _token(h, _nickname_code(h, session["invite_code"], "Bob")).json()
 
-    response = _continue(h, session["id"])
+    text = _page_text(h.client.get("/oauth/authorize", params=_authorize_params()))
+    picked = _token(h, _query(_continue(h, session["id"]).headers["location"])["code"]).json()
 
-    header = _sign_in_set_cookie(response)
-    expires = next(p.strip()[len("expires="):] for p in header.split(";") if p.strip().lower().startswith("expires="))
-    browser_expiry = datetime.strptime(expires, "%a, %d %b %Y %H:%M:%S GMT").replace(tzinfo=UTC)
-    assert int(browser_expiry.timestamp()) == _sitting_expiry(extended)
+    assert "以 Bob 繼續（Demo・Week 1）" in text
+    assert "以 Ada" not in text, text
+    assert picked["access_token"] == bob["access_token"]
 
 
-# Teacher Portal Session (ADR 0108): `openid teacher` continues with the browser's Portal Session.
+def _last_used_at(h: "Harness", api_key: str) -> str | None:
+    with h.repo._connect() as conn:
+        row = conn.execute(
+            "SELECT last_used_at FROM api_keys WHERE key_hash = ?", (hashlib.sha256(api_key.encode()).hexdigest(),)
+        ).fetchone()
+    return row["last_used_at"]
 
-TEACHER_NOT_ME = "不是我／用其他 Google 帳號登入"
+
+def test_viewing_the_confirmation_page_does_not_record_a_use_of_the_key(h):
+    _, _, session = h.live_session()
+    key = _token(h, _nickname_code(h, session["invite_code"], "Ada")).json()["access_token"]
+    before = _last_used_at(h, key)
+    h.clock_offset = timedelta(minutes=5)
+
+    response = h.client.get("/oauth/authorize", params=_authorize_params())
+
+    assert "以 Ada 繼續（Demo・Week 1）" in _page_text(response)
+    assert _last_used_at(h, key) == before
+
+
+# 「用其他邀請碼」 (ADR 0113): the Sign-in Page for the same request, with the current Router Sign-in.
+
+
+def test_other_invite_code_opens_the_sign_in_page_for_the_same_request(h):
+    _, _, session = h.live_session()
+    _nickname_code(h, session["invite_code"], "Ada")
+
+    page = _other_invite(h, **STUDENT_PARAMS)
+
+    text = _page_text(page)
+    assert 'name="invite_code"' in page.text
+    assert "「VansPod」" in text
+    assert "以 Ada 加入" in text
+    assert _signed_in(h)
+
+
+def test_a_signed_in_google_user_takes_a_new_seat_without_google(tmp_path):
+    h = Harness(tmp_path, google=True)
+    teacher, klass, week1 = h.live_session()
+    week2 = h.repo.create_class_session(klass["id"], teacher["id"], "Week 2")
+    ming = h.sign_in("ming@gmail.com", "王小明")
+    h.repo.redeem_invite(week1["invite_code"], ming["id"])
+
+    page = _other_invite(h, **STUDENT_PARAMS)
+    posted = _sign_in_post(h, page, method="current", invite_code=week2["invite_code"])
+    resumed = _finish(h, posted)
+
+    assert posted.headers["location"] == RESUME
+    assert resumed.status_code == 302, resumed.text
+    body = _student_token(h, _query(resumed.headers["location"])["code"]).json()
+    context = h.repo.verify_api_key_context(body["access_token"])
+    assert (context.user_id, context.session_id) == (ming["id"], week2["id"])
+    claims = _verify_rs256(body["id_token"], h.client.get("/oauth/jwks").json())
+    assert claims["login_method"] == "google"
+
+
+def test_a_nickname_student_takes_a_seat_in_the_own_class_without_the_nickname(h):
+    teacher, klass, week1 = h.live_session()
+    week2 = h.repo.create_class_session(klass["id"], teacher["id"], "Week 2")
+    ada = h.repo.verify_api_key_context(
+        _token(h, _nickname_code(h, week1["invite_code"], "Ada")).json()["access_token"]
+    ).user_id
+    sign_in = h.client.cookies.get("vcr_portal_session")
+
+    page = _other_invite(h)
+    resumed = _finish(h, _sign_in_post(h, page, method="current", invite_code=week2["invite_code"]))
+
+    assert resumed.status_code == 302, resumed.text
+    context = h.repo.verify_api_key_context(_token(h, _query(resumed.headers["location"])["code"]).json()["access_token"])
+    assert (context.user_id, context.session_id) == (ada, week2["id"])
+    assert h.client.cookies.get("vcr_portal_session") == sign_in
+
+
+def test_a_nickname_student_with_another_class_types_a_nickname_and_becomes_another_user(h):
+    _, _, week1 = h.live_session()
+    other_teacher = h.repo.upsert_google_user("other@school.edu", "Other")
+    other_class = h.repo.create_class(other_teacher["id"], "Other", None)
+    other = h.repo.create_class_session(other_class["id"], other_teacher["id"], "Day 1")
+    _nickname_code(h, week1["invite_code"], "Ada")
+    old_token = h.client.cookies.get("vcr_portal_session")
+
+    page = _other_invite(h)
+    refused = _sign_in_post(h, page, method="current", invite_code=other["invite_code"])
+    resumed = _finish(h, _sign_in_post(h, page, method="nickname", invite_code=other["invite_code"], nickname="Ada"))
+
+    assert refused.status_code == 400
+    assert "location" not in refused.headers
+    assert "暱稱" in _page_text(refused)
+    assert resumed.status_code == 302, resumed.text
+    context = h.repo.verify_api_key_context(_token(h, _query(resumed.headers["location"])["code"]).json()["access_token"])
+    assert context.session_id == other["id"]
+    # The new user replaced the old Router Sign-in (switch_user).
+    h.client.cookies.clear()
+    h.client.cookies.set("vcr_portal_session", old_token)
+    assert not _signed_in(h)
+
+
+def test_the_current_sign_in_choice_needs_a_router_sign_in(h):
+    _, _, session = h.live_session()
+    page = _sign_in_page(h)
+
+    response = _sign_in_post(h, page, method="current", invite_code=session["invite_code"])
+
+    assert response.status_code == 401
+    assert "location" not in response.headers
+
+
+def test_the_teacher_confirmation_has_no_other_invite_code(h):
+    h.sign_in("lin@school.edu", "林老師")
+
+    response = h.client.post("/oauth/authorize", data={**_authorize_params(**TEACHER_PARAMS), "method": "other_invite"})
+
+    assert response.status_code == 400
+    assert "location" not in response.headers
+
+
+# The old Classroom Sign-in cookie is never read, and each answer deletes it (ADR 0113).
+
+
+def test_an_old_classroom_sign_in_cookie_is_not_read_and_is_deleted(h):
+    _, _, session = h.live_session()
+    h.client.cookies.set(OLD_SIGN_IN_COOKIE, "old-sealed-value")
+
+    response = h.client.get("/oauth/authorize", params=_authorize_params())
+
+    assert _goes_to_sign_in(response)
+    assert _deletes_cookie(response, OLD_SIGN_IN_COOKIE)
+    assert _goes_to_sign_in(_continue(h, session["id"]))
+
+
+def test_https_old_classroom_sign_in_cookie_is_deleted_as_a_secure_host_cookie(tmp_path):
+    h = Harness(tmp_path, public_url="https://router.example")
+    h.client.cookies.set("__Host-vcr_classroom_sign_in", "old-sealed-value")
+
+    response = h.client.get("/oauth/authorize", params=_authorize_params())
+
+    deleted = _set_cookie_header(response, "__Host-vcr_classroom_sign_in")
+    assert deleted is not None
+    attributes = {part.strip().lower() for part in deleted.split(";")[1:]}
+    assert {"secure", "path=/"} <= attributes
+
+
+def test_portal_logout_deletes_the_old_classroom_sign_in_cookie(h):
+    _, _, session = h.live_session()
+    _nickname_code(h, session["invite_code"], "Ada")
+    h.client.cookies.set(OLD_SIGN_IN_COOKIE, "old-sealed-value")
+
+    response = h.client.post("/auth/logout")
+
+    assert response.status_code == 200, response.text
+    assert _deletes_cookie(response, OLD_SIGN_IN_COOKIE)
+    assert _goes_to_sign_in(h.client.get("/oauth/authorize", params=_authorize_params()))
+
+
+def test_portal_logout_from_another_origin_is_still_refused(h):
+    _, _, session = h.live_session()
+    _nickname_code(h, session["invite_code"], "Ada")
+
+    response = h.client.post("/auth/logout", headers={"Origin": "https://evil.example"})
+
+    assert response.status_code == 403
+    assert _signed_in(h)
+
+
+# Teacher (ADR 0113): `openid teacher` continues with a teacher or admin Standing.
+
+TEACHER_NOT_ME = NOT_ME
 
 
 def _teacher_page(h: "Harness", **extra):
     return h.client.get("/oauth/authorize", params=_authorize_params(**TEACHER_PARAMS, **extra))
 
 
-def test_teacher_with_a_portal_session_sees_the_confirmation_page(h):
+def test_teacher_with_a_router_sign_in_sees_the_confirmation_page(h):
     h.sign_in("lin@school.edu", "林老師")
 
     response = _teacher_page(h)
@@ -2209,6 +2529,7 @@ def test_teacher_with_a_portal_session_sees_the_confirmation_page(h):
     assert "以 林老師 繼續" in text
     assert "「社團預約板」" in text
     assert TEACHER_NOT_ME in text
+    assert OTHER_INVITE not in text
     assert "以 Google 帳號登入" not in text
 
 
@@ -2240,30 +2561,57 @@ def test_teacher_continue_gets_the_signed_id_token_without_google(tmp_path, emai
     assert "vcr_sk_" not in token.text
 
 
-def test_teacher_not_me_goes_to_google_and_finishes_as_the_new_teacher(tmp_path):
+def test_teacher_token_needs_a_teacher_standing_from_the_role_table(tmp_path):
+    """A teacher named only by the legacy users.role column gets no teacher ID token (ADR 0113)."""
+    h = Harness(tmp_path, google=True)
+    user = h.sign_in("lin@school.edu", "林老師")
+    code = _query(_teacher_continue(h).headers["location"])["code"]
+    h.repo.update_user(user["id"], role="teacher")
+    with h.repo._connect() as conn:
+        conn.execute("DELETE FROM user_roles WHERE user_id = ?", (user["id"],))
+
+    response = _teacher_token(h, code)
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_grant"
+    assert "id_token" not in response.json()
+
+
+def test_teacher_not_me_ends_the_sign_in_and_finishes_as_the_new_teacher(tmp_path):
     h = Harness(tmp_path, google=True)
     h.sign_in("lin@school.edu", "林老師")
-    assert "https://accounts.google.com" in _form_action(_teacher_page(h))
+    old_token = h.client.cookies.get("vcr_portal_session")
 
     response = _not_me(h, **TEACHER_PARAMS)
+    page = h.client.get(SIGN_IN)
+    callback = _google_callback(
+        h,
+        _sign_in_post(h, page, method="google"),
+        GoogleUserClaims(email="wang@school.edu", name="王老師", google_sub="sub-wang"),
+    )
+    resumed = _resume(h)
 
-    assert response.status_code == 303
-    assert response.headers["location"] == "/auth/google/login?client=authorize"
+    assert _goes_to_sign_in(response)
+    assert "accounts.google.com" not in response.headers["location"]
     assert "vcr_oauth_pending" in response.cookies
-    other = h.sign_in("wang@school.edu", "王老師")
-    code = _query(_resume(h).headers["location"])["code"]
-    claims = _b64json(_teacher_token(h, code).json()["id_token"].split(".")[1])
-    assert claims["sub"] == str(other["id"])
+    assert "教師登入" in page.text
+    assert callback.headers["location"] == RESUME
+    claims = _b64json(_teacher_token(h, _query(resumed.headers["location"])["code"]).json()["id_token"].split(".")[1])
+    assert claims["name"] == "王老師"
+    assert claims["sub"] == str(h.repo.get_user_by_email("wang@school.edu")["id"])
+    h.client.cookies.clear()
+    h.client.cookies.set("vcr_portal_session", old_token)
+    assert not _signed_in(h)
 
 
-def test_teacher_portal_session_older_than_two_hours_gets_the_google_only_teacher_page(h):
+def test_teacher_router_sign_in_older_than_two_hours_gets_the_google_only_teacher_page(h):
     user = h.repo.upsert_google_user("lin@school.edu", "林老師")
-    token, _ = h.repo.create_portal_session(
+    token, _ = h.repo.create_router_sign_in(
         user["id"], "Test browser", now=datetime.now(UTC) - timedelta(hours=2, seconds=1)
     )
     h.client.cookies.set("vcr_portal_session", token)
 
-    response = _teacher_page(h)
+    response = _open_page(h, _authorize_params(**TEACHER_PARAMS))
 
     assert response.status_code == 200
     text = _page_text(response)
@@ -2272,10 +2620,10 @@ def test_teacher_portal_session_older_than_two_hours_gets_the_google_only_teache
     assert TEACHER_NOT_ME not in text
 
 
-def test_student_portal_session_keeps_the_google_only_teacher_page(h):
+def test_student_router_sign_in_keeps_the_google_only_teacher_page(h):
     h.sign_in("ming@gmail.com", "王小明")
 
-    response = _teacher_page(h)
+    response = _open_page(h, _authorize_params(**TEACHER_PARAMS))
 
     text = _page_text(response)
     assert "以 Google 帳號登入" in text
@@ -2284,25 +2632,25 @@ def test_student_portal_session_keeps_the_google_only_teacher_page(h):
 
 
 @pytest.mark.parametrize("email", [None, "ming@gmail.com"])
-def test_teacher_continue_without_a_teachers_portal_session_is_refused(h, email):
+def test_teacher_continue_without_a_teachers_router_sign_in_opens_the_sign_in_page(h, email):
     if email:
         h.sign_in(email, "王小明")
 
     response = _teacher_continue(h)
 
-    assert response.status_code == 400
-    assert "location" not in response.headers
-    assert "以 Google 帳號登入" in _page_text(response)
+    assert _goes_to_sign_in(response)
+    assert "以 Google 帳號登入" in _page_text(h.client.get(SIGN_IN))
 
 
-def test_classroom_request_never_offers_the_teachers_portal_session(h):
+def test_a_student_request_never_offers_the_teachers_standing(h):
     h.sign_in("lin@school.edu", "林老師")
 
     for params in ({}, STUDENT_PARAMS):
-        response = h.client.get("/oauth/authorize", params=_authorize_params(**params))
-        assert 'name="invite_code"' in response.text
-        assert "林老師" not in _page_text(response)
-        assert NOT_ME not in _page_text(response)
+        response = _open_page(h, _authorize_params(**params))
+        text = _page_text(response)
+        assert "以 林老師 繼續" not in text
+        assert "繼續（" not in text
+        assert OTHER_INVITE in text
 
 
 def test_teacher_continue_from_another_origin_is_refused(h):
@@ -2315,33 +2663,19 @@ def test_teacher_continue_from_another_origin_is_refused(h):
     assert "location" not in response.headers
 
 
-# Classroom Sign-in by Google, and Portal logout (VC-175)
+def test_teacher_confirmation_never_shows_the_email(h):
+    h.sign_in("lin@school.edu", "")
+
+    response = _teacher_page(h)
+
+    assert TEACHER_NOT_ME in _page_text(response)
+    assert "lin@school.edu" not in response.text
 
 
-def _cookie_attributes(header: str) -> set[str]:
-    return {part.strip().lower() for part in header.split(";")[1:] if not part.strip().lower().startswith("expires=")}
+# Google students continue with the Router Sign-in too (ADR 0113).
 
 
-def test_google_resume_sets_the_same_classroom_sign_in_cookie_as_a_nickname_join(h):
-    _, _, session = h.live_session()
-    nickname_header = _sign_in_set_cookie(_nickname_post(h, session["invite_code"], "Ada"))
-    h.client.cookies.clear()
-    h.sign_in("ming@gmail.com", "王小明")
-    _choose_google(h, session["invite_code"], **STUDENT_PARAMS)
-
-    resumed = _resume(h)
-
-    assert resumed.status_code == 302, resumed.text
-    header = _sign_in_set_cookie(resumed)
-    assert header is not None
-    assert _cookie_attributes(header) == _cookie_attributes(nickname_header)
-    text = json.dumps(_b64json(h.client.cookies.get(SIGN_IN_COOKIE).partition(".")[0]), ensure_ascii=False)
-    assert session["invite_code"] not in text
-    assert "ming@gmail.com" not in text
-    assert "vcr_sk_" not in text
-
-
-def test_google_classroom_sign_in_continues_with_the_same_key_and_the_google_login_method(h):
+def test_google_student_continues_with_the_same_key_and_the_google_login_method(h):
     _, klass, session = h.live_session(seat_limit=1)
     student = h.sign_in("ming@gmail.com", "王小明")
     _choose_google(h, session["invite_code"], **STUDENT_PARAMS)
@@ -2358,132 +2692,6 @@ def test_google_classroom_sign_in_continues_with_the_same_key_and_the_google_log
     claims = _verify_rs256(body["id_token"], h.client.get("/oauth/jwks").json())
     assert claims["login_method"] == "google"
     assert claims["sub"] == str(student["id"])
-
-
-def test_portal_invite_code_redeem_sets_no_classroom_sign_in(h):
-    _, _, session = h.live_session()
-    h.sign_in("ming@gmail.com", "王小明")
-
-    response = h.client.post("/sessions/redeem", json={"invite_code": session["invite_code"]})
-
-    assert response.status_code == 200, response.text
-    assert _sign_in_set_cookie(response) is None
-    page = h.client.get("/oauth/authorize", params=_authorize_params())
-    assert 'name="invite_code"' in page.text
-    assert NOT_ME not in _page_text(page)
-
-
-def test_portal_logout_removes_the_classroom_sign_in(h):
-    _, _, session = h.live_session()
-    h.sign_in("ming@gmail.com", "王小明")
-    _nickname_code(h, session["invite_code"], "Ada")
-
-    response = h.client.post("/auth/logout")
-
-    assert response.status_code == 200, response.text
-    header = _sign_in_set_cookie(response)
-    assert header is not None and ("max-age=0" in header.lower() or "expires=thu, 01 jan 1970" in header.lower())
-    assert h.client.cookies.get(SIGN_IN_COOKIE) is None
-    page = h.client.get("/oauth/authorize", params=_authorize_params())
-    assert 'name="invite_code"' in page.text
-    assert NOT_ME not in _page_text(page)
-
-
-def test_portal_logout_from_another_origin_is_still_refused(h):
-    _, _, session = h.live_session()
-    _nickname_code(h, session["invite_code"], "Ada")
-
-    response = h.client.post("/auth/logout", headers={"Origin": "https://evil.example"})
-
-    assert response.status_code == 403
-    assert _sign_in_set_cookie(response) is None
-    assert h.client.cookies.get(SIGN_IN_COOKIE) is not None
-
-
-# Review fixes (VC-172)
-
-
-def test_a_second_student_in_the_same_sitting_replaces_the_first_on_this_browser(h):
-    _, _, session = h.live_session()
-    _nickname_code(h, session["invite_code"], "Ada")
-    bob = _token(h, _nickname_code(h, session["invite_code"], "Bob")).json()
-
-    text = _page_text(h.client.get("/oauth/authorize", params=_authorize_params()))
-    picked = _token(h, _query(_continue(h, session["id"]).headers["location"])["code"]).json()
-
-    assert "以 Bob 繼續（Demo・Week 1）" in text
-    assert "以 Ada" not in text, text
-    assert picked["access_token"] == bob["access_token"]
-    assert _sign_in_sittings(h) == [session["id"]]
-
-
-@pytest.mark.parametrize("class_end", ["status", "end_date"])
-def test_sitting_moved_later_in_an_ended_class_removes_its_classroom_sign_in(h, class_end):
-    teacher = h.repo.upsert_google_user("teacher@school.edu", "Teacher")
-    klass = h.repo.create_class(teacher["id"], "Demo", (datetime.now(UTC) + timedelta(hours=1)).isoformat())
-    session = h.repo.create_class_session(klass["id"], teacher["id"], "Week 1")
-    _nickname_code(h, session["invite_code"], "Ada")
-    starts = datetime.now(UTC) + timedelta(hours=3)
-    h.repo.update_class_session(
-        klass["id"], session["id"], session_at=starts.isoformat(), expires_at=(starts + timedelta(hours=2)).isoformat()
-    )
-    if class_end == "status":
-        _end_class(h, klass, session)
-    else:
-        h.clock_offset = timedelta(minutes=90)
-
-    response = h.client.get("/oauth/authorize", params=_authorize_params())
-
-    assert 'name="invite_code"' in response.text
-    assert _deletes_sign_in(response)
-    assert h.client.cookies.get(SIGN_IN_COOKIE) is None
-
-
-def _last_used_at(h: "Harness", api_key: str) -> str | None:
-    with h.repo._connect() as conn:
-        row = conn.execute(
-            "SELECT last_used_at FROM api_keys WHERE key_hash = ?", (hashlib.sha256(api_key.encode()).hexdigest(),)
-        ).fetchone()
-    return row["last_used_at"]
-
-
-def test_viewing_the_confirmation_page_does_not_record_a_use_of_the_key(h):
-    _, _, session = h.live_session()
-    key = _token(h, _nickname_code(h, session["invite_code"], "Ada")).json()["access_token"]
-    before = _last_used_at(h, key)
-    h.clock_offset = timedelta(minutes=5)
-
-    response = h.client.get("/oauth/authorize", params=_authorize_params())
-
-    assert "以 Ada 繼續（Demo・Week 1）" in _page_text(response)
-    assert _last_used_at(h, key) == before
-
-
-def test_https_classroom_sign_in_cookie_is_host_prefixed_and_secure(tmp_path):
-    h = Harness(tmp_path, public_url="https://router.example")
-    _, _, session = h.live_session()
-
-    joined = _nickname_post(h, session["invite_code"], "Ada")
-    page = h.client.get("/oauth/authorize", params=_authorize_params())
-    left = _not_me(h)
-
-    header = next(c for c in joined.headers.get_list("set-cookie") if c.startswith("__Host-vcr_classroom_sign_in="))
-    attributes = {part.strip().lower() for part in header.split(";")[1:]}
-    assert {"secure", "httponly", "path=/", "samesite=lax"} <= attributes
-    assert not any(a.startswith("domain=") for a in attributes)
-    assert "以 Ada 繼續（Demo・Week 1）" in _page_text(page)
-    deleted = next(c for c in left.headers.get_list("set-cookie") if c.startswith("__Host-vcr_classroom_sign_in="))
-    assert "secure" in deleted.lower()
-    assert h.client.cookies.get("__Host-vcr_classroom_sign_in") is None
-
-
-def test_teacher_confirmation_never_shows_the_email(h):
-    h.sign_in("lin@school.edu", "")
-
-    response = _teacher_page(h)
-
-    assert TEACHER_NOT_ME in _page_text(response)
-    assert "lin@school.edu" not in response.text
 
 
 # Four scope tokens, one meaning each (ADR 0109).
@@ -2648,7 +2856,7 @@ def test_a_website_never_gets_a_key_it_is_not_configured_for(h):
 
 
 def test_openid_student_page_says_it_checks_who_and_which_sitting_and_names_no_key(h):
-    response = h.client.get("/oauth/authorize", params=_authorize_params(**ROAD_TEST_STUDENT))
+    response = _open_page(h, _authorize_params(**ROAD_TEST_STUDENT))
 
     assert response.status_code == 200
     text = _page_text(response)
@@ -2659,15 +2867,15 @@ def test_openid_student_page_says_it_checks_who_and_which_sitting_and_names_no_k
 
 @pytest.mark.parametrize("scope", ["student key", "openid student key"])
 def test_student_page_with_key_still_says_the_client_gets_the_key(h, scope):
-    response = h.client.get("/oauth/authorize", params=_authorize_params(**EVERY_SCOPE, scope=scope))
+    response = _open_page(h, _authorize_params(**EVERY_SCOPE, scope=scope))
 
     assert "要取得你在這堂課的 Classroom API Key" in _page_text(response)
 
 
-def test_openid_student_sets_and_continues_with_the_classroom_sign_in(h):
+def test_openid_student_continues_with_the_router_sign_in(h):
     _, _, session = h.live_session()
     joined = _nickname_post(h, session["invite_code"], "Ada", **ROAD_TEST_STUDENT)
-    assert _sign_in_set_cookie(joined)
+    assert joined.status_code == 302, joined.text
 
     page = h.client.get("/oauth/authorize", params=_authorize_params(**ROAD_TEST_STUDENT))
     assert "以 Ada 繼續（Demo・Week 1）" in _page_text(page)
@@ -2680,13 +2888,13 @@ def test_openid_student_sets_and_continues_with_the_classroom_sign_in(h):
     assert set(response.json()) == {"id_token", "token_type", "expires_in", "scope"}
 
 
-def test_openid_student_never_takes_the_teachers_portal_session(h):
+def test_openid_student_never_takes_the_teachers_standing(h):
     h.sign_in("lin@school.edu", "林老師")
 
-    response = h.client.get("/oauth/authorize", params=_authorize_params(**ROAD_TEST_STUDENT))
+    response = _open_page(h, _authorize_params(**ROAD_TEST_STUDENT))
 
-    assert "林老師" not in response.text
-    assert 'name="invite_code"' in response.text
+    assert "以 林老師 繼續" not in _page_text(response)
+    assert "繼續（" not in _page_text(response)
 
 
 # The old names are gone (ADR 0109, Rollout step 4, VC-199).
@@ -2839,3 +3047,260 @@ def test_student_key_refresh_records_a_use_of_the_key(h):
 
     assert response.json()["access_token"] == tokens["access_token"]
     assert _last_used_at(h, tokens["access_token"]) != before
+
+
+# The Sign-in Page for an OAuth Client, and a fresh sign-in that goes straight back (ADR 0113, VC-232)
+
+WANG = GoogleUserClaims(email="wang@school.edu", name="王老師", google_sub="sub-wang")
+
+
+def test_a_refused_request_never_reaches_the_sign_in_page(h):
+    unknown = h.client.get("/oauth/authorize", params=_authorize_params(client_id="nobody"))
+    bad_scope = h.client.get("/oauth/authorize", params=_authorize_params(scope="openid teacher"))
+    no_pkce = h.client.get("/oauth/authorize", params=_authorize_params(code_challenge=None))
+
+    assert unknown.status_code == 400
+    for response in (unknown, bad_scope, no_pkce):
+        assert response.headers.get("location", "").split("?")[0] != SIGN_IN
+        assert "vcr_oauth_pending" not in response.cookies
+    assert _query(bad_scope.headers["location"])["error"] == "invalid_scope"
+    assert _query(no_pkce.headers["location"])["error"] == "invalid_request"
+
+
+def test_the_sign_in_page_needs_a_pending_request(h):
+    page = h.client.get(SIGN_IN)
+    posted = h.client.post(SIGN_IN, data={"pending": "x", "method": "google"})
+
+    assert page.status_code == 400
+    assert posted.status_code == 400
+    assert "location" not in posted.headers
+
+
+def test_teacher_mode_offers_only_google_and_names_the_client(h):
+    page = _sign_in_page(h, **TEACHER_PARAMS)
+    nickname = _sign_in_post(h, page, method="nickname", invite_code="X", nickname="Ada")
+
+    assert "「社團預約板」要確認你是 VCRouter 的教師" in _page_text(page)
+    assert 'value="google"' in page.text
+    assert 'name="invite_code"' not in page.text
+    assert 'name="nickname"' not in page.text
+    assert nickname.status_code == 400
+    assert "vcr_portal_session" not in nickname.cookies
+
+
+@pytest.mark.parametrize("registered", [False, True], ids=["configured", "registered"])
+def test_a_fresh_google_student_goes_straight_back_to_the_client(tmp_path, registered):
+    h = Harness(tmp_path, google=True)
+    _, _, session = h.live_session()
+    params = _registered_params(_registered_client_id(h)) if registered else {}
+
+    callback = _google_callback(h, _choose_google(h, session["invite_code"], **params))
+    resumed = _resume(h)
+
+    assert callback.headers["location"] == RESUME
+    assert resumed.status_code == 302, resumed.text
+    callback_uri = VSCODE_LOOPBACK if registered else AGENT_CALLBACK
+    assert resumed.headers["location"].startswith(callback_uri + "?")
+    ming = h.repo.get_user_by_email("ming@gmail.com")
+    code = _query(resumed.headers["location"])["code"]
+    if registered:
+        client_id = params["client_id"]
+        token = _token(h, code, redirect_uri=VSCODE_LOOPBACK, auth=None, client_id=client_id)
+    else:
+        token = _token(h, code)
+    context = h.repo.verify_api_key_context(token.json()["access_token"])
+    assert (context.user_id, context.session_id) == (ming["id"], session["id"])
+
+
+@pytest.mark.parametrize("registered", [False, True], ids=["configured", "registered"])
+def test_a_fresh_nickname_student_goes_straight_back_for_every_client(h, registered):
+    _, _, session = h.live_session()
+    params = _registered_params(_registered_client_id(h)) if registered else {}
+
+    resumed = _nickname_post(h, session["invite_code"], "Ada", **params)
+
+    assert resumed.status_code == 302, resumed.text
+    assert resumed.headers["location"].startswith((VSCODE_LOOPBACK if registered else AGENT_CALLBACK) + "?")
+
+
+def test_a_fresh_google_teacher_goes_straight_back_to_the_client(tmp_path):
+    h = Harness(tmp_path, google=True)
+
+    callback = _google_callback(h, _choose_google(h, **TEACHER_PARAMS), WANG)
+    resumed = _resume(h)
+
+    assert callback.headers["location"] == RESUME
+    assert resumed.status_code == 302, resumed.text
+    assert resumed.headers["location"].startswith(BOOKING_CALLBACK + "?")
+    claims = _b64json(_teacher_token(h, _query(resumed.headers["location"])["code"]).json()["id_token"].split(".")[1])
+    assert claims["name"] == "王老師"
+
+
+def test_teacher_mode_refuses_a_google_user_with_no_teacher_standing(tmp_path):
+    h = Harness(tmp_path, google=True)
+
+    _google_callback(h, _choose_google(h, **TEACHER_PARAMS), MING)
+    resumed = _resume(h)
+
+    assert resumed.status_code == 403
+    assert "location" not in resumed.headers
+    assert "此登入僅限教師" in resumed.text
+    assert "error=access_denied" in resumed.text
+    assert "vcr_oauth_pending" not in h.client.cookies
+
+
+def test_the_pending_request_is_used_once(tmp_path):
+    h = Harness(tmp_path, google=True)
+    _google_callback(h, _choose_google(h, **TEACHER_PARAMS), WANG)
+    assert _resume(h).status_code == 302
+
+    again = _resume(h)
+    next_request = h.client.get("/oauth/authorize", params=_authorize_params(**TEACHER_PARAMS))
+
+    assert "vcr_oauth_pending" not in h.client.cookies
+    assert "vcr_oauth_signed_in" not in h.client.cookies
+    assert again.status_code == 400
+    assert next_request.status_code == 200
+    assert "以 王老師 繼續" in _page_text(next_request)
+
+
+def test_a_student_meets_the_existing_sign_in_on_the_next_request(h):
+    _, _, session = h.live_session()
+    _nickname_code(h, session["invite_code"], "Ada")
+
+    next_request = h.client.get("/oauth/authorize", params=_authorize_params(**STUDENT_PARAMS))
+
+    assert next_request.status_code == 200
+    assert "以 Ada 繼續（Demo・Week 1）" in _page_text(next_request)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"signed_in": "1"}, {"fresh": "true"}, {"skip_confirm": "1"}, {"prompt": "none"}],
+)
+def test_no_address_parameter_skips_the_confirmation(h, extra):
+    h.sign_in("lin@school.edu", "林老師")
+
+    page = h.client.get("/oauth/authorize", params=_authorize_params(**TEACHER_PARAMS, **extra))
+    resumed = _resume(h, **extra)
+
+    assert page.status_code == 200
+    assert "以 林老師 繼續" in _page_text(page)
+    assert not resumed.headers.get("location", "").startswith(BOOKING_CALLBACK)
+
+
+@pytest.mark.parametrize("method", ["fresh", "signed_in", "google", "nickname"])
+def test_no_form_field_on_the_authorization_page_skips_the_confirmation(h, method):
+    h.sign_in("lin@school.edu", "林老師")
+    form = {**_authorize_params(**TEACHER_PARAMS), "method": method, "signed_in": "1", "fresh": "1"}
+
+    response = h.client.post("/oauth/authorize", data=form)
+
+    assert response.status_code == 400
+    assert "location" not in response.headers
+
+
+def test_an_existing_sign_in_does_not_skip_the_confirmation_on_resume(h):
+    h.sign_in("lin@school.edu", "林老師")
+    page = _sign_in_page(h, **TEACHER_PARAMS)
+    assert _pending_id(page)
+
+    resumed = _resume(h)
+
+    assert resumed.status_code == 200
+    assert "以 林老師 繼續" in _page_text(resumed)
+
+
+def test_a_fresh_sign_in_for_another_pending_request_does_not_skip(tmp_path):
+    h = Harness(tmp_path, google=True)
+    chosen = _choose_google(h, **TEACHER_PARAMS)
+    # Another tab starts a new request before the Google login comes back.
+    h.client.get("/oauth/authorize", params=_authorize_params(**TEACHER_PARAMS, state="other-tab"))
+
+    _google_callback(h, chosen, WANG)
+    resumed = _resume(h)
+
+    assert resumed.status_code == 200
+    assert "以 王老師 繼續" in _page_text(resumed)
+
+
+def test_a_fresh_sign_in_that_is_no_longer_the_browsers_sign_in_does_not_skip(tmp_path):
+    h = Harness(tmp_path, google=True)
+    _google_callback(h, _choose_google(h, **TEACHER_PARAMS), WANG)
+    # Another sign-in in this browser replaced the one that the Sign-in Page made.
+    h.sign_in("lin@school.edu", "林老師")
+
+    resumed = _resume(h)
+
+    assert resumed.status_code == 200
+    assert "以 林老師 繼續" in _page_text(resumed)
+
+
+def test_a_sign_in_page_form_of_another_pending_request_is_refused(h):
+    _, _, session = h.live_session()
+    first_tab = _sign_in_page(h)
+    # A second tab opens another client's request; the browser now holds that pending request.
+    _sign_in_page(h, **STUDENT_PARAMS)
+
+    response = _sign_in_post(h, first_tab, method="nickname", invite_code=session["invite_code"], nickname="Ada")
+    without_id = h.client.post(
+        SIGN_IN, data={"method": "nickname", "invite_code": session["invite_code"], "nickname": "Ada"}
+    )
+
+    for refused in (response, without_id):
+        assert refused.status_code == 400
+        assert "location" not in refused.headers
+        assert "vcr_portal_session" not in refused.cookies
+    assert h.client.cookies.get("vcr_portal_session") is None
+
+
+def test_a_sign_in_page_post_from_another_origin_is_refused(h):
+    _, _, session = h.live_session()
+    page = _sign_in_page(h)
+
+    response = h.client.post(
+        SIGN_IN,
+        data={"pending": _pending_id(page), "method": "nickname", "invite_code": session["invite_code"], "nickname": "Ada"},
+        headers={"Origin": "https://evil.example"},
+    )
+
+    assert response.status_code == 403
+    assert "vcr_portal_session" not in response.cookies
+
+
+def test_the_sign_in_page_marks_a_registered_clients_name_unverified(h):
+    client_id = _registered_client_id(h)
+
+    page = _sign_in_page(h, **_registered_params(client_id))
+
+    text = _page_text(page)
+    assert "「Visual Studio Code」（未經驗證的名稱）" in text
+    assert REGISTERED_NOTE in text
+    assert "在這台電腦上執行" in text
+    assert "Classroom API Key" in text
+
+
+def test_a_registered_client_never_gets_a_key_without_a_page_that_names_it(h):
+    _, _, session = h.live_session()
+    student = h.sign_in("ming@gmail.com", "王小明")
+    h.repo.redeem_invite(session["invite_code"], student["id"])
+    params = _authorize_params(**_registered_params(_registered_client_id(h)))
+
+    response = h.client.get("/oauth/authorize", params=params)
+    resumed = _resume(h)
+
+    assert response.status_code == 200
+    assert "以 王小明 繼續（Demo・Week 1）" in _page_text(response)
+    assert "（未經驗證的名稱）" in _page_text(response)
+    assert not resumed.headers.get("location", "").startswith(VSCODE_LOOPBACK)
+
+
+def test_the_sign_in_page_form_ends_only_at_itself_google_and_the_callback(tmp_path):
+    h = Harness(tmp_path, google=True)
+
+    page = _sign_in_page(h)
+
+    assert _form_action(page) == {"'self'", "https://accounts.google.com", "https://agent.example"}
+    assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
+    assert page.headers["x-frame-options"] == "DENY"
+    assert page.headers["cache-control"] == "no-store"

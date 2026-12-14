@@ -162,7 +162,7 @@ def test_fetch_refuses_a_body_that_is_not_a_json_object(tmp_path, content):
 def _sitting(client, repo):
     """A teacher opens a sitting through the Portal and a student redeems its invite."""
     teacher = _teacher(repo)
-    token, _ = repo.create_portal_session(teacher["id"], "Test browser")
+    token, _ = repo.create_router_sign_in(teacher["id"], "Test browser")
     cookies = {"vcr_portal_session": token}
     klass = repo.create_class(teacher["id"], "AI 素養", None)
     created = client.post(

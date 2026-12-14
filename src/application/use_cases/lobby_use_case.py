@@ -36,19 +36,18 @@ class LobbyHostUseCase:
 
         room.set_broadcast(_broadcast)
 
-    def _roles(self, user: dict[str, Any]) -> list[str]:
-        roles = user.get("roles")
-        if isinstance(roles, list) and roles:
-            return [str(r) for r in roles]
-        role = user.get("role")
-        return [str(role)] if role else []
+    # The host's rights come from the Standing that PortalUseCase.me worked out for this
+    # request (ADR 0113), never from `roles`.
+    def _standing(self, user: dict[str, Any]) -> dict[str, Any]:
+        standing = user.get("standing")
+        return standing if isinstance(standing, dict) else {}
 
     def _is_admin(self, user: dict[str, Any]) -> bool:
-        return "admin" in self._roles(user)
+        return bool(self._standing(user).get("admin"))
 
     def _is_host(self, user: dict[str, Any]) -> bool:
-        roles = self._roles(user)
-        return "admin" in roles or "teacher" in roles
+        standing = self._standing(user)
+        return bool(standing.get("admin") or standing.get("teacher"))
 
     def assert_host(self, user: dict[str, Any] | None) -> dict[str, Any]:
         if not user:

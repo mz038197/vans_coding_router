@@ -20,11 +20,20 @@ class AuthContext:
         return self.name or self.email
 
 
+# How a person signed in to the router (ADR 0113). A row from before the column counts as Google.
+SIGN_IN_GOOGLE = "google"
+SIGN_IN_NICKNAME = "nickname"
+SIGN_IN_METHODS = frozenset({SIGN_IN_GOOGLE, SIGN_IN_NICKNAME})
+
+
 @dataclass(frozen=True)
-class PortalSessionContext:
-    session_id: int
+class RouterSignInContext:
+    """One Router Sign-in (ADR 0113): one user in one browser. It holds no rights."""
+
+    sign_in_id: int
     user_id: int
     browser_description: str
     created_at: datetime
     last_seen_at: datetime
     absolute_expires_at: datetime
+    sign_in_method: str = SIGN_IN_GOOGLE

@@ -18,6 +18,7 @@ from src.infrastructure.config import AuthSettings, DatabaseSettings, RouterSett
 from src.infrastructure.repositories.sqlite_router_repository import SqliteRouterRepository
 from src.presentation.fastapi.error_handlers import register_error_handlers
 from src.presentation.fastapi.routers.portal_router import create_portal_router
+from src.presentation.fastapi.routers.sign_in_router import create_sign_in_router
 
 
 def _settings(
@@ -48,9 +49,9 @@ def _client(tmp_path, llm_gateway=None, base_url="http://127.0.0.1", **settings_
     settings = _settings(tmp_path, **settings_kwargs)
     repo = SqliteRouterRepository(settings.database.path, settings)
     app = FastAPI()
-    app.include_router(
-        create_portal_router(PortalUseCase(repo, settings, llm_gateway=llm_gateway), settings)
-    )
+    portal = PortalUseCase(repo, settings, llm_gateway=llm_gateway)
+    app.include_router(create_portal_router(portal, settings))
+    app.include_router(create_sign_in_router(portal, settings))
     return (
         TestClient(
             app,
@@ -63,7 +64,7 @@ def _client(tmp_path, llm_gateway=None, base_url="http://127.0.0.1", **settings_
 
 
 def _portal_cookie(repo, user: dict) -> dict[str, str]:
-    token, _ = repo.create_portal_session(user["id"], "Test browser")
+    token, _ = repo.create_router_sign_in(user["id"], "Test browser")
     return {"vcr_portal_session": token}
 
 
@@ -87,6 +88,18 @@ def test_google_oauth_state_rejects_tampered_signature():
     )
     state = service.create_state()
     assert not service.verify_state(state + "x")
+
+
+def test_google_oauth_state_names_its_return_place_and_a_changed_one_fails():
+    service = GoogleOAuthService(
+        client_id="client-id",
+        client_secret="client-secret",
+        redirect_uri="http://testserver/auth/google/callback",
+        session_secret="secret",
+    )
+    state = service.create_state("authorize")
+    assert service.state_return(state) == "authorize"
+    assert service.state_return(state.replace(":authorize:", ":portal:")) is None
 
 
 def test_google_oauth_state_rejects_expired_state():
@@ -493,7 +506,9 @@ def test_portal_login_is_a_split_page_with_brand_panel_and_no_top_nav(tmp_path):
     pane = shell[shell.index('id="login"'):]
     assert "<h1>歡迎回來</h1>" in pane
     assert "VCRouter" not in pane and "CRouter" not in pane
-    assert "/auth/google/login" in pane
+    # ADR 0113: one 登入 button opens the Sign-in Page; the Portal has no Google button.
+    assert 'href="/signin"' in pane
+    assert "/auth/google/login" not in pane
     # Only shown when /auth/config says registration is open.
     assert 'id="loginHint" class="login-hint hidden"' in pane
 
@@ -585,7 +600,7 @@ def test_dev_google_login_works_when_oauth_disabled(tmp_path):
     assert user["email"] == "student@gmail.com"
     token = response.cookies.get("vcr_portal_session")
     assert token
-    session = repo.authenticate_portal_session(token)
+    session = repo.authenticate_router_sign_in(token)
     assert session is not None
     assert session.user_id == user["id"]
     assert response.cookies.get("session_user_id") is None
@@ -599,7 +614,7 @@ def test_login_stores_normalized_browser_description(tmp_path):
         json={"email": "student@gmail.com", "name": "Student"},
         headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0) Chrome/123.0"},
     )
-    session = repo.authenticate_portal_session(response.cookies.get("vcr_portal_session"))
+    session = repo.authenticate_router_sign_in(response.cookies.get("vcr_portal_session"))
     assert session is not None
     assert session.browser_description == "Chrome on Windows"
 
@@ -614,7 +629,9 @@ def test_https_portal_uses_host_prefixed_secure_cookie(tmp_path):
     settings = replace(settings, public_url="https://portal.example.com")
     repo = SqliteRouterRepository(settings.database.path, settings)
     app = FastAPI()
-    app.include_router(create_portal_router(PortalUseCase(repo, settings), settings))
+    portal = PortalUseCase(repo, settings)
+    app.include_router(create_portal_router(portal, settings))
+    app.include_router(create_sign_in_router(portal, settings))
     client = TestClient(app, base_url=settings.public_url)
     oauth = GoogleOAuthService(
         client_id="cid",
@@ -655,7 +672,9 @@ def test_google_login_sets_a_portal_session_cookie_that_ends_with_the_browser(tm
     settings = replace(settings, public_url="https://portal.example.com")
     repo = SqliteRouterRepository(settings.database.path, settings)
     app = FastAPI()
-    app.include_router(create_portal_router(PortalUseCase(repo, settings), settings))
+    portal = PortalUseCase(repo, settings)
+    app.include_router(create_portal_router(portal, settings))
+    app.include_router(create_sign_in_router(portal, settings))
     client = TestClient(app, base_url=settings.public_url)
     oauth = GoogleOAuthService(
         client_id="cid",
@@ -740,7 +759,7 @@ def test_google_callback_sets_session_cookie(tmp_path):
     token = response.cookies.get("vcr_portal_session")
     assert token
     assert token != "1"
-    session = repo.authenticate_portal_session(token)
+    session = repo.authenticate_router_sign_in(token)
     assert session is not None
     assert session.user_id == 1
     assert response.cookies.get("session_user_id") is None
@@ -763,8 +782,10 @@ def test_google_callback_rejects_invalid_state(tmp_path):
         cookies={"oauth_state": "wrong-state"},
         follow_redirects=False,
     )
-    assert response.status_code == 302
-    assert "login_error=" in response.headers["location"]
+    # The Sign-in Page shows the notice itself; no text goes into the address (ADR 0113).
+    assert response.status_code == 400
+    assert "Google 登入狀態驗證失敗" in response.text
+    assert "vcr_portal_session" not in response.cookies
 
 
 def test_auth_me_rejects_forged_legacy_user_id_cookie(tmp_path):
@@ -782,7 +803,7 @@ def test_auth_me_rejects_forged_legacy_user_id_cookie(tmp_path):
 def test_auth_me_accepts_server_issued_portal_session(tmp_path):
     client, repo, _ = _client(tmp_path)
     user = repo.upsert_google_user("student@example.com", "Student")
-    token, _ = repo.create_portal_session(user["id"], "Test browser")
+    token, _ = repo.create_router_sign_in(user["id"], "Test browser")
 
     response = client.get(
         "/auth/me",
@@ -797,7 +818,7 @@ def test_auth_me_gives_the_portal_session_expiry_two_hours_after_the_sign_in(tmp
     client, repo, _ = _client(tmp_path)
     user = repo.upsert_google_user("teacher@example.com", "Teacher")
     signed_in_at = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=30)
-    token, _ = repo.create_portal_session(user["id"], "Test browser", now=signed_in_at)
+    token, _ = repo.create_router_sign_in(user["id"], "Test browser", now=signed_in_at)
 
     response = client.get("/auth/me", cookies={"vcr_portal_session": token})
 
@@ -810,34 +831,34 @@ def test_auth_me_gives_the_portal_session_expiry_two_hours_after_the_sign_in(tmp
 def test_logout_revokes_current_portal_session(tmp_path):
     client, repo, _ = _client(tmp_path)
     user = repo.upsert_google_user("student@example.com", "Student")
-    token, _ = repo.create_portal_session(user["id"], "Test browser")
+    token, _ = repo.create_router_sign_in(user["id"], "Test browser")
     client.cookies.set("vcr_portal_session", token)
 
     response = client.post("/auth/logout")
 
     assert response.status_code == 200
-    assert repo.authenticate_portal_session(token) is None
+    assert repo.authenticate_router_sign_in(token) is None
     assert client.get("/auth/me").status_code == 401
 
 
 def test_logout_gives_the_google_logout_url_when_google_login_is_configured(tmp_path):
     client, repo, _ = _client(tmp_path, google_client_id="cid", google_client_secret="csecret")
     user = repo.upsert_google_user("student@example.com", "Student")
-    token, _ = repo.create_portal_session(user["id"], "Test browser")
+    token, _ = repo.create_router_sign_in(user["id"], "Test browser")
     client.cookies.set("vcr_portal_session", token)
 
     response = client.post("/auth/logout")
 
     assert response.status_code == 200
     assert response.json()["google_logout_url"] == "https://accounts.google.com/Logout"
-    assert repo.authenticate_portal_session(token) is None
+    assert repo.authenticate_router_sign_in(token) is None
     assert client.get("/auth/me").status_code == 401
 
 
 def test_logout_gives_no_google_logout_url_when_google_login_is_not_configured(tmp_path):
     client, repo, _ = _client(tmp_path)
     user = repo.upsert_google_user("student@example.com", "Student")
-    client.cookies.set("vcr_portal_session", repo.create_portal_session(user["id"], "Test browser")[0])
+    client.cookies.set("vcr_portal_session", repo.create_router_sign_in(user["id"], "Test browser")[0])
 
     response = client.post("/auth/logout")
 
@@ -848,30 +869,30 @@ def test_logout_gives_no_google_logout_url_when_google_login_is_not_configured(t
 def test_user_can_list_and_revoke_another_signed_in_device(tmp_path):
     client, repo, _ = _client(tmp_path)
     user = repo.upsert_google_user("student@example.com", "Student")
-    current_token, current = repo.create_portal_session(user["id"], "Current browser")
-    other_token, other = repo.create_portal_session(user["id"], "Other browser")
+    current_token, current = repo.create_router_sign_in(user["id"], "Current browser")
+    other_token, other = repo.create_router_sign_in(user["id"], "Other browser")
     client.cookies.set("vcr_portal_session", current_token)
 
     listing = client.get("/auth/sessions")
     assert listing.status_code == 200
     assert {item["id"] for item in listing.json()["items"]} == {
-        current.session_id,
-        other.session_id,
+        current.sign_in_id,
+        other.sign_in_id,
     }
-    assert next(item for item in listing.json()["items"] if item["current"])["id"] == current.session_id
+    assert next(item for item in listing.json()["items"] if item["current"])["id"] == current.sign_in_id
 
-    revoked = client.delete(f"/auth/sessions/{other.session_id}")
+    revoked = client.delete(f"/auth/sessions/{other.sign_in_id}")
     assert revoked.status_code == 200
-    assert repo.authenticate_portal_session(other_token) is None
-    assert repo.authenticate_portal_session(current_token) is not None
+    assert repo.authenticate_router_sign_in(other_token) is None
+    assert repo.authenticate_router_sign_in(current_token) is not None
 
 
 def test_user_can_revoke_every_other_signed_in_device(tmp_path):
     client, repo, _ = _client(tmp_path)
     user = repo.upsert_google_user("student@example.com", "Student")
-    current_token, current = repo.create_portal_session(user["id"], "Current browser")
+    current_token, current = repo.create_router_sign_in(user["id"], "Current browser")
     other_tokens = [
-        repo.create_portal_session(user["id"], f"Other browser {index}")[0]
+        repo.create_router_sign_in(user["id"], f"Other browser {index}")[0]
         for index in range(2)
     ]
     client.cookies.set("vcr_portal_session", current_token)
@@ -880,9 +901,9 @@ def test_user_can_revoke_every_other_signed_in_device(tmp_path):
 
     assert response.status_code == 200
     assert response.json() == {"revoked": 2}
-    assert repo.authenticate_portal_session(current_token) is not None
-    assert all(repo.authenticate_portal_session(token) is None for token in other_tokens)
-    assert [item["id"] for item in repo.list_portal_sessions(user["id"])] == [current.session_id]
+    assert repo.authenticate_router_sign_in(current_token) is not None
+    assert all(repo.authenticate_router_sign_in(token) is None for token in other_tokens)
+    assert [item["id"] for item in repo.list_router_sign_ins(user["id"])] == [current.sign_in_id]
 
 
 def test_admin_endpoint_rejects_forged_legacy_admin_cookie(tmp_path):
@@ -902,7 +923,7 @@ def test_admin_endpoint_accepts_server_issued_portal_session(tmp_path):
     client, repo, _ = _client(tmp_path)
     admin = repo.upsert_google_user("admin@example.com", "Admin")
     repo.update_user(admin["id"], role="admin")
-    token, _ = repo.create_portal_session(admin["id"], "Test browser")
+    token, _ = repo.create_router_sign_in(admin["id"], "Test browser")
 
     response = client.get(
         "/admin/users",
@@ -2708,7 +2729,9 @@ def test_portal_malformed_body_keeps_fastapi_default_validation_response(tmp_pat
     repo = SqliteRouterRepository(settings.database.path, settings)
     app = FastAPI()
     register_error_handlers(app)
-    app.include_router(create_portal_router(PortalUseCase(repo, settings), settings))
+    portal = PortalUseCase(repo, settings)
+    app.include_router(create_portal_router(portal, settings))
+    app.include_router(create_sign_in_router(portal, settings))
     client = TestClient(app, base_url="http://127.0.0.1", headers={"Origin": "http://testserver"})
 
     response = client.post("/auth/google", json={"name": "Teacher"})
@@ -2960,3 +2983,226 @@ def test_teacher_prompt_logs_filter_by_resource_type(tmp_path):
     assert decision.status_code == 200
     assert [item["api_endpoint"] for item in decision.json()["items"]] == ["/v1/decisions"]
     assert unknown.status_code == 400
+
+
+def _sitting_in_progress(repo, *, class_name="302 班", session_name="第 3 堂"):
+    teacher = repo.get_user_by_email("teacher@school.edu") or repo.upsert_google_user("teacher@school.edu", "Teacher")
+    klass = repo.create_class(teacher["id"], class_name, None)
+    now = datetime.now(UTC).replace(microsecond=0)
+    return repo.create_class_session(
+        klass["id"],
+        teacher["id"],
+        session_name,
+        session_at=(now - timedelta(minutes=10)).isoformat(),
+        expires_at=(now + timedelta(hours=1)).isoformat(),
+    )
+
+
+def test_my_sittings_lists_one_row_for_each_student_standing_with_its_key(tmp_path):
+    client, repo, _ = _client(tmp_path)
+    sitting = _sitting_in_progress(repo)
+    student = repo.upsert_google_user("student@gmail.com", "小明")
+    client.cookies.update(_portal_cookie(repo, student))
+    redeemed = client.post("/sessions/redeem", json={"invite_code": sitting["invite_code"]}).json()
+
+    listing = client.get("/me/sittings")
+
+    assert listing.status_code == 200
+    assert listing.json() == {
+        "items": [
+            {
+                "class_session_id": sitting["id"],
+                "class_name": "302 班",
+                "session_name": "第 3 堂",
+                "display_name": "小明",
+                "expires_at": sitting["expires_at"],
+            }
+        ]
+    }
+    key = client.post(f"/me/sittings/{sitting['id']}/api-key")
+    assert key.status_code == 200
+    assert key.json() == {"api_key": redeemed["api_key"]}
+
+
+def test_a_nickname_student_and_a_google_student_get_the_same_my_sittings_answer(tmp_path):
+    client, repo, _ = _client(tmp_path)
+    sitting = _sitting_in_progress(repo)
+    redeemed = repo.redeem_invite_with_nickname(sitting["invite_code"], "小華")
+    nickname_user_id = repo.verify_api_key_context(redeemed["api_key"]).user_id
+    token, _ = repo.create_router_sign_in(nickname_user_id, "Test browser", sign_in_method="nickname")
+    client.cookies.set("vcr_portal_session", token)
+
+    listing = client.get("/me/sittings").json()["items"]
+
+    assert [(row["class_session_id"], row["display_name"]) for row in listing] == [(sitting["id"], "小華")]
+    assert client.post(f"/me/sittings/{sitting['id']}/api-key").json() == {"api_key": redeemed["api_key"]}
+
+
+def test_a_teacher_with_no_student_role_can_use_the_student_page(tmp_path):
+    client, repo, _ = _client(tmp_path)
+    sitting = _sitting_in_progress(repo)
+    teacher = repo.get_user_by_email("teacher@school.edu")
+    repo.update_user(teacher["id"], roles=["teacher"])
+    client.cookies.update(_portal_cookie(repo, teacher))
+
+    assert client.post("/sessions/redeem", json={"invite_code": sitting["invite_code"]}).status_code == 200
+    assert [row["class_session_id"] for row in client.get("/me/sittings").json()["items"]] == [sitting["id"]]
+    assert client.get("/me/prompt-logs").status_code == 200
+    assert client.get("/auth/sessions").status_code == 200
+
+
+@pytest.mark.parametrize("end", ["session_ended", "class_ended"])
+def test_a_student_standing_disappears_when_its_sitting_or_class_ends(tmp_path, end):
+    client, repo, _ = _client(tmp_path)
+    sitting = _sitting_in_progress(repo)
+    student = repo.upsert_google_user("student@gmail.com", "小明")
+    client.cookies.update(_portal_cookie(repo, student))
+    assert client.post("/sessions/redeem", json={"invite_code": sitting["invite_code"]}).status_code == 200
+
+    if end == "session_ended":
+        repo.update_class_session(sitting["class_id"], sitting["id"], status="ended")
+    else:
+        repo.set_class_status(sitting["class_id"], "ended")
+
+    assert client.get("/me/sittings").json() == {"items": []}
+    assert client.post(f"/me/sittings/{sitting['id']}/api-key").status_code == 404
+
+
+def test_a_disabled_student_loses_the_router_sign_in_and_the_student_page(tmp_path):
+    client, repo, _ = _client(tmp_path)
+    sitting = _sitting_in_progress(repo)
+    student = repo.upsert_google_user("student@gmail.com", "小明")
+    client.cookies.update(_portal_cookie(repo, student))
+    assert client.post("/sessions/redeem", json={"invite_code": sitting["invite_code"]}).status_code == 200
+
+    repo.set_class_member_user_status(sitting["class_id"], student["id"], "inactive")
+
+    assert client.get("/me/sittings").status_code == 401
+
+
+def test_a_sitting_that_has_not_started_is_not_a_student_standing(tmp_path):
+    client, repo, _ = _client(tmp_path)
+    sitting = _sitting_in_progress(repo)
+    student = repo.upsert_google_user("student@gmail.com", "小明")
+    repo.redeem_invite(sitting["invite_code"], student["id"])
+    now = datetime.now(UTC).replace(microsecond=0)
+    # The teacher moves the start later, so the seat's key is not started yet (ADR 0091).
+    repo.update_class_session(
+        sitting["class_id"],
+        sitting["id"],
+        session_at=(now + timedelta(hours=1)).isoformat(),
+        expires_at=(now + timedelta(hours=2)).isoformat(),
+    )
+    client.cookies.update(_portal_cookie(repo, student))
+
+    assert client.get("/me/sittings").json() == {"items": []}
+
+
+def test_another_site_cannot_take_a_key_from_my_sittings(tmp_path):
+    client, repo, _ = _client(tmp_path)
+    sitting = _sitting_in_progress(repo)
+    student = repo.upsert_google_user("student@gmail.com", "小明")
+    repo.redeem_invite(sitting["invite_code"], student["id"])
+    client.cookies.update(_portal_cookie(repo, student))
+
+    response = client.post(f"/me/sittings/{sitting['id']}/api-key", headers={"Origin": "https://evil.example"})
+
+    assert response.status_code == 403
+
+
+def _without_role_rows(settings, user_id: int) -> None:
+    """A user whose role table is empty, so only the legacy users.role column names a role."""
+    import sqlite3
+
+    with sqlite3.connect(settings.database.path) as conn:
+        conn.execute("DELETE FROM user_roles WHERE user_id = ?", (user_id,))
+
+
+@pytest.mark.parametrize(("legacy_role", "path"), [("teacher", "/teacher/classes"), ("admin", "/admin/users")])
+def test_teacher_and_admin_endpoints_read_standing_from_the_role_table_only(tmp_path, legacy_role, path):
+    client, repo, settings = _client(tmp_path)
+    user = repo.upsert_google_user("legacy@example.com", "Legacy")
+    repo.update_user(user["id"], role=legacy_role)
+    cookies = _portal_cookie(repo, user)
+    _without_role_rows(settings, user["id"])
+
+    assert client.get(path, cookies=cookies).status_code == 403
+    me = client.get("/auth/me", cookies=cookies).json()
+    assert me["standing"] == {"admin": False, "teacher": False}
+
+
+def test_auth_me_names_the_teacher_and_admin_standing(tmp_path):
+    client, repo, _ = _client(tmp_path)
+    teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")
+    admin = repo.upsert_google_user("admin@school.edu", "Admin")
+    student = repo.upsert_google_user("student@gmail.com", "Student")
+
+    def standing(user):
+        return client.get("/auth/me", cookies=_portal_cookie(repo, user)).json()["standing"]
+
+    assert standing(teacher) == {"admin": False, "teacher": True}
+    assert standing(admin) == {"admin": True, "teacher": True}
+    assert standing(student) == {"admin": False, "teacher": False}
+
+
+def _google_callback(client, settings, claims):
+    oauth = GoogleOAuthService(
+        client_id=settings.auth.google_client_id,
+        client_secret=settings.auth.google_client_secret,
+        redirect_uri="http://testserver/auth/google/callback",
+        session_secret=settings.auth.session_secret,
+    )
+    state = oauth.create_state()
+    client.cookies.set("oauth_state", state)
+    with patch(
+        "src.presentation.fastapi.routers.portal_router.GoogleOAuthService.exchange_code",
+        new=AsyncMock(return_value=claims),
+    ):
+        return client.get(f"/auth/google/callback?code=fake&state={state}", follow_redirects=False)
+
+
+def _revocation_events(settings) -> list[str]:
+    import sqlite3
+
+    with sqlite3.connect(settings.database.path) as conn:
+        return [row[0] for row in conn.execute("SELECT event_type FROM portal_session_events WHERE event_type LIKE 'session_revoked_%'")]
+
+
+def test_a_google_sign_in_as_another_user_signs_out_the_current_router_sign_in(tmp_path):
+    client, repo, settings = _client(tmp_path, google_client_id="cid", google_client_secret="csecret")
+    teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")
+    old_token = _portal_cookie(repo, teacher)["vcr_portal_session"]
+    client.cookies.set("vcr_portal_session", old_token)
+
+    response = _google_callback(client, settings, GoogleUserClaims(email="student@gmail.com", name="Student", google_sub="s"))
+
+    assert response.status_code == 302
+    new_token = response.cookies.get("vcr_portal_session")
+    assert new_token and new_token != old_token
+    client.cookies.clear()
+    assert client.get("/auth/me", cookies={"vcr_portal_session": old_token}).status_code == 401
+    assert client.get("/auth/me", cookies={"vcr_portal_session": new_token}).json()["email"] == "student@gmail.com"
+    assert _revocation_events(settings) == ["session_revoked_switch_user"]
+
+
+def test_a_google_sign_in_as_the_same_user_is_not_a_switch(tmp_path):
+    client, repo, settings = _client(tmp_path, google_client_id="cid", google_client_secret="csecret")
+    teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")
+    client.cookies.update(_portal_cookie(repo, teacher))
+
+    _google_callback(client, settings, GoogleUserClaims(email="teacher@school.edu", name="Teacher", google_sub="t"))
+
+    assert "session_revoked_switch_user" not in _revocation_events(settings)
+
+
+def test_a_development_sign_in_as_another_user_signs_out_the_current_router_sign_in(tmp_path):
+    client, repo, settings = _client(tmp_path)
+    teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")
+    old_token = _portal_cookie(repo, teacher)["vcr_portal_session"]
+    client.cookies.set("vcr_portal_session", old_token)
+
+    assert client.post("/auth/google", json={"email": "student@gmail.com", "name": "Student"}).status_code == 200
+
+    client.cookies.clear()
+    assert client.get("/auth/me", cookies={"vcr_portal_session": old_token}).status_code == 401
+    assert _revocation_events(settings) == ["session_revoked_switch_user"]

@@ -68,6 +68,7 @@ function loadTeacherTabFns() {
     "showTab",
     "setTeacherMenuOpen",
     "syncCourseSelect",
+    "portalStanding",
     "refresh",
     "reloadSessionViews",
     "toggleDeviceSessions",
@@ -145,6 +146,7 @@ function makeSandbox({ activeTab = "keyTab", selectedCourseId = "7" } = {}) {
         return {
           id: 1,
           roles: ["teacher"],
+          standing: { teacher: true, admin: false },
           keys: [],
           classes: [{ id: 7, name: "Python 入門", status: "active", member_count: 2 }],
         };
@@ -154,6 +156,7 @@ function makeSandbox({ activeTab = "keyTab", selectedCourseId = "7" } = {}) {
     showAppShell() {},
     updatePortalSessionNotice() {},
     loadMyLogs() {},
+    loadMySittings() {},
     window: {
       matchMedia() {
         return { matches: false };
@@ -206,7 +209,9 @@ test("teacher refresh keeps the invite card on 課堂邀請碼 only", async () =
 test("a student without the teacher rail still gets the centered invite card", async () => {
   const { sandbox, byId } = makeSandbox({ activeTab: "inviteTab" });
   sandbox.api = async (path) => {
-    if (path === "/auth/me") return { id: 2, roles: ["student"], keys: [], classes: [] };
+    if (path === "/auth/me") {
+      return { id: 2, roles: ["student"], standing: { teacher: false, admin: false }, keys: [], classes: [] };
+    }
     return {};
   };
   await sandbox.refresh();
