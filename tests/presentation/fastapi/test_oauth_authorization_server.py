@@ -409,7 +409,7 @@ def test_student_mode_asks_invite_code_then_nickname_or_google(h):
     assert response.status_code == 200
     page = response.text
     assert page.index('name="invite_code"') < page.index('name="nickname"')
-    assert page.index("以暱稱加入") < page.index("改用 Google 帳號加入")
+    assert page.index("以暱稱加入") < page.index("以 Google 帳號加入")
     assert response.headers["x-frame-options"] == "DENY"
     assert response.headers["cache-control"] == "no-store"
 
@@ -486,7 +486,7 @@ def test_a_student_request_with_no_sign_in_goes_to_the_sign_in_page(h):
     assert "「Agent Builder」" in page.text
     assert "Classroom API Key" in page.text
     assert page.text.index('name="invite_code"') < page.text.index('name="nickname"')
-    assert page.text.index("以暱稱加入") < page.text.index("改用 Google 帳號加入")
+    assert page.text.index("以暱稱加入") < page.text.index("以 Google 帳號加入")
     assert f'action="{SIGN_IN}"' in page.text
     assert _pending_id(page)
 
@@ -1038,11 +1038,22 @@ def test_google_redeem_respects_the_session_seat_limit(h):
     assert "此課堂座位已滿" in chosen.text
 
 
+def test_student_mode_has_one_google_button_after_the_invite_code_block(h):
+    """VC-249: the Invite Code block holds only the code, the nickname, and 以暱稱加入; Google comes after it."""
+    page = _open_page(h, _authorize_params()).text
+
+    assert page.count('value="google"') == 1
+    assert "改用 Google 帳號加入" not in page
+    assert re.search(r'<button[^>]*value="google"[^>]*formnovalidate[^>]*>以 Google 帳號加入</button>', page)
+    reminder = page.index("暱稱和 Google 帳號是兩位不同的學生")
+    assert page.index('value="nickname"') < page.index('value="google"') < reminder
+
+
 def test_google_choice_needs_the_invite_code_first(h):
     response = _choose_google(h, "")
 
     assert response.status_code == 400
-    assert "請先輸入邀請碼" in response.text
+    assert "請先輸入邀請碼，再用 Google 帳號加入。" in response.text
     assert "location" not in response.headers
 
 

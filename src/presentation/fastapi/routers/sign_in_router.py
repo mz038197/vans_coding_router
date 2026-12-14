@@ -6,12 +6,13 @@ from a fixed list of router paths. The request never names an address.
 
 Three modes, set by the place that sent the person:
 
-- **Portal mode** (``/signin``, VC-231): Google, or 「用邀請碼加入」 followed by Nickname
-  Redeem or Google. The return place is ``/portal``.
+- **Portal mode** (``/signin``, VC-231): 「用邀請碼加入」 with Nickname Redeem, and one
+  Google button (VC-249). Google with an Invite Code also takes the seat; with no code it
+  only signs in. The return place is ``/portal``.
 - **student mode** and **teacher mode** (``/oauth/signin``, VC-232): the Authorization Page
   sent the person for one pending request, and the request's scope sets the mode. Student
-  mode offers the Invite Code, then Nickname Redeem or Google; teacher mode offers only
-  Google. The page names the OAuth Client and what it gets. Each form carries the id of the
+  mode offers the Invite Code, then Nickname Redeem or Google; Google also needs the
+  Invite Code. Teacher mode offers only Google. The page names the OAuth Client and what it gets. Each form carries the id of the
   pending request, and a post with another id is refused. After the sign-in, the router
   records the new Router Sign-in for that pending request and returns to the Authorization
   Page's resume step. A person who is already signed in (「用其他邀請碼」, VC-233) may also
@@ -387,7 +388,7 @@ def _add_authorize_modes(
         if method != "google":
             return page(pending, request, error="請選擇加入方式。", status_code=400, invite_code=invite_code, nickname=nickname)
         if is_student and not invite_code:
-            return page(pending, request, error="請先輸入邀請碼，再改用 Google 帳號加入。", status_code=400, nickname=nickname)
+            return page(pending, request, error="請先輸入邀請碼，再用 Google 帳號加入。", status_code=400, nickname=nickname)
         if google.is_configured():
             return to_google(f"{RETURN_AUTHORIZE}.{pending.pending_id}", invite_code if is_student else None, 303)
         if dev_google(request):
