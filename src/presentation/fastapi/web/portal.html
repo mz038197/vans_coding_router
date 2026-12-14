@@ -140,6 +140,7 @@
             <p class="hint">若遺失 API Key，可再次輸入同一邀請碼取回（課堂未過期前）。</p>
             <input id="invite" placeholder="輸入老師提供的邀請碼" />
             <button onclick="redeem()">領取 API Key</button>
+            <p id="redeemNotice" class="hint hidden" role="alert"><span id="redeemNoticeText"></span> <a id="redeemNoticeSignIn" href="/signin">到登入頁用邀請碼加入</a></p>
             <div id="redeemResultWrap" class="hidden">
               <pre id="redeemResult" class="key-display"></pre>
               <button class="btn-secondary" id="copyRedeemKeyBtn" onclick="copyText(this, lastRedeemedKey)">複製 API Key</button>
@@ -2389,7 +2390,17 @@
     }
 
     async function redeem() {
-      const data = await api('/sessions/redeem', {method:'POST', body: JSON.stringify({invite_code: document.getElementById('invite').value})});
+      const notice = document.getElementById('redeemNotice');
+      notice.classList.add('hidden');
+      let data;
+      try {
+        data = await api('/sessions/redeem', {method:'POST', body: JSON.stringify({invite_code: document.getElementById('invite').value})});
+      } catch (err) {
+        // ADR 0113: a nickname student joins another Class on the Sign-in Page, so the notice links there.
+        document.getElementById('redeemNoticeText').textContent = err.message || String(err);
+        notice.classList.remove('hidden');
+        return;
+      }
       lastRedeemedKey = data.api_key;
       document.getElementById('redeemResult').textContent =
         `API Key: ${data.api_key}\nOPENAI_BASE_URL=${portalPublicUrl}/v1\n課程: ${data.session.class_name}\n課堂: ${sessionDisplayName(data.session)}\n到期: ${formatLocalDateTime(data.session.expires_at)}`;
