@@ -1,6 +1,6 @@
 # A browser sign-in gives only an identity; a program brings its key on each call
 
-Status: accepted (VC-177). Amends ADR 0094 and ADR 0100 (`classroom` and `openid classroom` are gone), ADR 0106 (a Registered Client asks for `student key`) and ADR 0108 (every scope with `student` sets a Classroom Sign-in). Adds `POST /internal/student-check`.
+Status: accepted (VC-177). Amends ADR 0094 and ADR 0100 (`classroom` and `openid classroom` are gone), ADR 0106 (a Registered Client asks for `student key`) and ADR 0108 (every scope with `student` sets a Classroom Sign-in). Adds `POST /internal/student-check`. Amended by ADR 0113 (`student` sets a Router Sign-in, not a Classroom Sign-in) and ADR 0114 (the Student Check and Teacher Classes take `sid`).
 
 road-test kept each student's Classroom API Key in a cookie (road-test ADR 0003). A stolen cookie gave the thief that student on road-test and a key that calls models until the sitting ends. Every other website already kept only an identity. This ADR makes one rule for every website, so that a new one follows it. The old scope `classroom` meant two things at once, "take a student" and "hand out the key", so a website could not ask for the first without the second. Each scope token now means one thing.
 

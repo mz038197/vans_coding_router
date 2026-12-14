@@ -1,6 +1,6 @@
 # A Portal Session lasts two hours
 
-Status: accepted (VC-204). Amends ADR 0108: the Portal Session that gives "以 王老師 繼續" on the Authorization Page now lasts two hours.
+Status: accepted (VC-204). Amends ADR 0108: the Portal Session that gives "以 王老師 繼續" on the Authorization Page now lasts two hours. Amended by ADR 0113 (the Portal Session becomes the Router Sign-in, with the same rule) and ADR 0114 (Partner Services end their sign-ins with it).
 
 A teacher often signs in on a shared computer in a classroom, such as the computer at the teacher's desk. Before this ADR, each Portal Session lasted 7 days, and it stopped after 12 hours with no activity. A teacher who did not sign out left the teacher's identity on that computer for the rest of the day. The next person could open `/portal` with the teacher's rights, or press "以 王老師 繼續" on the Authorization Page and give a Partner Service a teacher ID token. The 12-hour limit did not help: the Portal polls the router every 10 seconds while its Class tab is visible, so an open Portal tab kept the Portal Session alive.
 

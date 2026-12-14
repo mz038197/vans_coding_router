@@ -1,0 +1,53 @@
+# A sign-out anywhere signs out everywhere within 60 seconds
+
+Status: proposed (VC-227, includes VC-203). Builds on ADR 0113. Replaces the "Logout" item of ADR 0108 ("Origin checks stay with each service"). Amends ADR 0109 (the Student Check and Teacher Classes also check the Router Sign-in) and ADR 0111 (Partner Services follow the two-hour limit).
+
+A teacher pressed 登出 on club-booking-board, then 登入 again, and the router at once offered 「以 Vans Tsai 繼續」. club-booking-board cleared only its own cookie. A sign-out on the router also left every website signed in: each kept its own teacher cookie for 12 hours. The router had no logout endpoint, and the Student Check and Teacher Classes did not look at any router sign-in. vans_quizzes_system never asked the router again after the sign-in.
+
+## The rule
+
+Every website sign-in hangs from one Router Sign-in. When the Router Sign-in ends, for any reason, every website that it signed in ends its own sign-in within 60 seconds. A website sign-out ends the Router Sign-in, so the rest follow.
+
+## Decisions
+
+- **`sid` in the ID token**: every ID token, the Student ID Token and the teacher ID token, carries `sid`, the id of the Router Sign-in that made it. A program that asks for `openid student key` also gets it and may ignore it.
+- **The website keeps `sid`**: a Partner Service keeps `sid` in its own signed identity cookie, next to the user id.
+- **The checks also check the Router Sign-in**: the Student Check and Teacher Classes take a required `sid`. The router refuses with the new cause `signed_out` when that Router Sign-in has ended, or when it belongs to another user. Otherwise it answers as before. One call per minute answers both questions, so no new endpoint is added.
+- **Any end counts**: a sign-out, "not me" on the Authorization Page (ADR 0113), a revoke from the Portal's list, a sign-in as another user, a role change, a suspended user, and the two-hour limit all end the Router Sign-in. Partner Services do not tell them apart. A closed browser loses the cookie, but the router cannot see it, so the row stays until one of the ends above.
+- **A refusal clears the website's cookie**: on any refusal that is not an outage, the Partner Service clears its sign-in cookie, as road-test already does for students. An outage keeps the cookie, as today. The 60-second cache of a passing answer stays, so 60 seconds is the longest delay.
+- **Website cookies close with the browser**: a Partner Service sign-in cookie has no `Max-Age`. The Router Sign-in sets the real limit.
+- **A logout endpoint on the router**: `GET /oauth/logout`, listed as `end_session_endpoint` in discovery. It takes `client_id` and `post_logout_redirect_uri` and needs no `id_token_hint`. It ends the Router Sign-in of that browser, deletes its cookie, and sends the browser to Google's sign-out (ADR 0111). It does not return to the website.
+- **The website's 登出 goes to the router**: a Partner Service clears its own cookie and then sends the browser to the router's logout endpoint with a 303.
+- **Programs stay connected**: a sign-out ends only browser sign-ins. A Classroom API Key and its refresh token (ADR 0096) work until the sitting ends. Lobby participants never signed in, so they are not affected.
+- **No confirmation page**: a link to the logout endpoint can sign a person out without asking. The harm is one more sign-in.
+
+## Rollout
+
+1. **The router** ships ADR 0113 and this ADR. ID tokens carry `sid`. For the switch only, the two checks still answer a request without `sid`, as before.
+2. **Each Partner Service**, in its own PR, in any order:
+   - **club-booking-board**: keep `sid`, send it to Teacher Classes, clear the cookie on a refusal, drop `Max-Age`, and send 登出 to the router.
+   - **road-test**: the same for the teacher and the student cookies, with the Student Check for students.
+   - **vans_quizzes_system**: get a Service Credential, ask Teacher Classes with `sid` on each teacher request with a 60-second cache, clear the cookie on a refusal, drop `Max-Age`, and send 登出 to the router. This replaces the "no check" part of its ADR 0007.
+   A cookie from before the change has no `sid`. Each Partner Service treats it as signed out, so each person signs in once more.
+3. **The router** makes `sid` required in its own PR, after all three Partner Services ship.
+
+## Considered Options
+
+- **Front-channel logout**: the router's sign-out page loads each website's logout address in a hidden frame. Rejected. It works only when the sign-out happens in the browser, so the two-hour limit and a revoke from another device never reach the websites. A tab closed at once can also miss the frames, and the router must change for each new website.
+- **Back-channel logout**: the router posts a logout token to each website. Rejected. No Partner Service stores a session, so each one would need a new revocation store. The router would need to know which websites each person signed in to, and to retry a failed post.
+- **Shorter website cookies only, with no `sid`**: rejected. The checks would still say yes after a sign-out, because they look at the user and not at the sign-in. A sign-out would take effect only when the short cookie ends.
+- **A separate "Sign-in Check" endpoint**: rejected. It doubles the calls each minute, and a website could ask one check and forget the other.
+- **Follow only a sign-out, not the two-hour limit**: rejected. A teacher who forgets to sign out on a shared computer would leave club-booking-board open for 12 hours.
+- **A website sign-out that does not sign out of Google and returns to the website**: rejected. On a shared computer, signing in again would only be one click on the teacher's Google account.
+- **A confirmation page on the router's logout endpoint**: rejected. It adds one click to each sign-out and protects only against a forced sign-out.
+- **A sign-out also revokes the student's refresh tokens**: rejected. A student who signs out of a website on a shared computer would also cut off VS Code on the student's own computer.
+
+## Consequences
+
+- After a sign-out anywhere, every website ends its sign-in within 60 seconds, and the next sign-in on any website goes through Google or the Invite Code again. No website offers 「以 XXX 繼續」 from the old sign-in.
+- A website sign-in lasts at most two hours and ends when the browser closes, for teachers and for students. A road-test student in a sitting longer than two hours signs in again.
+- A website sign-out ends at Google's sign-out page, not on the website.
+- vans_quizzes_system becomes a Partner Service that checks the router, and it calls the router once a minute for each signed-in teacher.
+- A forgotten sign-in on a shared computer still stays for up to two hours, and the Google sign-in stays after that (ADR 0111, "The risk that stays").
+- Contracts change: `docs/contracts/id-token/`, `docs/contracts/student-check/`, and `docs/contracts/teacher-classes/` add `sid` and the `signed_out` cause.
+- Glossary: `GLOSSARY.md` (Sign-out, Router Sign-in, Student ID Token, Student Check, Teacher Classes, Partner Service).
