@@ -126,3 +126,37 @@ test("api() tells the Portal the status of each response", async () => {
   await assert.rejects(context.api("/auth/sessions"), /尚未登入/);
   assert.deepEqual(statuses, [401]);
 });
+
+function loadNoticeFlow({ expiresAt }) {
+  const elements = {
+    portalSessionNotice: fakeElement(),
+    portalSessionNoticeText: fakeElement(),
+    portalSessionNoticeAction: fakeElement(),
+  };
+  const context = load(
+    ["portalSessionNotice", "renderPortalSessionNotice", "updatePortalSessionNotice", "notePortalApiStatus"],
+    {
+      portalSessionExpiresAt: expiresAt,
+      lastPortalApiStatus: null,
+      portalOauthEnabled: true,
+      document: { getElementById: (id) => elements[id] ?? null },
+    },
+  );
+  return { context, elements };
+}
+
+test("a 401 after sign-in shows 登入已過期 with the Google sign-in button", () => {
+  const { context, elements } = loadNoticeFlow({ expiresAt: "2999-01-01T00:00:00Z" });
+  context.notePortalApiStatus(401);
+  assert.equal(elements.portalSessionNotice.hidden, false);
+  assert.equal(elements.portalSessionNoticeText.textContent, "登入已過期");
+  assert.equal(elements.portalSessionNoticeAction.textContent, "使用 Google 帳號登入");
+  assert.equal(elements.portalSessionNoticeAction.href, "/auth/google/login");
+});
+
+test("a 401 on a first visit with no sign-in does not show 登入已過期", () => {
+  const { context, elements } = loadNoticeFlow({ expiresAt: null });
+  context.notePortalApiStatus(401);
+  assert.equal(elements.portalSessionNotice.hidden, true);
+  assert.equal(elements.portalSessionNoticeText.textContent, "");
+});

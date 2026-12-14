@@ -10,6 +10,7 @@ import re
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -22,6 +23,7 @@ from fastapi.testclient import TestClient
 from src.application.use_cases.oauth_seals import derive_key, seal
 from src.application.use_cases.oauth_use_case import OAuthUseCase
 from src.application.use_cases.portal_use_case import PortalUseCase
+from src.infrastructure.auth.google_oauth import GoogleUserClaims
 from src.infrastructure.auth.oauth_signing import load_oauth_signing_key
 from src.infrastructure.config import (
     AuthSettings,
@@ -796,6 +798,34 @@ def test_google_callback_failure_returns_to_the_authorization_page(tmp_path):
     assert page.status_code == 400
     assert "Google 登入已取消" in page.text
     assert f'value="{session["invite_code"]}"' in page.text
+
+
+def test_google_sign_in_from_the_authorization_page_sets_a_portal_session_cookie_that_ends_with_the_browser(
+    tmp_path,
+):
+    h = Harness(tmp_path, google=True)
+    _, _, session = h.live_session()
+    chosen = _choose_google(h, session["invite_code"])
+    login = h.client.get(chosen.headers["location"])
+    state = parse_qs(urlsplit(login.headers["location"]).query)["state"][0]
+    claims = GoogleUserClaims(email="ming@gmail.com", name="王小明", google_sub="sub-ming")
+
+    with patch(
+        "src.presentation.fastapi.routers.portal_router.GoogleOAuthService.exchange_code",
+        new=AsyncMock(return_value=claims),
+    ):
+        callback = h.client.get("/auth/google/callback", params={"code": "fake", "state": state})
+
+    assert callback.headers["location"] == "/oauth/authorize/resume"
+    session_cookies = [
+        value
+        for value in callback.headers.get_list("set-cookie")
+        if "vcr_portal_session=" in value.split(";", 1)[0]
+    ]
+    assert len(session_cookies) == 1
+    assert "max-age" not in session_cookies[0].lower()
+    assert "expires" not in session_cookies[0].lower()
+    assert _resume(h).status_code == 302
 
 
 def test_google_classroom_redeem_issues_that_users_key(h):

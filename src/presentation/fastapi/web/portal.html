@@ -1208,13 +1208,15 @@
     let portalOauthEnabled = false;
 
     function portalSessionNotice(expiresAt, now, lastApiStatus) {
+      // The expiring text below says 5 minutes. Change both together.
+      const EXPIRING_WINDOW_MS = 5 * 60 * 1000;
       const expired = {kind: 'expired', message: '登入已過期', action: '使用 Google 帳號登入'};
       if (lastApiStatus === 401) return expired;
       const end = expiresAt ? new Date(expiresAt).getTime() : NaN;
       if (Number.isNaN(end)) return null;
       const remaining = end - now;
       if (remaining <= 0) return expired;
-      if (remaining <= 5 * 60 * 1000) {
+      if (remaining <= EXPIRING_WINDOW_MS) {
         return {kind: 'expiring', message: '登入將在 5 分鐘後過期', action: '重新登入'};
       }
       return null;

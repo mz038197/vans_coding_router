@@ -95,6 +95,23 @@ def test_postgres_portal_session_from_before_the_two_hour_rule_stops_two_hours_a
     assert postgres_repo.authenticate_portal_session(token, now=now) is None
 
 
+def test_postgres_listed_portal_session_from_before_the_two_hour_rule_shows_expiry_two_hours_after_creation(
+    postgres_repo,
+):
+    user = postgres_repo.upsert_google_user("teacher@school.edu", "Teacher")
+    created_at = datetime(2026, 1, 1, 12, tzinfo=UTC)
+    _token, issued = postgres_repo.create_portal_session(user["id"], "Chrome", now=created_at)
+    with postgres_repo._connect() as conn:
+        conn.execute(
+            "UPDATE portal_sessions SET absolute_expires_at = %s WHERE id = %s",
+            ("2026-01-08T12:00:00+00:00", issued.session_id),
+        )
+
+    listed = postgres_repo.list_portal_sessions(user["id"], now=created_at + timedelta(minutes=30))
+
+    assert listed[0]["absolute_expires_at"] == "2026-01-01T14:00:00+00:00"
+
+
 def test_postgres_portal_session_limit_counts_only_portal_sessions_that_did_not_stop(postgres_repo):
     user = postgres_repo.upsert_google_user("teacher@school.edu", "Teacher")
     start = datetime(2026, 1, 1, tzinfo=UTC)
