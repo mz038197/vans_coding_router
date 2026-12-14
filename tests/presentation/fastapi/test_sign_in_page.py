@@ -7,6 +7,7 @@ and then use the Portal API with the cookie that the sign-in set.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlsplit
@@ -95,6 +96,33 @@ def test_the_sign_in_page_offers_google_and_an_invite_code_in_portal_mode(tmp_pa
     assert 'name="invite_code"' in page.text
     assert 'value="nickname"' in page.text
     assert 'action="/signin"' in page.text
+
+
+def _forms(page: str) -> list[str]:
+    return re.findall(r"<form\b.*?</form>", page, flags=re.S)
+
+
+def test_the_sign_in_page_has_one_google_button_that_takes_the_invite_code_along(tmp_path):
+    """VC-249: one Google button. With an Invite Code it joins that sitting; without one it only signs in."""
+    page = Browser(tmp_path).client.get("/signin").text
+
+    assert page.count('value="google"') == 1
+    assert "改用 Google 帳號加入" not in page
+    [google_form] = [form for form in _forms(page) if 'value="google"' in form]
+    assert 'name="invite_code"' in google_form
+    # The Invite Code field is required for Nickname Redeem, but Google may go without it.
+    assert re.search(r'<button[^>]*value="google"[^>]*formnovalidate', google_form)
+    # Enter in a field presses the first button of the form: Nickname Redeem, not Google.
+    assert google_form.index('value="nickname"') < google_form.index('value="google"')
+
+
+def test_the_sign_in_page_keeps_the_two_students_reminder_next_to_google(tmp_path):
+    page = Browser(tmp_path).client.get("/signin").text
+
+    reminder = page.index("暱稱和 Google 帳號是兩位不同的學生")
+    assert page.index('value="google"') < reminder
+    # The reminder is not inside the 「用邀請碼加入」 block.
+    assert page.index("</details>") < reminder
 
 
 def test_the_sign_in_page_does_not_show_the_login_network(tmp_path):

@@ -136,22 +136,29 @@ def _student_purpose(request: AuthorizationRequest) -> str:
     return _KEY_PURPOSE if request.gives_key else _IDENTITY_PURPOSE
 
 
-def _invite_fields(invite_code: str, nickname: str, *, google: bool, signed_in_as: str | None = None) -> str:
-    """The Invite Code, then Nickname Redeem or Google: the one copy of this form (ADR 0113).
+def _google_choice(label: str, kind: str, hint: str = "") -> str:
+    """The one Google button of a Sign-in Page form, after the Invite Code block (VC-249).
 
-    The Sign-in Page uses it in Portal mode and in student mode. With ``signed_in_as`` (student
-    mode, after 「用其他邀請碼」) the person who is signed in takes the seat first, with no
-    Google and no nickname (``method=current``); a nickname makes another student.
+    It is in the same form as the Invite Code, so a typed code goes along with it. It skips the
+    form's checks (``formnovalidate``): the router decides if Google needs the code. It comes after
+    「以暱稱加入」, so Enter in a field still presses 「以暱稱加入」.
     """
-    google_choice = (
-        """
+    hint_line = f'\n      <p class="hint">{hint}</p>' if hint else ""
+    return f"""
       <div class="divider">或</div>
-      <button class="secondary" type="submit" name="method" value="google" formnovalidate>改用 Google 帳號加入</button>
+      <button class="{kind}" type="submit" name="method" value="google" formnovalidate>{label}</button>{hint_line}
       <p class="hint">暱稱和 Google 帳號是兩位不同的學生，請每次用同一種方式加入。</p>"""
-        if google
-        else ""
-    )
-    invite = f"""      <label for="invite_code">邀請碼</label>
+
+
+def _invite_fields(invite_code: str, nickname: str, *, signed_in_as: str | None = None) -> str:
+    """The Invite Code, then Nickname Redeem: the one copy of this block (ADR 0113).
+
+    The Sign-in Page uses it in Portal mode and in student mode, and puts its one Google
+    button after it. With ``signed_in_as`` (student mode, after 「用其他邀請碼」) the person
+    who is signed in takes the seat first, with no Google and no nickname (``method=current``);
+    a nickname makes another student.
+    """
+    invite =f"""      <label for="invite_code">邀請碼</label>
       <input id="invite_code" class="code" type="text" name="invite_code" value="{escape(invite_code)}"
         autocomplete="off" autocapitalize="characters" spellcheck="false" required />"""
     nickname_fields = f"""      <label for="nickname">暱稱</label>
@@ -161,13 +168,13 @@ def _invite_fields(invite_code: str, nickname: str, *, google: bool, signed_in_a
     if signed_in_as is None:
         return f"""{invite}
 {nickname_fields}
-      <button class="primary" type="submit" name="method" value="nickname">以暱稱加入</button>{google_choice}"""
+      <button class="primary" type="submit" name="method" value="nickname">以暱稱加入</button>"""
     return f"""{invite}
       <button class="primary" type="submit" name="method" value="current">以 {escape(signed_in_as)} 加入</button>
       <p class="hint">你目前以「{escape(signed_in_as)}」登入。用暱稱的學生，只能這樣加入自己班級的課堂。</p>
       <div class="divider">或以另一位學生加入</div>
 {nickname_fields}
-      <button class="secondary" type="submit" name="method" value="nickname">以暱稱加入</button>{google_choice}"""
+      <button class="secondary" type="submit" name="method" value="nickname">以暱稱加入</button>"""
 
 
 SIGN_IN_PATH = "/signin"
@@ -180,29 +187,26 @@ def sign_in_page(
     invite_code: str = "",
     nickname: str = "",
 ) -> str:
-    """The Sign-in Page in Portal mode (ADR 0113): Google, or 「用邀請碼加入」.
+    """The Sign-in Page in Portal mode (ADR 0113): 「用邀請碼加入」, then one Google button.
 
-    A Google user signs in with no Invite Code. 「用邀請碼加入」 opens the Invite Code,
-    then Nickname Redeem or Google. The form posts only to the Sign-in Page.
+    「用邀請碼加入」 opens the Invite Code, then Nickname Redeem. The Google button (VC-249)
+    joins the sitting of a typed Invite Code; with no code it only signs in. One form holds
+    both, and it posts only to the Sign-in Page.
     """
     opened = " open" if (invite_code or nickname or not google) else ""
-    google_form = (
-        f"""    <form method="post" action="{SIGN_IN_PATH}">
-      <button class="primary" type="submit" name="method" value="google">以 Google 帳號登入</button>
-    </form>
-    <p class="hint">老師和用 Google 帳號的學生，直接用 Google 帳號登入。</p>
-"""
+    google_choice = (
+        _google_choice("以 Google 帳號登入", "primary", "有填邀請碼，就用 Google 帳號加入那堂課；沒填，就只登入。")
         if google
         else ""
     )
     body = f"""    <h1>登入</h1>
     <p class="muted">登入後回到 VCRouter Portal。</p>
-{_error(error)}{google_form}    <details class="invite"{opened}>
-      <summary>用邀請碼加入</summary>
-      <form method="post" action="{SIGN_IN_PATH}">
-{_invite_fields(invite_code, nickname, google=google)}
-      </form>
-    </details>"""
+{_error(error)}    <form method="post" action="{SIGN_IN_PATH}">
+      <details class="invite"{opened}>
+        <summary>用邀請碼加入</summary>
+{_invite_fields(invite_code, nickname)}
+      </details>{google_choice}
+    </form>"""
     return _page("登入", body)
 
 
@@ -225,7 +229,8 @@ def authorize_sign_in_page(
     unverified, with where it runs. This text is the person's consent for a fresh sign-in,
     so the Authorization Page then sends the result without a second page.
 
-    - **student mode** (``student`` in the scope): the Invite Code, then Nickname Redeem or Google.
+    - **student mode** (``student`` in the scope): the Invite Code, then Nickname Redeem, then one
+      Google button, which also needs the Invite Code.
       With ``signed_in_as``, the signed-in person may also take the seat directly.
     - **teacher mode** (``teacher``): Google only.
 
@@ -238,7 +243,7 @@ def authorize_sign_in_page(
     <p class="muted">{client}{escape(_student_purpose(request))}請輸入老師給的邀請碼，再用暱稱加入。</p>
 {_registered_note(request)}{_error(error)}    <form method="post" action="{AUTHORIZE_SIGN_IN_PATH}">
 {pending}
-{_invite_fields(invite_code, nickname, google=google, signed_in_as=signed_in_as)}
+{_invite_fields(invite_code, nickname, signed_in_as=signed_in_as)}{_google_choice("以 Google 帳號加入", "secondary") if google else ""}
     </form>"""
         return _page("加入課堂", body)
     body = f"""    <h1>教師登入</h1>
