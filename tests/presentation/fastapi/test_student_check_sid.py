@@ -66,30 +66,35 @@ def _signed_in_student(repo, now=None):
     return student_id, session, sign_in.sign_in_id, teacher
 
 
-def test_a_live_router_sign_in_gets_the_same_answer_as_no_sid(router):
+def test_a_live_router_sign_in_is_accepted(router):
     client, repo = router
     student_id, session, sid, _ = _signed_in_student(repo)
-    body = {"student_id": student_id, "class_session_id": session["id"]}
 
-    with_sid = _student_check(client, {**body, "sid": sid})
+    response = _student_check(client, {"student_id": student_id, "class_session_id": session["id"], "sid": sid})
 
-    assert with_sid.status_code == 200
-    assert with_sid.json()["accepted"] is True
-    assert with_sid.json() == _student_check(client, body).json()
+    assert response.status_code == 200
+    assert response.json()["accepted"] is True
+
+
+def test_a_request_without_sid_is_a_bad_request(router):
+    client, repo = router
+    student_id, session, _, _ = _signed_in_student(repo)
+
+    response = _student_check(client, {"student_id": student_id, "class_session_id": session["id"]})
+
+    assert response.status_code == 400
+    assert response.json() == _example("bad-request.json")
 
 
 def test_a_router_sign_in_that_signed_out_is_refused_as_signed_out(router):
     client, repo = router
     student_id, session, sid, _ = _signed_in_student(repo)
     repo.revoke_router_sign_in(student_id, sid, "user_logout")
-    body = {"student_id": student_id, "class_session_id": session["id"]}
 
-    response = _student_check(client, {**body, "sid": sid})
+    response = _student_check(client, {"student_id": student_id, "class_session_id": session["id"], "sid": sid})
 
     assert response.status_code == 200
     assert response.json() == _example("signed-out.json")
-    # Without sid the answer stays as before, for the switch (ADR 0114, Rollout).
-    assert _student_check(client, body).json()["accepted"] is True
 
 
 def test_a_router_sign_in_of_another_user_is_refused_as_signed_out(router):

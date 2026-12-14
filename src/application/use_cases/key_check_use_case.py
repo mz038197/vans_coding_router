@@ -8,8 +8,7 @@ which Classes that user may manage, answered as the Personal API Key answer name
 
 The Student Check and Teacher Classes also take `sid`, the id of the Router Sign-in that
 made the ID token (ADR 0114). When that Router Sign-in has ended, or belongs to another
-user, the answer is the refusal `signed_out`. For the switch, a request with no `sid`
-gets the answer as before.
+user, the answer is the refusal `signed_out`.
 """
 
 from __future__ import annotations
@@ -149,14 +148,14 @@ class KeyCheckUseCase:
             return self._personal_answer(context)
         return _classroom_answer(context)
 
-    def student_check(self, student_id: int, class_session_id: int, sid: int | None = None) -> dict[str, Any]:
+    def student_check(self, student_id: int, class_session_id: int, sid: int) -> dict[str, Any]:
         """Whether one student is still a student of one sitting (ADR 0109).
 
         The verdict is the Key Check verdict for that student's Classroom API Key. The
-        check does not record a use of the key: the student did not call with it. With
-        ``sid``, the Router Sign-in must also hold for that student (ADR 0114).
+        check does not record a use of the key: the student did not call with it. The
+        Router Sign-in ``sid`` must also hold for that student (ADR 0114).
         """
-        if sid is not None and not self._router_sign_in_holds(student_id, sid):
+        if not self._router_sign_in_holds(student_id, sid):
             return dict(SIGNED_OUT_REFUSAL)
         context, failure = check_students_classroom_key(
             self.api_key_repo, student_id, class_session_id, now=self.clock(), record_use=False
@@ -165,13 +164,13 @@ class KeyCheckUseCase:
             return _refusal(failure)
         return _classroom_answer(context)
 
-    def teacher_classes(self, user_id: int, sid: int | None = None) -> dict[str, Any]:
+    def teacher_classes(self, user_id: int, sid: int) -> dict[str, Any]:
         """The Classes an active teacher or admin may manage (ADR 0094).
 
-        Standing comes from the role table only, as for `is_admin` (ADR 0078). With ``sid``,
-        the Router Sign-in must also hold for that user (ADR 0114).
+        Standing comes from the role table only, as for `is_admin` (ADR 0078). The Router
+        Sign-in ``sid`` must also hold for that user (ADR 0114).
         """
-        if sid is not None and not self._router_sign_in_holds(user_id, sid):
+        if not self._router_sign_in_holds(user_id, sid):
             return dict(SIGNED_OUT_REFUSAL)
         user = self.api_key_repo.get_user(user_id)
         if user is None or user.get("status") != "active":

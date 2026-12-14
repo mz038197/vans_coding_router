@@ -187,7 +187,8 @@ def test_key_of_a_class_past_its_end_date_is_refused_as_teacher_classes_drops_th
             "UPDATE classes SET ends_at = ? WHERE id = ?",
             ((datetime.now(UTC) - timedelta(minutes=1)).isoformat(), klass["id"]),
         )
-    teacher_classes = KeyCheckUseCase(repo).teacher_classes(klass["teacher_id"])
+    _token, sign_in = repo.create_router_sign_in(klass["teacher_id"], "Test browser")
+    teacher_classes = KeyCheckUseCase(repo).teacher_classes(klass["teacher_id"], sign_in.sign_in_id)
 
     assert repo.get_class(klass["id"])["status"] == "active"
     assert _key_check(client, {"api_key": api_key}).json() == EXPIRED

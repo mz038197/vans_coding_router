@@ -78,15 +78,21 @@ def _joined_student(repo, session_at=None):
     return int(student_id), klass, session
 
 
-def _body(student_id, session):
-    return {"student_id": student_id, "class_session_id": session["id"]}
+def _sid(repo, user_id):
+    """A live Router Sign-in of the user: the `sid` that a website keeps (ADR 0114)."""
+    _token, sign_in = repo.create_router_sign_in(user_id, "Test browser")
+    return sign_in.sign_in_id
+
+
+def _body(repo, student_id, session):
+    return {"student_id": student_id, "class_session_id": session["id"], "sid": _sid(repo, student_id)}
 
 
 def test_a_student_of_the_sitting_is_accepted_with_the_key_check_fields(tmp_path):
     client, repo = _client(tmp_path)
     student_id, klass, session = _joined_student(repo)
 
-    response = _student_check(client, _body(student_id, session))
+    response = _student_check(client, _body(repo, student_id, session))
 
     assert response.status_code == 200
     assert response.json() == {
@@ -113,18 +119,27 @@ def test_a_student_who_never_joined_the_sitting_is_refused_as_invalid(tmp_path):
     outsider = repo.upsert_google_user("outsider@gmail.com", "Outsider")
     repo.redeem_invite(other_session["invite_code"], outsider["id"])
 
-    response = _student_check(client, _body(outsider["id"], session))
+    response = _student_check(client, _body(repo, outsider["id"], session))
 
     assert response.status_code == 200
     assert response.json() == INVALID
 
 
-def test_ids_that_do_not_exist_are_refused_as_invalid(tmp_path):
+def test_a_class_session_that_does_not_exist_is_refused_as_invalid(tmp_path):
     client, repo = _client(tmp_path)
     student_id, _, session = _joined_student(repo)
+    body = {"student_id": student_id, "class_session_id": 999999, "sid": _sid(repo, student_id)}
 
-    assert _student_check(client, {"student_id": 999999, "class_session_id": session["id"]}).json() == INVALID
-    assert _student_check(client, {"student_id": student_id, "class_session_id": 999999}).json() == INVALID
+    assert _student_check(client, body).json() == INVALID
+
+
+def test_a_student_that_does_not_exist_is_refused_as_signed_out(tmp_path):
+    # No Router Sign-in belongs to an unknown student, so the sid check refuses first (ADR 0114).
+    client, repo = _client(tmp_path)
+    student_id, _, session = _joined_student(repo)
+    body = {"student_id": 999999, "class_session_id": session["id"], "sid": _sid(repo, student_id)}
+
+    assert _student_check(client, body).json() == _example("signed-out.json")
 
 
 def test_a_disabled_student_is_refused_as_disabled(tmp_path):
@@ -132,7 +147,7 @@ def test_a_disabled_student_is_refused_as_disabled(tmp_path):
     student_id, _, session = _joined_student(repo)
     repo.update_user(student_id, status="inactive")
 
-    assert _student_check(client, _body(student_id, session)).json() == DISABLED
+    assert _student_check(client, _body(repo, student_id, session)).json() == DISABLED
 
 
 def test_a_student_of_an_ended_sitting_is_refused_as_expired_as_in_the_contract_example(tmp_path):
@@ -140,7 +155,7 @@ def test_a_student_of_an_ended_sitting_is_refused_as_expired_as_in_the_contract_
     student_id, klass, session = _joined_student(repo)
     repo.update_class_session(klass["id"], session["id"], status="ended")
 
-    response = _student_check(client, _body(student_id, session))
+    response = _student_check(client, _body(repo, student_id, session))
 
     assert response.status_code == 200
     assert response.json() == EXPIRED == _example("refused.json")
@@ -151,7 +166,7 @@ def test_a_student_of_an_ended_class_is_refused_as_expired(tmp_path):
     student_id, klass, session = _joined_student(repo)
     repo.set_class_status(klass["id"], "ended")
 
-    assert _student_check(client, _body(student_id, session)).json() == EXPIRED
+    assert _student_check(client, _body(repo, student_id, session)).json() == EXPIRED
 
 
 def test_a_student_of_a_sitting_not_yet_started_is_refused_as_not_started(tmp_path):
@@ -159,20 +174,20 @@ def test_a_student_of_a_sitting_not_yet_started_is_refused_as_not_started(tmp_pa
     tomorrow = (datetime.now(UTC) + timedelta(days=1)).isoformat()
     student_id, _, session = _joined_student(repo, session_at=tomorrow)
 
-    assert _student_check(client, _body(student_id, session)).json() == NOT_STARTED
+    assert _student_check(client, _body(repo, student_id, session)).json() == NOT_STARTED
 
 
 def test_the_answer_carries_no_key(tmp_path):
     client, repo = _client(tmp_path)
     student_id, _, session = _joined_student(repo)
 
-    response = _student_check(client, _body(student_id, session))
+    response = _student_check(client, _body(repo, student_id, session))
 
     assert repo.classroom_api_key(student_id, session["id"]) not in response.text
     assert "vcr_sk_" not in response.text
 
 
-def test_a_body_without_two_integer_ids_is_the_contract_400(tmp_path):
+def test_a_body_without_three_integer_ids_is_the_contract_400(tmp_path):
     client, _ = _client(tmp_path)
     headers = {"Authorization": f"Bearer {MCP_CREDENTIAL}"}
     bodies = [
@@ -185,6 +200,9 @@ def test_a_body_without_two_integer_ids_is_the_contract_400(tmp_path):
         b'{"student_id": 1, "class_session_id": 2.5}',
         b'{"student_id": true, "class_session_id": 2}',
         b'{"student_id": 1, "class_session_id": null}',
+        b'{"student_id": 1, "class_session_id": 2}',
+        b'{"student_id": 1, "class_session_id": 2, "sid": "3"}',
+        b'{"student_id": 1, "class_session_id": 2, "sid": null}',
         b"",
         b"\xff\xfe",
     ]
@@ -201,12 +219,12 @@ def test_a_missing_or_wrong_service_credential_is_the_contract_401(tmp_path):
     api_key = repo.classroom_api_key(student_id, session["id"])
 
     calls = [
-        _student_check(client, _body(student_id, session), credential=None),
-        _student_check(client, _body(student_id, session), credential="wrong-credential"),
-        _student_check(client, _body(student_id, session), credential=api_key),
+        _student_check(client, _body(repo, student_id, session), credential=None),
+        _student_check(client, _body(repo, student_id, session), credential="wrong-credential"),
+        _student_check(client, _body(repo, student_id, session), credential=api_key),
         client.post(
             "/internal/student-check",
-            json=_body(student_id, session),
+            json=_body(repo, student_id, session),
             headers={"Authorization": f"Basic {MCP_CREDENTIAL}"},
         ),
     ]
@@ -220,7 +238,7 @@ def test_each_partner_service_may_ask_about_any_student(tmp_path):
     client, repo = _client(tmp_path)
     student_id, _, session = _joined_student(repo)
 
-    assert _student_check(client, _body(student_id, session), credential=ROAD_TEST_CREDENTIAL).json()["accepted"]
+    assert _student_check(client, _body(repo, student_id, session), credential=ROAD_TEST_CREDENTIAL).json()["accepted"]
 
 
 class FakeClock:
@@ -238,7 +256,7 @@ def _error_records(caplog):
 def test_the_student_check_and_the_key_check_share_one_limit_per_partner_service(tmp_path):
     client, _ = _client(tmp_path, PerMinuteRateLimiter(3, clock=FakeClock()))
     headers = {"Authorization": f"Bearer {MCP_CREDENTIAL}"}
-    body = {"student_id": 1, "class_session_id": 2}
+    body = {"student_id": 1, "class_session_id": 2, "sid": 3}
     client.post("/internal/key-check", json={"api_key": "vcr_sk_unknown"}, headers=headers)
     client.post("/internal/student-check", json=body, headers=headers)
     client.post("/internal/key-check", json={"api_key": "vcr_sk_unknown"}, headers=headers)
@@ -254,7 +272,7 @@ def test_the_student_check_and_the_key_check_share_one_limit_per_partner_service
 def test_the_limit_frees_up_a_minute_later(tmp_path):
     clock = FakeClock()
     client, _ = _client(tmp_path, PerMinuteRateLimiter(1, clock=clock))
-    body = {"student_id": 1, "class_session_id": 2}
+    body = {"student_id": 1, "class_session_id": 2, "sid": 3}
     _student_check(client, body)
     assert _student_check(client, body).status_code == 429
 
@@ -265,7 +283,7 @@ def test_the_limit_frees_up_a_minute_later(tmp_path):
 
 def test_each_refused_call_sends_one_error_signal_naming_only_the_service(tmp_path, caplog):
     client, _ = _client(tmp_path, PerMinuteRateLimiter(1, clock=FakeClock()))
-    body = {"student_id": 1234, "class_session_id": 789}
+    body = {"student_id": 1234, "class_session_id": 789, "sid": 9001}
     with caplog.at_level(logging.ERROR, logger="src"):
         _student_check(client, body)
         assert _error_records(caplog) == []
