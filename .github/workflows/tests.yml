@@ -1,0 +1,69 @@
+name: Tests
+
+# Runs the test suite on every pull request and on every push to master.
+# This workflow needs no secrets. The Postgres password below is a throwaway
+# value for the CI service container only.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  # Cancel an older run only on a pull request. Each push to master keeps its own run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pytest:
+    name: pytest
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: vcr
+          POSTGRES_PASSWORD: ci-test-only
+          POSTGRES_DB: vans_coding_router
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U vcr -d vans_coding_router"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://vcr:ci-test-only@127.0.0.1:5432/vans_coding_router
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      # The browser contract tests need Node.js. Without it, pytest skips them.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Python and dependencies
+        run: uv sync --frozen
+
+      - name: Run tests
+        # GitHub runs "shell: bash" with "-eo pipefail", so a pytest failure fails this step.
+        shell: bash
+        run: uv run pytest -q -rs | tee pytest-output.txt
+
+      # CI has Postgres and Node.js, so every test must run. A skipped test is not a pass.
+      - name: Check that no test was skipped
+        shell: bash
+        run: |
+          if grep -E "^SKIPPED " pytest-output.txt; then
+            echo "pytest skipped the tests above. Every test must run in CI."
+            exit 1
+          fi
