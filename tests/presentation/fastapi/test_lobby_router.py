@@ -45,13 +45,13 @@ def _lobby_client(tmp_path: Path):
 def _teacher_cookie(client: TestClient, repo) -> dict[str, str]:
     user = repo.upsert_google_user(email="teacher@school.edu", name="Teacher")
     repo.update_user(user["id"], roles=["teacher"])
-    token, _ = repo.create_portal_session(user["id"], "Test browser")
+    token, _ = repo.create_router_sign_in(user["id"], "Test browser")
     return {"vcr_portal_session": token}
 
 
 def _student_cookie(client: TestClient, repo) -> dict[str, str]:
     user = repo.upsert_google_user(email="student@gmail.com", name="Student")
-    token, _ = repo.create_portal_session(user["id"], "Test browser")
+    token, _ = repo.create_router_sign_in(user["id"], "Test browser")
     return {"vcr_portal_session": token}
 
 
@@ -109,7 +109,7 @@ def test_create_and_list_rooms_creator_only(tmp_path):
     assert listed.status_code == 200
     assert [r["room_id"] for r in listed.json()["items"]] == ["ROOM-A"]
 
-    other_token, _ = repo.create_portal_session(other["id"], "Test browser")
+    other_token, _ = repo.create_router_sign_in(other["id"], "Test browser")
     other_list = client.get("/lobby/api/rooms", cookies={"vcr_portal_session": other_token})
     assert other_list.json()["items"] == []
 
@@ -119,7 +119,7 @@ def test_host_actions_return_401_after_the_portal_session_stops(tmp_path):
     teacher_cookies = _teacher_cookie(client, repo)
     assert client.post("/lobby/api/rooms", json={"room_id": "ROOM-A"}, cookies=teacher_cookies).status_code == 200
     teacher = repo.upsert_google_user(email="teacher@school.edu", name="Teacher")
-    old_token, _ = repo.create_portal_session(
+    old_token, _ = repo.create_router_sign_in(
         teacher["id"], "Test browser", now=datetime.now(UTC) - timedelta(hours=2, seconds=1)
     )
     old_cookies = {"vcr_portal_session": old_token}
@@ -143,7 +143,7 @@ def test_admin_sees_all_rooms(tmp_path):
     client.post("/lobby/api/rooms", json={"room_id": "ROOM-X"}, cookies=teacher_cookies)
 
     admin = repo.upsert_google_user(email="admin@school.edu", name="Admin")
-    admin_token, _ = repo.create_portal_session(admin["id"], "Test browser")
+    admin_token, _ = repo.create_router_sign_in(admin["id"], "Test browser")
     admin_list = client.get("/lobby/api/rooms", cookies={"vcr_portal_session": admin_token})
     assert admin_list.status_code == 200
     assert [r["room_id"] for r in admin_list.json()["items"]] == ["ROOM-X"]
@@ -154,3 +154,46 @@ def test_portal_css_served(tmp_path):
     response = client.get("/portal/static/portal.css")
     assert response.status_code == 200
     assert "--accent:" in response.text
+
+
+def _legacy_teacher_cookie(tmp_path: Path, repo) -> dict[str, str]:
+    """A teacher named only by the legacy users.role column: no teacher Standing (ADR 0113)."""
+    import sqlite3
+
+    user = repo.upsert_google_user(email="legacy@example.com", name="Legacy")
+    repo.update_user(user["id"], role="teacher")
+    token, _ = repo.create_router_sign_in(user["id"], "Test browser")
+    with sqlite3.connect(tmp_path / "router.db") as conn:
+        conn.execute("DELETE FROM user_roles WHERE user_id = ?", (user["id"],))
+    return {"vcr_portal_session": token}
+
+
+def test_lobby_host_needs_a_teacher_or_admin_standing_from_the_role_table(tmp_path):
+    client, repo = _lobby_client(tmp_path)
+    cookies = _legacy_teacher_cookie(tmp_path, repo)
+
+    assert client.get("/lobby", cookies=cookies).status_code == 403
+    assert client.get("/lobby/api/rooms", cookies=cookies).status_code == 403
+    assert client.post("/lobby/api/rooms", json={"room_id": "ROOM-L"}, cookies=cookies).status_code == 403
+
+
+def test_lobby_host_websocket_needs_a_teacher_or_admin_standing(tmp_path):
+    from starlette.websockets import WebSocketDisconnect
+
+    client, repo = _lobby_client(tmp_path)
+    teacher_cookies = _teacher_cookie(client, repo)
+    assert client.post("/lobby/api/rooms", json={"room_id": "ROOM-W"}, cookies=teacher_cookies).status_code == 200
+    client.cookies.update(teacher_cookies)
+    with client.websocket_connect("/lobby/admin/ws/ROOM-W", headers={"Origin": "http://testserver"}):
+        pass
+    teacher = repo.get_user_by_email("teacher@school.edu")
+    import sqlite3
+
+    with sqlite3.connect(tmp_path / "router.db") as conn:
+        conn.execute("DELETE FROM user_roles WHERE user_id = ?", (teacher["id"],))
+    # Deleting role rows directly does not revoke the Router Sign-in, so only Standing stops it.
+    client.cookies.update(teacher_cookies)
+
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/lobby/admin/ws/ROOM-W", headers={"Origin": "http://testserver"}) as ws:
+            ws.receive_text()

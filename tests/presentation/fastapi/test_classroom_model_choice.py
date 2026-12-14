@@ -49,7 +49,7 @@ def _client(tmp_path) -> tuple[TestClient, SqliteRouterRepository]:
 
 
 def _portal_cookie(repo, user_id: int) -> dict[str, str]:
-    token, _ = repo.create_portal_session(user_id, "Test browser")
+    token, _ = repo.create_router_sign_in(user_id, "Test browser")
     return {"vcr_portal_session": token}
 
 

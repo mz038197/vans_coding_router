@@ -300,6 +300,11 @@ class PostgresRouterRepository(RouterRepositoryBase):
                 )
                 """
             )
+            # VC-230 (ADR 0113): each Portal Session becomes a Router Sign-in; old rows are Google.
+            # Delete after production and the owner's SQLite have both run it.
+            conn.execute(
+                "ALTER TABLE portal_sessions ADD COLUMN IF NOT EXISTS sign_in_method TEXT NOT NULL DEFAULT 'google'"
+            )
 
     def _archive_prompt_log_batch(self, cutoff: str, archived_at: datetime, limit: int) -> int:
         with self._connect() as conn:

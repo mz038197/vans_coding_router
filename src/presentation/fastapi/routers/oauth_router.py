@@ -26,7 +26,7 @@ from src.presentation.fastapi.classroom_sign_in_cookie import (
     write_classroom_sign_ins,
 )
 from src.presentation.fastapi.cookie_security import serves_https
-from src.presentation.fastapi.routers.portal_router import portal_session_cookie_name
+from src.presentation.fastapi.routers.portal_router import router_sign_in_cookie_name
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +112,7 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
     router = APIRouter(tags=["OAuth"])
     public_url = settings.public_url.rstrip("/")
     secure_cookie = serves_https(public_url)
-    portal_cookie = portal_session_cookie_name(settings.public_url)
+    portal_cookie = router_sign_in_cookie_name(settings.public_url)
     google_configured = bool(settings.auth.google_client_id and settings.auth.google_client_secret)
 
     def refused(error: AuthorizationRequestError) -> Response:
@@ -196,7 +196,7 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
         token = http_request.cookies.get(portal_cookie, "")
         if not token:
             return None
-        context = oauth.portal.authenticate_portal_session(token)
+        context = oauth.portal.authenticate_router_sign_in(token)
         return context.user_id if context is not None else None
 
     def portal_teacher_name(http_request: Request) -> str | None:

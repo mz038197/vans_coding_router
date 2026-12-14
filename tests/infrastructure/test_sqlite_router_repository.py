@@ -31,14 +31,14 @@ def test_portal_session_authenticates_with_server_issued_opaque_token(tmp_path):
     repo = SqliteRouterRepository(settings.database.path, settings)
     user = repo.upsert_google_user("teacher@example.com", "Teacher")
 
-    token, issued = repo.create_portal_session(user["id"], "Chrome on Windows")
+    token, issued = repo.create_router_sign_in(user["id"], "Chrome on Windows")
 
-    authenticated = repo.authenticate_portal_session(token)
+    authenticated = repo.authenticate_router_sign_in(token)
     assert authenticated is not None
     assert authenticated.session_id == issued.session_id
     assert authenticated.user_id == user["id"]
     assert authenticated.browser_description == "Chrome on Windows"
-    assert repo.authenticate_portal_session(str(user["id"])) is None
+    assert repo.authenticate_router_sign_in(str(user["id"])) is None
 
 
 def test_user_can_list_and_revoke_one_portal_session(tmp_path):
@@ -50,16 +50,16 @@ def test_user_can_list_and_revoke_one_portal_session(tmp_path):
     )
     repo = SqliteRouterRepository(settings.database.path, settings)
     user = repo.upsert_google_user("teacher@example.com", "Teacher")
-    first_token, first = repo.create_portal_session(user["id"], "Chrome on Windows")
-    second_token, second = repo.create_portal_session(user["id"], "Safari on macOS")
+    first_token, first = repo.create_router_sign_in(user["id"], "Chrome on Windows")
+    second_token, second = repo.create_router_sign_in(user["id"], "Safari on macOS")
 
-    sessions = repo.list_portal_sessions(user["id"])
+    sessions = repo.list_router_sign_ins(user["id"])
     assert {item["id"] for item in sessions} == {first.session_id, second.session_id}
     assert all("token" not in item and "token_hash" not in item for item in sessions)
 
-    assert repo.revoke_portal_session(user["id"], first.session_id, "user_logout")
-    assert repo.authenticate_portal_session(first_token) is None
-    assert repo.authenticate_portal_session(second_token) is not None
+    assert repo.revoke_router_sign_in(user["id"], first.session_id, "user_logout")
+    assert repo.authenticate_router_sign_in(first_token) is None
+    assert repo.authenticate_router_sign_in(second_token) is not None
 
 
 def test_eleventh_portal_session_revokes_least_recently_active(tmp_path):
@@ -73,7 +73,7 @@ def test_eleventh_portal_session_revokes_least_recently_active(tmp_path):
     user = repo.upsert_google_user("teacher@example.com", "Teacher")
     start = datetime(2026, 1, 1, tzinfo=UTC)
     issued = [
-        repo.create_portal_session(
+        repo.create_router_sign_in(
             user["id"],
             f"Browser {index}",
             now=start + timedelta(minutes=index),
@@ -81,8 +81,8 @@ def test_eleventh_portal_session_revokes_least_recently_active(tmp_path):
         for index in range(11)
     ]
 
-    assert repo.authenticate_portal_session(issued[0][0], now=start + timedelta(minutes=11)) is None
-    assert len(repo.list_portal_sessions(user["id"], now=start + timedelta(minutes=11))) == 10
+    assert repo.authenticate_router_sign_in(issued[0][0], now=start + timedelta(minutes=11)) is None
+    assert len(repo.list_router_sign_ins(user["id"], now=start + timedelta(minutes=11))) == 10
 
 
 def test_portal_session_lasts_two_hours_from_sign_in(tmp_path):
@@ -90,13 +90,13 @@ def test_portal_session_lasts_two_hours_from_sign_in(tmp_path):
     repo = SqliteRouterRepository(settings.database.path, settings)
     user = repo.upsert_google_user("student@gmail.com", "Student")
     start = datetime(2026, 1, 1, tzinfo=UTC)
-    token, issued = repo.create_portal_session(user["id"], "Firefox on Linux", now=start)
+    token, issued = repo.create_router_sign_in(user["id"], "Firefox on Linux", now=start)
 
     assert issued.absolute_expires_at == start + timedelta(hours=2)
-    assert repo.authenticate_portal_session(
+    assert repo.authenticate_router_sign_in(
         token, now=start + timedelta(hours=2) - timedelta(seconds=1)
     ) is not None
-    assert repo.authenticate_portal_session(token, now=start + timedelta(hours=2)) is None
+    assert repo.authenticate_router_sign_in(token, now=start + timedelta(hours=2)) is None
 
 
 def test_portal_session_activity_does_not_extend_two_hours_and_refresh_is_throttled(tmp_path):
@@ -104,19 +104,19 @@ def test_portal_session_activity_does_not_extend_two_hours_and_refresh_is_thrott
     repo = SqliteRouterRepository(settings.database.path, settings)
     user = repo.upsert_google_user("student@gmail.com", "Student")
     start = datetime(2026, 1, 1, tzinfo=UTC)
-    token, _ = repo.create_portal_session(user["id"], "Firefox on Linux", now=start)
+    token, _ = repo.create_router_sign_in(user["id"], "Firefox on Linux", now=start)
 
-    assert repo.authenticate_portal_session(token, now=start + timedelta(minutes=4)) is not None
-    unchanged = repo.list_portal_sessions(user["id"], now=start + timedelta(minutes=4))[0]
+    assert repo.authenticate_router_sign_in(token, now=start + timedelta(minutes=4)) is not None
+    unchanged = repo.list_router_sign_ins(user["id"], now=start + timedelta(minutes=4))[0]
     assert unchanged["last_seen_at"] == start.isoformat()
 
     for minutes in range(5, 120, 5):
-        assert repo.authenticate_portal_session(token, now=start + timedelta(minutes=minutes)) is not None
-    refreshed = repo.list_portal_sessions(user["id"], now=start + timedelta(minutes=115))[0]
+        assert repo.authenticate_router_sign_in(token, now=start + timedelta(minutes=minutes)) is not None
+    refreshed = repo.list_router_sign_ins(user["id"], now=start + timedelta(minutes=115))[0]
     assert refreshed["last_seen_at"] == (start + timedelta(minutes=115)).isoformat()
 
-    assert repo.authenticate_portal_session(token, now=start + timedelta(hours=2)) is None
-    assert repo.list_portal_sessions(user["id"], now=start + timedelta(hours=2)) == []
+    assert repo.authenticate_router_sign_in(token, now=start + timedelta(hours=2)) is None
+    assert repo.list_router_sign_ins(user["id"], now=start + timedelta(hours=2)) == []
 
 
 def test_portal_session_from_before_the_two_hour_rule_stops_two_hours_after_creation(tmp_path):
@@ -125,15 +125,15 @@ def test_portal_session_from_before_the_two_hour_rule_stops_two_hours_after_crea
     user = repo.upsert_google_user("teacher@example.com", "Teacher")
     now = datetime(2026, 1, 1, 12, tzinfo=UTC)
     created_at = now - timedelta(hours=3)
-    token, issued = repo.create_portal_session(user["id"], "Chrome", now=created_at)
+    token, issued = repo.create_router_sign_in(user["id"], "Chrome", now=created_at)
     with repo._connect() as conn:
         conn.execute(
             "UPDATE portal_sessions SET absolute_expires_at = ? WHERE id = ?",
             ((created_at + timedelta(days=7)).isoformat(), issued.session_id),
         )
 
-    assert repo.list_portal_sessions(user["id"], now=now) == []
-    assert repo.authenticate_portal_session(token, now=now) is None
+    assert repo.list_router_sign_ins(user["id"], now=now) == []
+    assert repo.authenticate_router_sign_in(token, now=now) is None
 
 
 def test_listed_portal_session_from_before_the_two_hour_rule_shows_expiry_two_hours_after_creation(tmp_path):
@@ -141,14 +141,14 @@ def test_listed_portal_session_from_before_the_two_hour_rule_shows_expiry_two_ho
     repo = SqliteRouterRepository(settings.database.path, settings)
     user = repo.upsert_google_user("teacher@example.com", "Teacher")
     created_at = datetime(2026, 1, 1, 12, tzinfo=UTC)
-    _token, issued = repo.create_portal_session(user["id"], "Chrome", now=created_at)
+    _token, issued = repo.create_router_sign_in(user["id"], "Chrome", now=created_at)
     with repo._connect() as conn:
         conn.execute(
             "UPDATE portal_sessions SET absolute_expires_at = ? WHERE id = ?",
             ("2026-01-08T12:00:00+00:00", issued.session_id),
         )
 
-    listed = repo.list_portal_sessions(user["id"], now=created_at + timedelta(minutes=30))
+    listed = repo.list_router_sign_ins(user["id"], now=created_at + timedelta(minutes=30))
 
     assert listed[0]["absolute_expires_at"] == "2026-01-01T14:00:00+00:00"
 
@@ -159,16 +159,16 @@ def test_portal_session_limit_counts_only_portal_sessions_that_did_not_stop(tmp_
     user = repo.upsert_google_user("teacher@example.com", "Teacher")
     start = datetime(2026, 1, 1, tzinfo=UTC)
     for index in range(5):
-        repo.create_portal_session(user["id"], f"Old {index}", now=start + timedelta(minutes=index))
+        repo.create_router_sign_in(user["id"], f"Old {index}", now=start + timedelta(minutes=index))
     later = start + timedelta(hours=3)
     issued = [
-        repo.create_portal_session(user["id"], f"New {index}", now=later + timedelta(minutes=index))
+        repo.create_router_sign_in(user["id"], f"New {index}", now=later + timedelta(minutes=index))
         for index in range(10)
     ]
 
     check = later + timedelta(minutes=10)
-    assert len(repo.list_portal_sessions(user["id"], now=check)) == 10
-    assert all(repo.authenticate_portal_session(token, now=check) is not None for token, _ in issued)
+    assert len(repo.list_router_sign_ins(user["id"], now=check)) == 10
+    assert all(repo.authenticate_router_sign_in(token, now=check) is not None for token, _ in issued)
 
 
 def test_purge_deletes_a_portal_session_30_days_after_it_stopped(tmp_path):
@@ -176,10 +176,10 @@ def test_purge_deletes_a_portal_session_30_days_after_it_stopped(tmp_path):
     repo = SqliteRouterRepository(settings.database.path, settings)
     user = repo.upsert_google_user("teacher@example.com", "Teacher")
     start = datetime(2026, 1, 1, tzinfo=UTC)
-    repo.create_portal_session(user["id"], "Chrome", now=start)
+    repo.create_router_sign_in(user["id"], "Chrome", now=start)
 
-    assert repo.purge_portal_sessions(now=start + timedelta(days=30, hours=2)) == 0
-    assert repo.purge_portal_sessions(now=start + timedelta(days=30, hours=3)) == 1
+    assert repo.purge_router_sign_ins(now=start + timedelta(days=30, hours=2)) == 0
+    assert repo.purge_router_sign_ins(now=start + timedelta(days=30, hours=3)) == 1
 
 
 def test_non_activity_validation_does_not_refresh_last_seen(tmp_path):
@@ -187,14 +187,14 @@ def test_non_activity_validation_does_not_refresh_last_seen(tmp_path):
     repo = SqliteRouterRepository(settings.database.path, settings)
     user = repo.upsert_google_user("student@gmail.com", "Student")
     start = datetime(2026, 1, 1, tzinfo=UTC)
-    token, _ = repo.create_portal_session(user["id"], "Chrome", now=start)
+    token, _ = repo.create_router_sign_in(user["id"], "Chrome", now=start)
 
-    assert repo.authenticate_portal_session(
+    assert repo.authenticate_router_sign_in(
         token,
         now=start + timedelta(minutes=10),
         refresh_activity=False,
     ) is not None
-    session = repo.list_portal_sessions(user["id"], now=start + timedelta(minutes=10))[0]
+    session = repo.list_router_sign_ins(user["id"], now=start + timedelta(minutes=10))[0]
     assert session["last_seen_at"] == start.isoformat()
 
 
@@ -202,12 +202,12 @@ def test_suspending_user_revokes_sessions_and_disables_keys(tmp_path):
     settings = _settings(tmp_path)
     repo = SqliteRouterRepository(settings.database.path, settings)
     user = repo.upsert_google_user("teacher@school.edu", "Teacher")
-    token, _ = repo.create_portal_session(user["id"], "Chrome")
+    token, _ = repo.create_router_sign_in(user["id"], "Chrome")
     api_key = repo.issue_long_lived_key(user["id"])
 
     repo.update_user(user["id"], status="inactive")
 
-    assert repo.authenticate_portal_session(token) is None
+    assert repo.authenticate_router_sign_in(token) is None
     assert repo.verify_api_key(api_key)[0] is False
 
 
@@ -216,8 +216,8 @@ def test_portal_session_events_exclude_secrets_and_old_sessions_are_purged(tmp_p
     repo = SqliteRouterRepository(settings.database.path, settings)
     user = repo.upsert_google_user("student@gmail.com", "Student")
     start = datetime(2026, 1, 1, tzinfo=UTC)
-    token, session = repo.create_portal_session(user["id"], "Safari", now=start)
-    repo.revoke_portal_session(
+    token, session = repo.create_router_sign_in(user["id"], "Safari", now=start)
+    repo.revoke_router_sign_in(
         user["id"],
         session.session_id,
         "user_logout",
@@ -233,7 +233,7 @@ def test_portal_session_events_exclude_secrets_and_old_sessions_are_purged(tmp_p
         ]
         assert all(token not in str(event) for event in events)
 
-    assert repo.purge_portal_sessions(now=start + timedelta(days=31, hours=2)) == 1
+    assert repo.purge_router_sign_ins(now=start + timedelta(days=31, hours=2)) == 1
 
 
 def test_sqlite_session_key_redeem_verify_and_prompt_log(tmp_path):
@@ -1113,3 +1113,44 @@ def test_prompt_logs_filter_by_api_endpoints(tmp_path):
     assert sorted(row["api_endpoint"] for row in personal_text) == text
     assert len(repo.list_prompt_logs(teacher["id"], klass["id"])) == 3
     assert repo.list_personal_prompt_logs(teacher["id"], api_endpoints=[]) == []
+
+
+def test_a_router_sign_in_records_how_the_user_signed_in(tmp_path):
+    settings = _settings(tmp_path)
+    repo = SqliteRouterRepository(settings.database.path, settings)
+    user = repo.upsert_google_user("student@gmail.com", "Student")
+
+    google_token, _ = repo.create_router_sign_in(user["id"], "Chrome")
+    nickname_token, _ = repo.create_router_sign_in(user["id"], "Edge", sign_in_method="nickname")
+
+    assert repo.authenticate_router_sign_in(google_token).sign_in_method == "google"
+    assert repo.authenticate_router_sign_in(nickname_token).sign_in_method == "nickname"
+    listed = {item["browser_description"]: item["sign_in_method"] for item in repo.list_router_sign_ins(user["id"])}
+    assert listed == {"Chrome": "google", "Edge": "nickname"}
+
+
+def test_a_router_sign_in_refuses_an_unknown_sign_in_method(tmp_path):
+    settings = _settings(tmp_path)
+    repo = SqliteRouterRepository(settings.database.path, settings)
+    user = repo.upsert_google_user("student@gmail.com", "Student")
+
+    with pytest.raises(ValueError):
+        repo.create_router_sign_in(user["id"], "Chrome", sign_in_method="password")
+
+
+def test_a_portal_session_from_before_the_sign_in_method_becomes_a_google_router_sign_in(tmp_path):
+    settings = _settings(tmp_path)
+    repo = SqliteRouterRepository(settings.database.path, settings)
+    user = repo.upsert_google_user("teacher@school.edu", "Teacher")
+    token, issued = repo.create_router_sign_in(user["id"], "Chrome")
+    with sqlite3.connect(settings.database.path) as conn:
+        conn.execute("ALTER TABLE portal_sessions DROP COLUMN sign_in_method")
+
+    # The startup migration runs on every start; the second start must change nothing.
+    SqliteRouterRepository(settings.database.path, settings)
+    reopened = SqliteRouterRepository(settings.database.path, settings)
+
+    context = reopened.authenticate_router_sign_in(token)
+    assert context is not None
+    assert context.session_id == issued.session_id
+    assert context.sign_in_method == "google"

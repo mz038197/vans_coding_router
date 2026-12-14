@@ -10,7 +10,7 @@ import secrets
 from typing import Any, Iterator, Sequence
 
 from src.domain.entities.agent_action_audit import AgentActionAudit
-from src.domain.entities.auth import AuthContext, PortalSessionContext
+from src.domain.entities.auth import SIGN_IN_GOOGLE, SIGN_IN_METHODS, AuthContext, RouterSignInContext
 from src.domain.decision_model import (
     DECISION_MODEL_UNCHANGED,
     normalize_decision_model,
@@ -38,18 +38,18 @@ from src.infrastructure.repositories.router_repository_helpers import dt, parse_
 
 _ARCHIVE_BATCH_SIZE = 20
 _DEFAULT_SESSION_LENGTH = timedelta(hours=2)
-# ADR 0111: a Portal Session stops two hours after the sign-in. Activity does not extend it.
-PORTAL_SESSION_LIFETIME = timedelta(hours=2)
+# ADR 0111, ADR 0113: a Router Sign-in stops two hours after the sign-in. Activity does not extend it.
+ROUTER_SIGN_IN_LIFETIME = timedelta(hours=2)
 
 
-def _portal_session_expires_at(created_at: datetime) -> datetime:
-    """Return when a Portal Session stops. Only created_at counts (ADR 0111)."""
-    return created_at + PORTAL_SESSION_LIFETIME
+def _router_sign_in_expires_at(created_at: datetime) -> datetime:
+    """Return when a Router Sign-in stops. Only created_at counts (ADR 0111)."""
+    return created_at + ROUTER_SIGN_IN_LIFETIME
 
 
-def _portal_session_created_after(current: datetime) -> str | None:
-    """Return the created_at value that a Portal Session must pass to be active at current."""
-    return dt(current - PORTAL_SESSION_LIFETIME)
+def _router_sign_in_created_after(current: datetime) -> str | None:
+    """Return the created_at value that a Router Sign-in must pass to be active at current."""
+    return dt(current - ROUTER_SIGN_IN_LIFETIME)
 
 
 # A Selector Usage record counts toward token totals but is not a request (ADR-0097).
@@ -127,27 +127,28 @@ class RouterRepositoryBase(ABC):
             return enabled
         return 1 if enabled else 0
 
-    def _portal_session_context(self, row: Any) -> PortalSessionContext:
+    def _router_sign_in_context(self, row: Any) -> RouterSignInContext:
         created_at = parse_dt(row["created_at"]) or utc_now()
-        return PortalSessionContext(
+        return RouterSignInContext(
             session_id=int(row["id"]),
             user_id=int(row["user_id"]),
             browser_description=str(row["browser_description"]),
             created_at=created_at,
             last_seen_at=parse_dt(row["last_seen_at"]) or utc_now(),
             # Rows from before ADR 0111 store a 7-day value; the rule uses created_at.
-            absolute_expires_at=_portal_session_expires_at(created_at),
+            absolute_expires_at=_router_sign_in_expires_at(created_at),
+            sign_in_method=str(row["sign_in_method"] or SIGN_IN_GOOGLE),
         )
 
-    def _listed_portal_session(self, row: Any) -> dict[str, Any]:
+    def _listed_router_sign_in(self, row: Any) -> dict[str, Any]:
         item = dict(row)
         created_at = parse_dt(item["created_at"])
         if created_at is not None:
             # Rows from before ADR 0111 store a 7-day value; the rule uses created_at.
-            item["absolute_expires_at"] = dt(_portal_session_expires_at(created_at))
+            item["absolute_expires_at"] = dt(_router_sign_in_expires_at(created_at))
         return item
 
-    def _record_portal_session_event(
+    def _record_router_sign_in_event(
         self,
         conn: Any,
         user_id: int,
@@ -261,16 +262,19 @@ class RouterRepositoryBase(ABC):
             rows = conn.execute(self._sql(query), params).fetchall()
             return [self._agent_action_audit_item(row) for row in rows]
 
-    def create_portal_session(
+    def create_router_sign_in(
         self,
         user_id: int,
         browser_description: str,
         now: datetime | None = None,
-    ) -> tuple[str, PortalSessionContext]:
+        sign_in_method: str = SIGN_IN_GOOGLE,
+    ) -> tuple[str, RouterSignInContext]:
+        if sign_in_method not in SIGN_IN_METHODS:
+            raise ValueError(f"unknown sign-in method: {sign_in_method}")
         current = now or utc_now()
         token = secrets.token_urlsafe(32)
         token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
-        absolute_expires_at = _portal_session_expires_at(current)
+        absolute_expires_at = _router_sign_in_expires_at(current)
         with self._connect() as conn:
             active_rows = conn.execute(
                 self._sql(
@@ -278,7 +282,7 @@ class RouterRepositoryBase(ABC):
                     "WHERE user_id = ? AND revoked_at IS NULL AND created_at > ? "
                     "ORDER BY last_seen_at ASC, created_at ASC"
                 ),
-                (user_id, _portal_session_created_after(current)),
+                (user_id, _router_sign_in_created_after(current)),
             ).fetchall()
             for stale in active_rows[: max(0, len(active_rows) - 9)]:
                 conn.execute(
@@ -288,14 +292,15 @@ class RouterRepositoryBase(ABC):
                     ),
                     (dt(current), "session_limit", stale["id"]),
                 )
-                self._record_portal_session_event(
+                self._record_router_sign_in_event(
                     conn, user_id, int(stale["id"]), "session_revoked_session_limit", current
                 )
             session_id = self._insert_returning_id(
                 conn,
                 "INSERT INTO portal_sessions("
-                "user_id, token_hash, browser_description, created_at, last_seen_at, absolute_expires_at"
-                ") VALUES (?, ?, ?, ?, ?, ?)",
+                "user_id, token_hash, browser_description, created_at, last_seen_at, absolute_expires_at, "
+                "sign_in_method"
+                ") VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     user_id,
                     token_hash,
@@ -303,23 +308,24 @@ class RouterRepositoryBase(ABC):
                     dt(current),
                     dt(current),
                     dt(absolute_expires_at),
+                    sign_in_method,
                 ),
             )
             row = conn.execute(
                 self._sql("SELECT * FROM portal_sessions WHERE id = ?"),
                 (session_id,),
             ).fetchone()
-            self._record_portal_session_event(
+            self._record_router_sign_in_event(
                 conn, user_id, session_id, "session_created", current, user_id
             )
-            return token, self._portal_session_context(row)
+            return token, self._router_sign_in_context(row)
 
-    def authenticate_portal_session(
+    def authenticate_router_sign_in(
         self,
         token: str,
         now: datetime | None = None,
         refresh_activity: bool = True,
-    ) -> PortalSessionContext | None:
+    ) -> RouterSignInContext | None:
         if not token:
             return None
         current = now or utc_now()
@@ -339,7 +345,7 @@ class RouterRepositoryBase(ABC):
             created_at = parse_dt(row["created_at"])
             if last_seen_at is None or created_at is None:
                 return None
-            if current >= _portal_session_expires_at(created_at):
+            if current >= _router_sign_in_expires_at(created_at):
                 conn.execute(
                     self._sql(
                         "UPDATE portal_sessions SET revoked_at = ?, revocation_reason = ? "
@@ -347,7 +353,7 @@ class RouterRepositoryBase(ABC):
                     ),
                     (dt(current), "expired", row["id"]),
                 )
-                self._record_portal_session_event(
+                self._record_router_sign_in_event(
                     conn, int(row["user_id"]), int(row["id"]), "session_expired", current
                 )
                 return None
@@ -358,9 +364,9 @@ class RouterRepositoryBase(ABC):
                 )
                 row = dict(row)
                 row["last_seen_at"] = dt(current)
-            return self._portal_session_context(row)
+            return self._router_sign_in_context(row)
 
-    def list_portal_sessions(
+    def list_router_sign_ins(
         self,
         user_id: int,
         now: datetime | None = None,
@@ -369,16 +375,17 @@ class RouterRepositoryBase(ABC):
         with self._connect() as conn:
             rows = conn.execute(
                 self._sql(
-                    "SELECT id, browser_description, created_at, last_seen_at, absolute_expires_at "
+                    "SELECT id, browser_description, created_at, last_seen_at, absolute_expires_at, "
+                    "sign_in_method "
                     "FROM portal_sessions "
                     "WHERE user_id = ? AND revoked_at IS NULL AND created_at > ? "
                     "ORDER BY last_seen_at DESC"
                 ),
-                (user_id, _portal_session_created_after(current)),
+                (user_id, _router_sign_in_created_after(current)),
             ).fetchall()
-            return [self._listed_portal_session(row) for row in rows]
+            return [self._listed_router_sign_in(row) for row in rows]
 
-    def revoke_portal_session(
+    def revoke_router_sign_in(
         self,
         user_id: int,
         session_id: int,
@@ -396,7 +403,7 @@ class RouterRepositoryBase(ABC):
                 (dt(current), actor_user_id or user_id, reason, session_id, user_id),
             )
             if cur.rowcount:
-                self._record_portal_session_event(
+                self._record_router_sign_in_event(
                     conn,
                     user_id,
                     session_id,
@@ -406,7 +413,7 @@ class RouterRepositoryBase(ABC):
                 )
             return bool(cur.rowcount)
 
-    def revoke_other_portal_sessions(
+    def revoke_other_router_sign_ins(
         self,
         user_id: int,
         current_session_id: int,
@@ -429,12 +436,12 @@ class RouterRepositoryBase(ABC):
                 (dt(current), user_id, reason, user_id, current_session_id),
             )
             for row in rows:
-                self._record_portal_session_event(
+                self._record_router_sign_in_event(
                     conn, user_id, int(row["id"]), f"session_revoked_{reason}", current, user_id
                 )
             return int(cur.rowcount or 0)
 
-    def revoke_all_portal_sessions(
+    def revoke_all_router_sign_ins(
         self,
         user_id: int,
         reason: str,
@@ -455,7 +462,7 @@ class RouterRepositoryBase(ABC):
                 (dt(current), actor_user_id, reason, user_id),
             )
             for row in rows:
-                self._record_portal_session_event(
+                self._record_router_sign_in_event(
                     conn,
                     user_id,
                     int(row["id"]),
@@ -465,7 +472,7 @@ class RouterRepositoryBase(ABC):
                 )
             return int(cur.rowcount or 0)
 
-    def purge_portal_sessions(
+    def purge_router_sign_ins(
         self,
         now: datetime | None = None,
         retention_days: int = 30,
@@ -479,7 +486,7 @@ class RouterRepositoryBase(ABC):
                     "(revoked_at IS NOT NULL AND revoked_at < ?) OR "
                     "(revoked_at IS NULL AND created_at < ?)"
                 ),
-                (dt(cutoff), _portal_session_created_after(cutoff)),
+                (dt(cutoff), _router_sign_in_created_after(cutoff)),
             )
             return int(cur.rowcount or 0)
 
@@ -773,7 +780,7 @@ class RouterRepositoryBase(ABC):
                     ),
                 )
                 for session_row in session_rows:
-                    self._record_portal_session_event(
+                    self._record_router_sign_in_event(
                         conn,
                         user_id,
                         int(session_row["id"]),
@@ -943,6 +950,18 @@ class RouterRepositoryBase(ABC):
                     (user_id, session_id, key_hash, raw[:14], session["expires_at"], now),
                 )
         return raw
+
+    def seat_session_ids(self, user_id: int) -> list[int]:
+        """The Class Sessions in which the user holds a seat, newest seat first."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                self._sql(
+                    "SELECT session_id FROM session_redemptions WHERE user_id = ? "
+                    "ORDER BY redeemed_at DESC, session_id DESC"
+                ),
+                (user_id,),
+            ).fetchall()
+            return [int(row["session_id"]) for row in rows]
 
     def get_active_keys(self, user_id: int) -> list[dict[str, Any]]:
         with self._connect() as conn:

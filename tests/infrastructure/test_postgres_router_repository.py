@@ -47,52 +47,52 @@ def postgres_repo():
 
 def test_postgres_portal_session_roundtrip(postgres_repo):
     user = postgres_repo.upsert_google_user("student@gmail.com", "Student")
-    token, issued = postgres_repo.create_portal_session(user["id"], "Chrome on Linux")
+    token, issued = postgres_repo.create_router_sign_in(user["id"], "Chrome on Linux")
 
-    authenticated = postgres_repo.authenticate_portal_session(token)
+    authenticated = postgres_repo.authenticate_router_sign_in(token)
 
     assert authenticated is not None
     assert authenticated.session_id == issued.session_id
-    assert postgres_repo.list_portal_sessions(user["id"])[0]["browser_description"] == "Chrome on Linux"
+    assert postgres_repo.list_router_sign_ins(user["id"])[0]["browser_description"] == "Chrome on Linux"
 
 
 def test_postgres_portal_session_lasts_two_hours_from_sign_in(postgres_repo):
     user = postgres_repo.upsert_google_user("student@gmail.com", "Student")
     start = datetime(2026, 1, 1, tzinfo=UTC)
-    token, issued = postgres_repo.create_portal_session(user["id"], "Chrome", now=start)
+    token, issued = postgres_repo.create_router_sign_in(user["id"], "Chrome", now=start)
 
     assert issued.absolute_expires_at == start + timedelta(hours=2)
-    assert postgres_repo.authenticate_portal_session(
+    assert postgres_repo.authenticate_router_sign_in(
         token, now=start + timedelta(hours=2) - timedelta(seconds=1)
     ) is not None
-    assert postgres_repo.authenticate_portal_session(token, now=start + timedelta(hours=2)) is None
+    assert postgres_repo.authenticate_router_sign_in(token, now=start + timedelta(hours=2)) is None
 
 
 def test_postgres_portal_session_activity_does_not_extend_two_hours(postgres_repo):
     user = postgres_repo.upsert_google_user("student@gmail.com", "Student")
     start = datetime(2026, 1, 1, tzinfo=UTC)
-    token, _ = postgres_repo.create_portal_session(user["id"], "Chrome", now=start)
+    token, _ = postgres_repo.create_router_sign_in(user["id"], "Chrome", now=start)
 
     for minutes in range(5, 120, 5):
-        assert postgres_repo.authenticate_portal_session(token, now=start + timedelta(minutes=minutes)) is not None
+        assert postgres_repo.authenticate_router_sign_in(token, now=start + timedelta(minutes=minutes)) is not None
 
-    assert postgres_repo.authenticate_portal_session(token, now=start + timedelta(hours=2)) is None
-    assert postgres_repo.list_portal_sessions(user["id"], now=start + timedelta(hours=2)) == []
+    assert postgres_repo.authenticate_router_sign_in(token, now=start + timedelta(hours=2)) is None
+    assert postgres_repo.list_router_sign_ins(user["id"], now=start + timedelta(hours=2)) == []
 
 
 def test_postgres_portal_session_from_before_the_two_hour_rule_stops_two_hours_after_creation(postgres_repo):
     user = postgres_repo.upsert_google_user("teacher@school.edu", "Teacher")
     now = datetime(2026, 1, 1, 12, tzinfo=UTC)
     created_at = now - timedelta(hours=3)
-    token, issued = postgres_repo.create_portal_session(user["id"], "Chrome", now=created_at)
+    token, issued = postgres_repo.create_router_sign_in(user["id"], "Chrome", now=created_at)
     with postgres_repo._connect() as conn:
         conn.execute(
             "UPDATE portal_sessions SET absolute_expires_at = %s WHERE id = %s",
             ((created_at + timedelta(days=7)).isoformat(), issued.session_id),
         )
 
-    assert postgres_repo.list_portal_sessions(user["id"], now=now) == []
-    assert postgres_repo.authenticate_portal_session(token, now=now) is None
+    assert postgres_repo.list_router_sign_ins(user["id"], now=now) == []
+    assert postgres_repo.authenticate_router_sign_in(token, now=now) is None
 
 
 def test_postgres_listed_portal_session_from_before_the_two_hour_rule_shows_expiry_two_hours_after_creation(
@@ -100,14 +100,14 @@ def test_postgres_listed_portal_session_from_before_the_two_hour_rule_shows_expi
 ):
     user = postgres_repo.upsert_google_user("teacher@school.edu", "Teacher")
     created_at = datetime(2026, 1, 1, 12, tzinfo=UTC)
-    _token, issued = postgres_repo.create_portal_session(user["id"], "Chrome", now=created_at)
+    _token, issued = postgres_repo.create_router_sign_in(user["id"], "Chrome", now=created_at)
     with postgres_repo._connect() as conn:
         conn.execute(
             "UPDATE portal_sessions SET absolute_expires_at = %s WHERE id = %s",
             ("2026-01-08T12:00:00+00:00", issued.session_id),
         )
 
-    listed = postgres_repo.list_portal_sessions(user["id"], now=created_at + timedelta(minutes=30))
+    listed = postgres_repo.list_router_sign_ins(user["id"], now=created_at + timedelta(minutes=30))
 
     assert listed[0]["absolute_expires_at"] == "2026-01-01T14:00:00+00:00"
 
@@ -116,25 +116,25 @@ def test_postgres_portal_session_limit_counts_only_portal_sessions_that_did_not_
     user = postgres_repo.upsert_google_user("teacher@school.edu", "Teacher")
     start = datetime(2026, 1, 1, tzinfo=UTC)
     for index in range(5):
-        postgres_repo.create_portal_session(user["id"], f"Old {index}", now=start + timedelta(minutes=index))
+        postgres_repo.create_router_sign_in(user["id"], f"Old {index}", now=start + timedelta(minutes=index))
     later = start + timedelta(hours=3)
     issued = [
-        postgres_repo.create_portal_session(user["id"], f"New {index}", now=later + timedelta(minutes=index))
+        postgres_repo.create_router_sign_in(user["id"], f"New {index}", now=later + timedelta(minutes=index))
         for index in range(10)
     ]
 
     check = later + timedelta(minutes=10)
-    assert len(postgres_repo.list_portal_sessions(user["id"], now=check)) == 10
-    assert all(postgres_repo.authenticate_portal_session(token, now=check) is not None for token, _ in issued)
+    assert len(postgres_repo.list_router_sign_ins(user["id"], now=check)) == 10
+    assert all(postgres_repo.authenticate_router_sign_in(token, now=check) is not None for token, _ in issued)
 
 
 def test_postgres_purge_deletes_a_portal_session_30_days_after_it_stopped(postgres_repo):
     user = postgres_repo.upsert_google_user("teacher@school.edu", "Teacher")
     start = datetime(2026, 1, 1, tzinfo=UTC)
-    postgres_repo.create_portal_session(user["id"], "Chrome", now=start)
+    postgres_repo.create_router_sign_in(user["id"], "Chrome", now=start)
 
-    assert postgres_repo.purge_portal_sessions(now=start + timedelta(days=30, hours=2)) == 0
-    assert postgres_repo.purge_portal_sessions(now=start + timedelta(days=30, hours=3)) == 1
+    assert postgres_repo.purge_router_sign_ins(now=start + timedelta(days=30, hours=2)) == 0
+    assert postgres_repo.purge_router_sign_ins(now=start + timedelta(days=30, hours=3)) == 1
 
 
 def test_postgres_session_key_redeem_verify_and_prompt_log(postgres_repo):
@@ -624,3 +624,34 @@ def test_postgres_prompt_logs_filter_by_api_endpoints(postgres_repo):
     assert sorted(row["api_endpoint"] for row in personal_text) == text
     assert len(repo.list_prompt_logs(teacher["id"], klass["id"])) == 3
     assert repo.list_personal_prompt_logs(teacher["id"], api_endpoints=[]) == []
+
+
+def test_postgres_router_sign_in_records_how_the_user_signed_in(postgres_repo):
+    user = postgres_repo.upsert_google_user("student@gmail.com", "Student")
+
+    google_token, _ = postgres_repo.create_router_sign_in(user["id"], "Chrome")
+    nickname_token, _ = postgres_repo.create_router_sign_in(user["id"], "Edge", sign_in_method="nickname")
+
+    assert postgres_repo.authenticate_router_sign_in(google_token).sign_in_method == "google"
+    assert postgres_repo.authenticate_router_sign_in(nickname_token).sign_in_method == "nickname"
+    listed = {
+        item["browser_description"]: item["sign_in_method"]
+        for item in postgres_repo.list_router_sign_ins(user["id"])
+    }
+    assert listed == {"Chrome": "google", "Edge": "nickname"}
+
+
+def test_postgres_portal_session_from_before_the_sign_in_method_becomes_a_google_router_sign_in(postgres_repo):
+    user = postgres_repo.upsert_google_user("teacher@school.edu", "Teacher")
+    token, issued = postgres_repo.create_router_sign_in(user["id"], "Chrome")
+    with postgres_repo._connect() as conn:
+        conn.execute("ALTER TABLE portal_sessions DROP COLUMN sign_in_method")
+
+    # The startup migration runs on every start; the second start must change nothing.
+    build_router_repository(_settings())
+    reopened = build_router_repository(_settings())
+
+    context = reopened.authenticate_router_sign_in(token)
+    assert context is not None
+    assert context.session_id == issued.session_id
+    assert context.sign_in_method == "google"

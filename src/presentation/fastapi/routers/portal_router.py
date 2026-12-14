@@ -167,8 +167,8 @@ class QuarantineReleaseRequest(BaseModel):
     reason: str | None = None
 
 
-def portal_session_cookie_name(public_url: str) -> str:
-    """The Portal Session cookie; `__Host-` on HTTPS."""
+def router_sign_in_cookie_name(public_url: str) -> str:
+    """The Router Sign-in cookie; `__Host-` on HTTPS. It keeps the Portal Session name (ADR 0113)."""
     if serves_https(public_url):
         return "__Host-vcr_portal_session"
     return "vcr_portal_session"
@@ -196,7 +196,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         session_secret=settings.auth.session_secret,
     )
     secure_cookie = serves_https(settings.public_url)
-    portal_session_cookie = portal_session_cookie_name(settings.public_url)
+    portal_session_cookie = router_sign_in_cookie_name(settings.public_url)
 
     def portal_call(fn):
         try:
@@ -220,14 +220,14 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
     def current_user_id(portal_session_token: str | None) -> int:
         if not portal_session_token:
             raise HTTPException(status_code=401, detail="尚未登入")
-        context = portal_use_case.authenticate_portal_session(portal_session_token)
+        context = portal_use_case.authenticate_router_sign_in(portal_session_token)
         if context is None:
             raise HTTPException(status_code=401, detail="尚未登入")
         return context.user_id
 
     def portal_session_context(request: Request):
         token = request.cookies.get(portal_session_cookie, "")
-        context = portal_use_case.authenticate_portal_session(token)
+        context = portal_use_case.authenticate_router_sign_in(token)
         if context is None:
             raise HTTPException(status_code=401, detail="尚未登入")
         return context
@@ -237,7 +237,9 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
 
     def _set_session(response: Response, user_id: int, request: Request) -> None:
         browser_description = _browser_description(request.headers.get("user-agent") or "")
-        token, _ = portal_use_case.create_portal_session(user_id, browser_description)
+        token, _ = portal_use_case.sign_in(
+            user_id, browser_description, request.cookies.get(portal_session_cookie)
+        )
         # ADR 0111: no max_age, so the cookie ends when the browser closes.
         response.set_cookie(
             portal_session_cookie,
@@ -266,6 +268,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
             or path.startswith("/portal/teacher")
             or path.startswith("/teacher/")
             or path == "/sessions/redeem"
+            or path.startswith("/me/")
             or path.startswith("/admin/")
         )
         if not protected:
@@ -441,7 +444,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         token = request.cookies.get(portal_session_cookie, "")
         if not token:
             return None
-        context = portal_use_case.authenticate_portal_session(token)
+        context = portal_use_case.authenticate_router_sign_in(token)
         return context.user_id if context is not None else None
 
     @router.get("/extension/course-catalog")
@@ -465,7 +468,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
     async def logout(request: Request, response: Response):
         token = request.cookies.get(portal_session_cookie, "")
         if token:
-            portal_use_case.revoke_current_portal_session(token)
+            portal_use_case.revoke_current_router_sign_in(token)
         response.delete_cookie(
             portal_session_cookie,
             path="/",
@@ -481,30 +484,30 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         return {"success": True}
 
     @router.get("/auth/sessions")
-    async def list_portal_sessions(request: Request):
+    async def list_router_sign_ins(request: Request):
         context = portal_session_context(request)
         return {
-            "items": portal_use_case.portal_sessions(
+            "items": portal_use_case.router_sign_ins(
                 context.user_id,
                 context.session_id,
             )
         }
 
     @router.post("/auth/sessions/revoke-others")
-    async def revoke_other_portal_sessions(request: Request):
+    async def revoke_other_router_sign_ins(request: Request):
         context = portal_session_context(request)
-        revoked = portal_use_case.revoke_other_portal_sessions(
+        revoked = portal_use_case.revoke_other_router_sign_ins(
             context.user_id,
             context.session_id,
         )
         return {"revoked": revoked}
 
     @router.delete("/auth/sessions/{session_id}")
-    async def revoke_portal_session(session_id: int, request: Request):
+    async def revoke_router_sign_in(session_id: int, request: Request):
         context = portal_session_context(request)
         return portal_call(
             lambda: (
-                portal_use_case.revoke_portal_session(context.user_id, session_id)
+                portal_use_case.revoke_router_sign_in(context.user_id, session_id)
                 or {"success": True}
             )
         )
@@ -783,6 +786,16 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         except Exception:
             logger.exception("Portal quarantine release failed")
             raise HTTPException(status_code=500, detail="伺服器錯誤，請稍後再試") from None
+
+    @router.get("/me/sittings")
+    async def my_sittings(request: Request):
+        context = portal_session_context(request)
+        return portal_call(lambda: {"items": portal_use_case.my_sittings(context.user_id)})
+
+    @router.post("/me/sittings/{class_session_id}/api-key")
+    async def my_sitting_api_key(class_session_id: int, request: Request):
+        context = portal_session_context(request)
+        return portal_call(lambda: portal_use_case.my_sitting_api_key(context.user_id, class_session_id))
 
     @router.get("/me/log-resource-types")
     async def log_resource_types(

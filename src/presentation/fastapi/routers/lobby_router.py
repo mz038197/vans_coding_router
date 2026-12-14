@@ -8,6 +8,7 @@ from typing import Any
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
+from starlette.requests import HTTPConnection
 from pydantic import BaseModel, Field
 
 from src.application.use_cases.lobby_use_case import LobbyHostUseCase
@@ -70,7 +71,7 @@ def create_lobby_router(
     def _user(portal_session_token: str | None) -> dict[str, Any] | None:
         if not portal_session_token:
             return None
-        context = portal_use_case.authenticate_portal_session(portal_session_token)
+        context = portal_use_case.authenticate_router_sign_in(portal_session_token)
         return portal_use_case.me(context.user_id) if context else None
 
     def _require_host(portal_session_token: str | None) -> dict[str, Any]:
@@ -87,8 +88,10 @@ def create_lobby_router(
             return HTTPException(status_code=404, detail=str(exc))
         return HTTPException(status_code=400, detail=str(exc))
 
-    async def _enforce_lobby_origin(request: Request) -> None:
-        if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
+    async def _enforce_lobby_origin(request: HTTPConnection) -> None:
+        # HTTPConnection, not Request: this router also serves the host WebSocket, which
+        # checks its own Origin and has no method.
+        if getattr(request, "method", None) not in {"POST", "PUT", "PATCH", "DELETE"}:
             return
         if (request.headers.get("origin") or "").rstrip("/") != settings.public_url.rstrip("/"):
             raise HTTPException(status_code=403, detail="不允許的請求來源")

@@ -162,7 +162,7 @@ class Harness:
 
     def sign_in(self, email: str, name: str) -> dict:
         user = self.repo.upsert_google_user(email, name)
-        token, _ = self.repo.create_portal_session(user["id"], "Test browser")
+        token, _ = self.repo.create_router_sign_in(user["id"], "Test browser")
         self.client.cookies.set("vcr_portal_session", token)
         return user
 
@@ -2258,7 +2258,7 @@ def test_teacher_not_me_goes_to_google_and_finishes_as_the_new_teacher(tmp_path)
 
 def test_teacher_portal_session_older_than_two_hours_gets_the_google_only_teacher_page(h):
     user = h.repo.upsert_google_user("lin@school.edu", "林老師")
-    token, _ = h.repo.create_portal_session(
+    token, _ = h.repo.create_router_sign_in(
         user["id"], "Test browser", now=datetime.now(UTC) - timedelta(hours=2, seconds=1)
     )
     h.client.cookies.set("vcr_portal_session", token)

@@ -21,7 +21,7 @@ async def test_run_archive_once_calls_repository_archive_and_purge():
             self.purge_called_with = {"now": now, "delete_after_days": delete_after_days}
             return {"deleted": 2}
 
-        def purge_portal_sessions(self, now=None):
+        def purge_router_sign_ins(self, now=None):
             self.portal_purge_called_with = {"now": now}
             return 4
 

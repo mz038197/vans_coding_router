@@ -149,6 +149,8 @@
               <pre id="redeemResult" class="key-display"></pre>
               <button class="btn-secondary" id="copyRedeemKeyBtn" onclick="copyText(this, lastRedeemedKey)">複製 API Key</button>
             </div>
+            <h3>我的課堂</h3>
+            <div id="mySittings" class="table-wrap"></div>
             <h3>VS Code 一鍵設定</h3>
             <p id="vscodeInstallHint" class="hint"></p>
             <div id="vscodeInstallPrimary" class="vscode-install-primary"></div>
@@ -1172,6 +1174,47 @@
       document.getElementById('keys').innerHTML = renderActiveKeysTable(items);
     }
 
+    // ADR 0113: one row for each student Standing. The key comes back only on a click.
+    function renderMySittings(items) {
+      if (!items || !items.length) return '<p class="hint">目前沒有進行中的課堂</p>';
+      return `<table>
+        <tr><th>課程</th><th>課堂</th><th>名稱</th><th>到期</th><th></th></tr>
+        ${items.map(item => `<tr>
+            <td>${escapeHtml(item.class_name)}</td>
+            <td>${escapeHtml(item.session_name)}</td>
+            <td>${escapeHtml(item.display_name)}</td>
+            <td>${escapeHtml(formatLocalDateTime(item.expires_at))}</td>
+            <td><button type="button" class="btn-secondary" onclick="revealSittingKey(${Number(item.class_session_id)})">取回 API Key</button></td>
+          </tr>`).join('')}
+      </table>`;
+    }
+
+    async function loadMySittings() {
+      const box = document.getElementById('mySittings');
+      if (!box) return;
+      try {
+        const payload = await api('/me/sittings');
+        box.innerHTML = renderMySittings(payload.items || []);
+      } catch (_) {
+        box.innerHTML = '<p class="hint">無法載入我的課堂</p>';
+      }
+    }
+
+    async function revealSittingKey(classSessionId) {
+      const data = await api(`/me/sittings/${encodeURIComponent(classSessionId)}/api-key`, {method: 'POST'});
+      lastRedeemedKey = data.api_key;
+      document.getElementById('redeemResult').textContent =
+        `API Key: ${data.api_key}\nOPENAI_BASE_URL=${portalPublicUrl}/v1`;
+      document.getElementById('redeemResultWrap').classList.remove('hidden');
+    }
+
+    // ADR 0113: the teacher parts follow the Standing from /auth/me, never the roles.
+    function portalStanding(me) {
+      const standing = (me && me.standing) || {};
+      const admin = Boolean(standing.admin);
+      return { teacher: admin || Boolean(standing.teacher), admin };
+    }
+
     function renderTeacherKeyMeta(keys) {
       const longLived = (keys || []).filter(k => !k.session_id);
       const box = document.getElementById('teacherKeyMeta');
@@ -1440,7 +1483,8 @@
         document.getElementById('inviteTab').classList.toggle('hidden', !showInvite);
         return;
       }
-      card.classList.toggle('hidden', devicesOpen || !currentRoles.includes('student'));
+      // ADR 0113: every Router Sign-in sees the student page; the role table's student gives nothing.
+      card.classList.toggle('hidden', devicesOpen);
     }
 
     function setTeacherMenuOpen(open) {
@@ -1940,13 +1984,15 @@
       showAppShell();
       document.getElementById('navWho').innerHTML = renderProfileLine(me);
       renderActiveKeysSection(me.keys || []);
-      const teacherOn = currentRoles.includes('teacher') || currentRoles.includes('admin');
+      loadMySittings();
+      const standing = portalStanding(me);
+      const teacherOn = standing.teacher;
       document.getElementById('teacher').classList.toggle('hidden', !teacherOn);
       document.getElementById('appShell').classList.toggle('has-teacher-menu', teacherOn);
       placeClassroomInviteCard(teacherOn);
       setTeacherMenuOpen(false);
       if (teacherOn) {
-        document.getElementById('adminBtn').classList.toggle('hidden', !currentRoles.includes('admin'));
+        document.getElementById('adminBtn').classList.toggle('hidden', !standing.admin);
         teacherClasses = me.classes || [];
         renderTeacherKeyMeta(me.keys || []);
         syncCourseSelect();
