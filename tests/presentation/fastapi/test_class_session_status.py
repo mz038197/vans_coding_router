@@ -157,9 +157,10 @@ def test_the_answer_agrees_with_teacher_classes_for_the_same_class_session(tmp_p
     klass = _class(repo)
     sittings = [_sitting(repo, klass, start, end, name) for start, end, name in
                 [(-170, -168, "Last week"), (-1, 1, "Today"), (23, 25, "Tomorrow")]]
+    _token, sign_in = repo.create_router_sign_in(klass["teacher_id"], "Test browser")
     teacher_classes = client.post(
         "/internal/teacher-classes",
-        json={"user_id": klass["teacher_id"]},
+        json={"user_id": klass["teacher_id"], "sid": sign_in.sign_in_id},
         headers={"Authorization": f"Bearer {CREDENTIAL}"},
     ).json()
     listed = {s["id"]: s["status"] for c in teacher_classes["classes"] for s in c["class_sessions"]}

@@ -12,8 +12,8 @@ Request: `POST {ROUTER_URL}/internal/teacher-classes`
 (ADR 0114). The website keeps it in its signed cookie next to the user id. The router first checks
 the Router Sign-in. When it has ended (a sign-out, a revoke, a switch to another user, a role
 change, a suspension, or the two-hour limit), or when it belongs to another user, the answer is
-`signed-out.json`. For the switch only (ADR 0114, Rollout), `sid` is optional: a request without
-`sid` gets the answer as before. A later router change makes `sid` required.
+`signed-out.json`. `sid` is required (ADR 0114, Rollout): a request without `sid` gets
+`bad-request.json`.
 
 - 200 `accepted.json`: the user holds the teacher or admin role (role table, ADR 0078) and is active.
   `classes` lists only the Classes in progress (ADR 0101). `is_admin: true` lists every Class in
@@ -31,8 +31,8 @@ change, a suspension, or the two-hour limit), or when it belongs to another user
 - 200 `signed-out.json`: the Router Sign-in that `sid` names has ended, or it belongs to another
   user. `reason` is `signed_out`. The format is the same as `refused.json`. Clear the website's
   sign-in cookie.
-- 400 `bad-request.json`: the body is not a JSON object with an integer `user_id`, or it has a `sid`
-  that is not an integer.
+- 400 `bad-request.json`: the body is not a JSON object with an integer `user_id` and an integer
+  `sid`.
 - 401 `unauthorized.json`: the Service Credential is missing or wrong, the same answer the Key Check gives.
 
 The answer carries no email, no Google subject, and no key.

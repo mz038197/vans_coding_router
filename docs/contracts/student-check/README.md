@@ -17,8 +17,7 @@ user, the answer is `signed-out.json`. Otherwise the router applies the Key Chec
 student's Classroom API Key for that Class Session. The verdict is the one the Key Check gives for
 that key.
 
-For the switch only (ADR 0114, Rollout), `sid` is optional: a request without `sid` gets the answer
-as before. A later router change makes `sid` required.
+`sid` is required (ADR 0114, Rollout): a request without `sid` gets `bad-request.json`.
 
 - 200 `accepted.json`: the key passes. The fields are the fields of the Key Check answer for a
   Classroom API Key (`docs/contracts/key-check/classroom-accepted.json`). `display_name` is the
@@ -32,8 +31,8 @@ as before. A later router change makes `sid` required.
 - 200 `signed-out.json`: the Router Sign-in that `sid` names has ended, or it belongs to another
   user. `reason` is `signed_out`. The format is the same as `refused.json`. Clear the website's
   sign-in cookie.
-- 400 `bad-request.json`: the body is not a JSON object with an integer `student_id` and an integer
-  `class_session_id`, or it has a `sid` that is not an integer.
+- 400 `bad-request.json`: the body is not a JSON object with an integer `student_id`, an integer
+  `class_session_id`, and an integer `sid`.
 - 401 `unauthorized.json`: the Service Credential is missing or wrong, the same answer the Key Check
   gives.
 - 429 `rate-limited.json`: this Partner Service went over its per-minute limit. The Student Check and

@@ -67,16 +67,24 @@ def _signed_in_teacher(repo, email="teacher@school.edu", now=None):
     return teacher, sign_in.sign_in_id
 
 
-def test_a_live_router_sign_in_gets_the_same_answer_as_no_sid(router):
+def test_a_live_router_sign_in_is_accepted(router):
     client, repo = router
     teacher, sid = _signed_in_teacher(repo)
 
-    with_sid = _ask(client, {"user_id": teacher["id"], "sid": sid})
-    without_sid = _ask(client, {"user_id": teacher["id"]})
+    response = _ask(client, {"user_id": teacher["id"], "sid": sid})
 
-    assert with_sid.status_code == 200
-    assert with_sid.json()["accepted"] is True
-    assert with_sid.json() == without_sid.json()
+    assert response.status_code == 200
+    assert response.json()["accepted"] is True
+
+
+def test_a_request_without_sid_is_a_bad_request(router):
+    client, repo = router
+    teacher, _ = _signed_in_teacher(repo)
+
+    response = _ask(client, {"user_id": teacher["id"]})
+
+    assert response.status_code == 400
+    assert response.json() == _example("bad-request.json")
 
 
 def test_a_router_sign_in_that_signed_out_is_refused_as_signed_out(router):
@@ -88,8 +96,6 @@ def test_a_router_sign_in_that_signed_out_is_refused_as_signed_out(router):
 
     assert response.status_code == 200
     assert response.json() == SIGNED_OUT
-    # Without sid the answer stays as before, for the switch (ADR 0114, Rollout).
-    assert _ask(client, {"user_id": teacher["id"]}).json()["accepted"] is True
 
 
 def test_a_router_sign_in_of_another_user_is_refused_as_signed_out(router):
