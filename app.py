@@ -97,7 +97,9 @@ if container.key_check_use_case is not None and container.key_check_rate_limiter
     )
 if container.portal_use_case is not None and container.router_settings is not None:
     app.include_router(create_portal_router(container.portal_use_case, container.router_settings))
-    app.include_router(create_sign_in_router(container.portal_use_case, container.router_settings))
+    app.include_router(
+        create_sign_in_router(container.portal_use_case, container.router_settings, container.oauth_use_case)
+    )
 if container.oauth_use_case is not None and container.router_settings is not None:
     app.include_router(create_oauth_router(container.oauth_use_case, container.router_settings))
 if (

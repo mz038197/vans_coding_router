@@ -7,7 +7,8 @@ form uses, so no page keeps its own copy:
 - **Nickname Redeem**: the Invite Code and a Classroom Nickname name the user.
 - **Google redeem**: a Google user takes a seat with the Invite Code.
 
-The Authorization Page uses the same rules (``OAuthUseCase``).
+Only the Sign-in Page uses them: in Portal mode, and in student mode for an OAuth Client.
+The Authorization Page no longer signs a person in.
 """
 
 from __future__ import annotations
@@ -40,6 +41,15 @@ class Seat:
     class_session_id: int
 
 
+@dataclass(frozen=True)
+class SignedIn:
+    """The result of a sign-in: the new token for the cookie, its Router Sign-in, and the seat it took."""
+
+    token: str
+    router_sign_in: RouterSignInContext
+    seat: Seat | None = None
+
+
 class SignInUseCase:
     def __init__(self, portal: PortalUseCase):
         self.portal = portal
@@ -66,16 +76,18 @@ class SignInUseCase:
 
     def sign_in_with_nickname(
         self, invite_code: str, nickname: str, browser_description: str, current_token: str | None
-    ) -> tuple[str, RouterSignInContext]:
+    ) -> SignedIn:
         """Nickname Redeem, then a new Router Sign-in for that user (a new token each time)."""
         seat = self.nickname_redeem(invite_code, nickname)
-        return self.portal.sign_in(seat.user_id, browser_description, current_token, SIGN_IN_NICKNAME)
+        token, context = self.portal.sign_in(seat.user_id, browser_description, current_token, SIGN_IN_NICKNAME)
+        return SignedIn(token=token, router_sign_in=context, seat=seat)
 
     def sign_in_with_google(
         self, user_id: int, browser_description: str, current_token: str | None
-    ) -> tuple[str, RouterSignInContext]:
+    ) -> SignedIn:
         """A new Router Sign-in for a Google user (a new token each time)."""
-        return self.portal.sign_in(user_id, browser_description, current_token, SIGN_IN_GOOGLE)
+        token, context = self.portal.sign_in(user_id, browser_description, current_token, SIGN_IN_GOOGLE)
+        return SignedIn(token=token, router_sign_in=context)
 
     def _redeemed_user_id(self, result: dict[str, Any]) -> int:
         context = self.portal.repo.verify_api_key_context(result["api_key"])

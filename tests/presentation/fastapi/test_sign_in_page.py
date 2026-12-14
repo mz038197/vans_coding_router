@@ -315,7 +315,9 @@ def test_the_google_state_names_the_return_place_and_not_a_cookie(tmp_path):
         to_authorize = b.client.get("/auth/google/callback", params={"code": "fake", "state": state})
 
     assert to_portal.headers["location"] == "/portal"
-    assert to_authorize.headers["location"] == "/oauth/authorize/resume"
+    # The Authorization Page's Google login starts on its own Sign-in Page, which names the
+    # pending request (VC-232). No address parameter can send a sign-in there.
+    assert to_authorize.headers["location"] == "/portal"
 
 
 def test_an_old_oauth_client_cookie_does_not_change_the_return_place(tmp_path):
