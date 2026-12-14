@@ -332,6 +332,8 @@ class OAuthUseCase:
             "token_endpoint": f"{self.issuer}/oauth/token",
             "jwks_uri": f"{self.issuer}/oauth/jwks",
             "registration_endpoint": f"{self.issuer}/oauth/register",
+            # ADR 0114: GET /oauth/logout ends the browser's Router Sign-in.
+            "end_session_endpoint": f"{self.issuer}/oauth/logout",
             "scopes_supported": list(SUPPORTED_SCOPES),
             "response_types_supported": ["code"],
             "response_modes_supported": ["query"],
