@@ -1,0 +1,62 @@
+name: Tests
+
+# Runs the test suite on every pull request and on every push to master.
+# This workflow needs no secrets. The Postgres password below is a throwaway
+# value for the CI service container only.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    name: pytest
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: vcr
+          POSTGRES_PASSWORD: ci-test-only
+          POSTGRES_DB: vans_coding_router
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U vcr -d vans_coding_router"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://vcr:ci-test-only@127.0.0.1:5432/vans_coding_router
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Install Python and dependencies
+        run: uv sync --frozen
+
+      - name: Run tests
+        # GitHub runs "shell: bash" with "-eo pipefail", so a pytest failure fails this step.
+        shell: bash
+        run: uv run pytest -q -rs | tee pytest-output.txt
+
+      - name: Check that no Postgres test was skipped
+        shell: bash
+        run: |
+          if grep -E "^SKIPPED .*test_postgres_router_repository\.py" pytest-output.txt; then
+            echo "A Postgres test was skipped. Every Postgres test must run in CI."
+            exit 1
+          fi

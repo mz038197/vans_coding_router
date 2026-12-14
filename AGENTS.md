@@ -18,6 +18,16 @@ Five canonical labels, each string equal to its role name. See `docs/agents/tria
 
 Single-context: one root `GLOSSARY.md` and `docs/adr/`. See `docs/agents/domain.md`.
 
+## Tests
+
+Run the tests through `uv`. Do not run them with a bare `python` or `pytest` command. On some machines, `python` is a stub and not the project interpreter.
+
+- Run all tests: `uv run pytest -q`.
+- Run one test file: `uv run pytest -q tests/<path>/test_<name>.py`.
+- Run the Postgres tests: set `TEST_DATABASE_URL` to a test database, then run `uv run pytest -q tests/infrastructure/test_postgres_router_repository.py`. Without `TEST_DATABASE_URL`, these tests are skipped.
+
+The `Tests` workflow (`.github/workflows/tests.yml`) runs `uv run pytest -q` on each pull request and on each push to master. It starts a Postgres service and fails when a Postgres test is skipped. It uses no secrets.
+
 ## Cursor Cloud specific instructions
 
 The Cloud Agent image provides `uv` and Node.js 22 on `/usr/local/bin`, plus CPython 3.13 for `uv`. Run Python through `uv run`. The system `python3` may remain 3.12.
