@@ -2534,18 +2534,35 @@ def _shape(value):
 def test_openid_student_token_and_claims_match_the_contract_examples(h):
     _, _, session = h.live_session()
 
-    code = _nickname_code(h, session["invite_code"], "07王小明", **ROAD_TEST_STUDENT)
+    claims_example = _contract_example("id-token/student-claims.json")
+    # A Partner Service always sends a nonce (ADR 0110).
+    code = _nickname_code(h, session["invite_code"], "07王小明", **ROAD_TEST_STUDENT, nonce=claims_example["nonce"])
     body = _road_test_token(h, code).json()
     claims = _verify_rs256(body["id_token"], h.client.get("/oauth/jwks").json())
 
     token_example = _contract_example("oauth-token/student-accepted.json")
-    claims_example = _contract_example("id-token/student-claims.json")
     assert _shape(body) == _shape(token_example)
     assert (body["token_type"], body["scope"]) == (token_example["token_type"], token_example["scope"])
     assert _shape(claims) == _shape(claims_example)
-    for name in ("aud", "name", "login_method"):
+    for name in ("aud", "name", "login_method", "nonce"):
         assert claims[name] == claims_example[name]
     assert abs(claims["exp"] - claims["iat"] - body["expires_in"]) <= 5
+
+
+def test_openid_teacher_claims_match_the_contract_example(h):
+    h.sign_in("lin@school.edu", "林老師")
+    claims_example = _contract_example("id-token/teacher-claims.json")
+    _choose_google(h, **TEACHER_PARAMS, nonce=claims_example["nonce"])
+    resumed = _resume(h)
+    assert resumed.status_code == 302, resumed.text
+
+    body = _teacher_token(h, _query(resumed.headers["location"])["code"]).json()
+    claims = _verify_rs256(body["id_token"], h.client.get("/oauth/jwks").json())
+
+    assert _shape(claims) == _shape(claims_example)
+    for name in ("aud", "name", "nonce"):
+        assert claims[name] == claims_example[name]
+    assert claims["exp"] - claims["iat"] == claims_example["exp"] - claims_example["iat"]
 
 
 def test_openid_student_refuses_a_student_who_fails_the_key_check_rule(h):
