@@ -18,6 +18,9 @@ endpoint returns. Only four scopes are allowed (ADR 0109); `SCOPE_SHAPES` is the
 - `openid teacher`: Google only, a teacher or an admin only. The answer is an ID token
   naming the user id and Display Name, and no key.
 
+A Configured Client must name its scope: a request with no scope gets `invalid_scope`. Only
+a Registered Client gets `student key` when its request names no scope (ADR 0109).
+
 Every token exchange for a student checks the student's key by the Key Check rule.
 The old names `classroom` and `openid classroom` are gone (ADR 0109, Rollout step 4): a
 request with one gets `invalid_scope`, and a refresh token that names no scope or an old
@@ -387,7 +390,12 @@ class OAuthUseCase:
             raise refuse("invalid_request", "state is too long")
         if params.get("response_type") != "code":
             raise refuse("unsupported_response_type", "response_type must be code")
-        tokens = frozenset((params.get("scope") or "").split()) or frozenset(client.scopes)
+        tokens = frozenset((params.get("scope") or "").split())
+        if not tokens:
+            # Only a Registered Client gets a scope it did not name (ADR 0109).
+            if not client.registered:
+                raise refuse("invalid_scope", "scope is required for this client")
+            tokens = frozenset(client.scopes)
         scope = _SCOPES.get(tokens)
         if scope is None or not _client_may_ask(client, SCOPE_SHAPES[scope]):
             raise refuse("invalid_scope", "scope is not allowed for this client")
