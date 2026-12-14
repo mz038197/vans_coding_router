@@ -56,7 +56,7 @@ def _classroom_api_key(request: Request) -> str:
     return normalize_api_key(request.headers.get("X-API-Key")) or ""
 
 
-def _is_loopback_host(host: str | None) -> bool:
+def is_loopback_host(host: str | None) -> bool:
     if not host:
         return False
     if host.lower() == "localhost":
@@ -305,7 +305,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
             raise HTTPException(status_code=403, detail="請使用 Google OAuth 登入")
         if not settings.auth.dev_auth_enabled:
             raise HTTPException(status_code=403, detail="開發登入未啟用")
-        if not _is_loopback_host(request.url.hostname):
+        if not is_loopback_host(request.url.hostname):
             raise HTTPException(status_code=403, detail="開發登入僅限本機")
         user = portal_use_case.google_login(data.email, data.name, data.google_sub)
         _set_session(response, user["id"], request)

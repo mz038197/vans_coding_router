@@ -56,6 +56,7 @@ from src.presentation.fastapi.router_sign_in_cookie import (
     set_router_sign_in_cookie,
 )
 from src.presentation.fastapi.routers.oauth_router import form_page_headers
+from src.presentation.fastapi.routers.portal_router import is_loopback_host
 
 logger = logging.getLogger(__name__)
 
@@ -215,7 +216,8 @@ def create_sign_in_router(
         def to_authorize_sign_in(message: str) -> Response:
             """The Sign-in Page of the pending request, with the notice; the callback cannot read the request."""
             response = RedirectResponse(AUTHORIZE_SIGN_IN_PATH, status_code=302, headers=_PAGE_HEADERS)
-            set_notice(response, message, invite_code, secure=secure_cookie)
+            assert oauth is not None
+            set_notice(response, oauth, message, invite_code, secure=secure_cookie)
             return response
 
         def failed(message: str) -> Response:
@@ -291,8 +293,14 @@ def _add_authorize_modes(
 
     public_url = settings.public_url.rstrip("/")
     secure_cookie = serves_https(public_url)
-    # Local development: the Portal's development login stands in for Google, as before.
-    dev_google = not google.is_configured() and settings.auth.dev_auth_enabled
+
+    def dev_google(request: Request) -> bool:
+        """Local development: the Portal's development login stands in for Google, only on loopback (as on the Portal)."""
+        return (
+            not google.is_configured()
+            and settings.auth.dev_auth_enabled
+            and is_loopback_host(request.url.hostname)
+        )
 
     def current_sign_in(request: Request):
         return portal_use_case.authenticate_router_sign_in(current_token(request, public_url) or "")
@@ -310,7 +318,7 @@ def _add_authorize_modes(
         content = oauth_pages.authorize_sign_in_page(
             pending.request,
             pending.pending_id,
-            google=google.is_configured() or dev_google,
+            google=google.is_configured() or dev_google(request),
             error=error,
             invite_code=invite_code,
             nickname=nickname,
@@ -331,7 +339,7 @@ def _add_authorize_modes(
         pending = oauth.open_pending(request.cookies.get(PENDING_COOKIE))
         if pending is None:
             return _refusal(_PENDING_GONE)
-        notice, invite_code = read_notice(request)
+        notice, invite_code = read_notice(request, oauth)
         response = page(pending, request, error=notice, status_code=400 if notice else 200, invite_code=invite_code)
         if notice:
             forget_authorization_cookies(response, NOTICE_COOKIE)
@@ -376,7 +384,7 @@ def _add_authorize_modes(
             return page(pending, request, error="請先輸入邀請碼，再改用 Google 帳號加入。", status_code=400, nickname=nickname)
         if google.is_configured():
             return to_google(f"{RETURN_AUTHORIZE}.{pending.pending_id}", invite_code if is_student else None, 303)
-        if dev_google:
+        if dev_google(request):
             return dev_google_sign_in(request, pending, invite_code)
         return page(pending, request, error="Google 登入尚未設定。", status_code=503, invite_code=invite_code)
 

@@ -38,6 +38,7 @@ from src.presentation.fastapi.routers.portal_router import create_portal_router
 from src.presentation.fastapi.routers.sign_in_router import create_sign_in_router
 
 PUBLIC_URL = "http://testserver"
+LOOPBACK_URL = "http://127.0.0.1"
 AGENT_CALLBACK = "https://agent.example/oauth/callback"
 BOOKING_CALLBACK = "https://booking.example/auth/callback"
 AGENT_SECRET = "agent-builder-secret"
@@ -125,7 +126,13 @@ def _settings(tmp_path, *, session_secret: str = "test-session-secret", public_u
 
 class Harness:
     def __init__(
-        self, tmp_path, *, google: bool = False, session_secret: str = "test-session-secret", public_url: str = PUBLIC_URL
+        self,
+        tmp_path,
+        *,
+        google: bool = False,
+        session_secret: str = "test-session-secret",
+        public_url: str = PUBLIC_URL,
+        base_url: str | None = None,
     ):
         self.settings = _settings(tmp_path, session_secret=session_secret, public_url=public_url)
         if google:
@@ -149,7 +156,8 @@ class Harness:
         app.include_router(create_oauth_router(oauth, self.settings))
         self.client = TestClient(
             app,
-            base_url=public_url,
+            # The development login stands in for Google only on loopback, so the default harness calls 127.0.0.1.
+            base_url=base_url or (LOOPBACK_URL if public_url == PUBLIC_URL else public_url),
             headers={"Origin": public_url},
             follow_redirects=False,
         )
@@ -913,6 +921,30 @@ def test_google_callback_failure_returns_to_the_sign_in_page_of_the_same_request
     assert "Google 登入已取消" not in h.client.get(SIGN_IN).text
 
 
+def test_a_notice_cookie_that_the_router_did_not_seal_is_ignored(tmp_path):
+    h = Harness(tmp_path, google=True)
+    _, _, session = h.live_session()
+    page = _sign_in_page(h)
+    chosen = _sign_in_post(h, page, method="google", invite_code=session["invite_code"])
+    state = parse_qs(urlsplit(chosen.headers["location"]).query)["state"][0]
+    sealed = h.client.get("/auth/google/callback", params={"error": "access_denied", "state": state}).cookies[
+        "vcr_oauth_notice"
+    ]
+    forged = base64.urlsafe_b64encode(
+        json.dumps({"n": "請到 evil.example 重新登入", "i": "EVIL"}, ensure_ascii=False).encode("utf-8")
+    ).rstrip(b"=").decode("ascii")
+
+    for value in (forged, sealed.split(".", 1)[0] + ".bad-signature"):
+        h.client.cookies.delete("vcr_oauth_notice")
+        h.client.cookies.set("vcr_oauth_notice", value, path="/oauth")
+        again = h.client.get(SIGN_IN)
+
+        assert again.status_code == 200
+        assert "evil.example" not in again.text
+        assert "Google 登入已取消" not in again.text
+        assert 'value="EVIL"' not in again.text
+
+
 def test_google_sign_in_from_the_authorization_page_sets_a_portal_session_cookie_that_ends_with_the_browser(
     tmp_path,
 ):
@@ -1021,6 +1053,21 @@ def test_development_google_without_a_sign_in_asks_again(h):
 
     assert response.status_code == 401
     assert "Google 登入沒有完成" in response.text
+
+
+def test_development_google_serves_only_a_loopback_request(tmp_path):
+    # 開發登入（只限 loopback）: a request to a public host name gets no stand-in for Google.
+    h = Harness(tmp_path, base_url="http://router.example")
+    _, _, session = h.live_session()
+    h.sign_in("ming@gmail.com", "王小明")
+
+    page = _sign_in_page(h)
+    chosen = _sign_in_post(h, page, method="google", invite_code=session["invite_code"])
+
+    assert 'value="google"' not in page.text
+    assert chosen.status_code == 503
+    assert "Google 登入尚未設定" in chosen.text
+    assert "vcr_oauth_signed_in" not in chosen.cookies
 
 
 def test_resume_without_a_pending_request_is_refused(h):
@@ -2512,6 +2559,22 @@ def test_teacher_continue_gets_the_signed_id_token_without_google(tmp_path, emai
     assert claims["name"] == name
     assert claims["nonce"] == "n-123"
     assert "vcr_sk_" not in token.text
+
+
+def test_teacher_token_needs_a_teacher_standing_from_the_role_table(tmp_path):
+    """A teacher named only by the legacy users.role column gets no teacher ID token (ADR 0113)."""
+    h = Harness(tmp_path, google=True)
+    user = h.sign_in("lin@school.edu", "林老師")
+    code = _query(_teacher_continue(h).headers["location"])["code"]
+    h.repo.update_user(user["id"], role="teacher")
+    with h.repo._connect() as conn:
+        conn.execute("DELETE FROM user_roles WHERE user_id = ?", (user["id"],))
+
+    response = _teacher_token(h, code)
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_grant"
+    assert "id_token" not in response.json()
 
 
 def test_teacher_not_me_ends_the_sign_in_and_finishes_as_the_new_teacher(tmp_path):

@@ -316,6 +316,7 @@ class OAuthUseCase:
         self._pending_key = derive_key(secret, b"vcr-oauth-pending-authorization")
         self._refresh_key = derive_key(secret, b"vcr-oauth-classroom-refresh")
         self._fresh_key = derive_key(secret, b"vcr-oauth-fresh-sign-in")
+        self._notice_key = derive_key(secret, b"vcr-oauth-sign-in-notice")
         self.standings = Standings(repo, clock)
         self.clients = OAuthClients(settings.oauth, settings.auth.session_secret, clock)
 
@@ -586,6 +587,22 @@ class OAuthUseCase:
             },
         )
 
+    def seal_notice(self, message: str, invite_code: str) -> str:
+        """The sealed notice of a failed Google login for the Sign-in Page, with the Invite Code that the person typed."""
+        expires = self.clock() + PENDING_AUTHORIZATION_TTL
+        return self._seal(self._notice_key, {"n": message, "i": invite_code, "e": int(expires.timestamp())})
+
+    def open_notice(self, sealed: str | None) -> tuple[str | None, str]:
+        """The notice and the Invite Code of a sealed notice; a text that the router did not seal gives none."""
+        payload = self._open(self._notice_key, sealed or "")
+        if payload is None:
+            return None, ""
+        message, invite_code = payload.get("n"), payload.get("i")
+        return (
+            message if isinstance(message, str) and message else None,
+            invite_code if isinstance(invite_code, str) else "",
+        )
+
     def open_fresh_sign_in(self, sealed: str | None) -> FreshSignIn | None:
         payload = self._open(self._fresh_key, sealed or "")
         if payload is None:
@@ -760,7 +777,7 @@ class OAuthUseCase:
         self, client: OAuthClientSettings, user_id: int, nonce: str | None, sid: int | None
     ) -> dict[str, Any]:
         user = self.repo.get_user(user_id)
-        if user is None or not _may_teach(user):
+        if user is None or not self.standings.is_teacher_or_admin(user_id):
             raise TokenRequestError("invalid_grant", "the user may no longer sign in as a teacher")
         now = self.clock()
         claims: dict[str, Any] = {
@@ -861,11 +878,6 @@ def _is_int(value: Any) -> bool:
 def _client_may_ask(client: OAuthClientSettings, shape: ScopeShape) -> bool:
     """The client's configuration allows every token that the scope needs."""
     return shape.tokens <= frozenset(client.scopes)
-
-
-def _may_teach(user: dict[str, Any]) -> bool:
-    roles = set(user.get("roles") or [user.get("role")])
-    return user.get("status", "active") == "active" and bool(roles & {"teacher", "admin"})
 
 
 def _redirect_uri_registered(requested: str, registered: tuple[str, ...]) -> bool:

@@ -151,7 +151,7 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
         forget_authorization_cookies(response)
         set_authorization_cookie(response, PENDING_COOKIE, sealed, secure=secure_cookie)
         if notice:
-            set_notice(response, notice, invite_code, secure=secure_cookie)
+            set_notice(response, oauth, notice, invite_code, secure=secure_cookie)
         return response
 
     def entry_page(
