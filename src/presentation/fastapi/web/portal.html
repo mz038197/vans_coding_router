@@ -21,7 +21,7 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/js-yaml/4.1.1/js-yaml.min.js"></script>
   <script src="/portal/static/portal_webmcp.js"></script>
-  <link rel="stylesheet" href="/portal/static/portal.css?v=mobile-nav-1" />
+  <link rel="stylesheet" href="/portal/static/portal.css?v=session-notice-1" />
 </head>
 <body>
   <div id="loginShell">
@@ -98,6 +98,10 @@
       </div>
     </header>
     <main class="page-main neural-grid">
+      <div id="portalSessionNotice" class="portal-session-notice" role="status" hidden>
+        <span id="portalSessionNoticeText"></span>
+        <a id="portalSessionNoticeAction" class="btn-secondary" href="/auth/google/login"></a>
+      </div>
       <section id="deviceSessions" class="glass-card hidden">
         <div class="cell-with-action">
           <h2>登入裝置</h2>
@@ -1197,8 +1201,58 @@
       box.classList.remove('hidden');
     }
 
+    // ADR 0111: a Portal Session stops two hours after the sign-in. The Portal warns
+    // 5 minutes before, and says 「登入已過期」 after a 401.
+    let portalSessionExpiresAt = null;
+    let lastPortalApiStatus = null;
+    let portalOauthEnabled = false;
+
+    function portalSessionNotice(expiresAt, now, lastApiStatus) {
+      const expired = {kind: 'expired', message: '登入已過期', action: '使用 Google 帳號登入'};
+      if (lastApiStatus === 401) return expired;
+      const end = expiresAt ? new Date(expiresAt).getTime() : NaN;
+      if (Number.isNaN(end)) return null;
+      const remaining = end - now;
+      if (remaining <= 0) return expired;
+      if (remaining <= 5 * 60 * 1000) {
+        return {kind: 'expiring', message: '登入將在 5 分鐘後過期', action: '重新登入'};
+      }
+      return null;
+    }
+
+    function renderPortalSessionNotice(notice) {
+      const box = document.getElementById('portalSessionNotice');
+      if (!box) return;
+      if (!notice) {
+        box.hidden = true;
+        return;
+      }
+      box.setAttribute('data-kind', notice.kind);
+      box.setAttribute('role', notice.kind === 'expired' ? 'alert' : 'status');
+      document.getElementById('portalSessionNoticeText').textContent = notice.message;
+      const action = document.getElementById('portalSessionNoticeAction');
+      action.textContent = notice.action;
+      // Google login always comes back to /portal. With no Google login, /portal shows the dev sign-in.
+      action.href = portalOauthEnabled ? '/auth/google/login' : '/portal';
+      box.hidden = false;
+    }
+
+    function updatePortalSessionNotice() {
+      // No expiry means no sign-in on this page yet: the login screen covers that case.
+      if (!portalSessionExpiresAt) return;
+      renderPortalSessionNotice(
+        portalSessionNotice(portalSessionExpiresAt, Date.now(), lastPortalApiStatus),
+      );
+    }
+
+    function notePortalApiStatus(status) {
+      lastPortalApiStatus = status;
+      updatePortalSessionNotice();
+    }
+
     async function api(url, options = {}) {
       const r = await fetch(url, {headers: {'content-type': 'application/json'}, ...options});
+      notePortalApiStatus(r.status);
       const text = await r.text();
       if (!r.ok) {
         let message = text || r.statusText;
@@ -1300,6 +1354,7 @@
       showLoginError(params.get('login_error'));
       const config = await api('/auth/config');
       if (config.public_url) portalPublicUrl = config.public_url;
+      portalOauthEnabled = Boolean(config.oauth_enabled);
       document.getElementById('oauthLogin').classList.toggle('hidden', !config.oauth_enabled);
       document.getElementById('devLogin').classList.toggle('hidden', config.oauth_enabled);
       document.getElementById('loginHint').classList.toggle('hidden', !config.open_registration);
@@ -1878,6 +1933,8 @@
       const me = await api('/auth/me');
       currentUserId = me.id;
       currentRoles = me.roles || [me.role];
+      portalSessionExpiresAt = me.session_expires_at || null;
+      updatePortalSessionNotice();
       showAppShell();
       document.getElementById('navWho').innerHTML = renderProfileLine(me);
       renderActiveKeysSection(me.keys || []);
@@ -6058,6 +6115,7 @@ snippets:
       .catch(() => showLoginShell());
     refresh()
       .catch(() => showLoginShell());
+    setInterval(updatePortalSessionNotice, 15000);
   </script>
 </body>
 </html>

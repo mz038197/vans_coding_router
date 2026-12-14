@@ -152,6 +152,7 @@ function makeSandbox({ activeTab = "keyTab", selectedCourseId = "7" } = {}) {
       return {};
     },
     showAppShell() {},
+    updatePortalSessionNotice() {},
     loadMyLogs() {},
     window: {
       matchMedia() {

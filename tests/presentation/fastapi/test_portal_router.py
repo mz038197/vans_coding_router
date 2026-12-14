@@ -1,7 +1,7 @@
 import re
 import time
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -791,6 +791,20 @@ def test_auth_me_accepts_server_issued_portal_session(tmp_path):
 
     assert response.status_code == 200
     assert response.json()["id"] == user["id"]
+
+
+def test_auth_me_gives_the_portal_session_expiry_two_hours_after_the_sign_in(tmp_path):
+    client, repo, _ = _client(tmp_path)
+    user = repo.upsert_google_user("teacher@example.com", "Teacher")
+    signed_in_at = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=30)
+    token, _ = repo.create_portal_session(user["id"], "Test browser", now=signed_in_at)
+
+    response = client.get("/auth/me", cookies={"vcr_portal_session": token})
+
+    assert response.status_code == 200
+    expires_at = response.json()["session_expires_at"]
+    assert expires_at.endswith("Z")
+    assert datetime.fromisoformat(expires_at) == signed_in_at + timedelta(hours=2)
 
 
 def test_logout_revokes_current_portal_session(tmp_path):
