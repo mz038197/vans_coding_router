@@ -40,7 +40,9 @@ class BroadcastRequest(BaseModel):
     text: str
 
 
-async def _admin_keepalive(ws: WebSocket, stop: asyncio.Event, session_is_valid) -> None:
+async def _admin_keepalive(ws: WebSocket, stop: asyncio.Event) -> None:
+    # ADR 0111: an open host view stays open after its Portal Session stops.
+    # Each host action is an HTTP request that checks the Portal Session.
     payload = json.dumps({"type": "keepalive"}, ensure_ascii=False)
     while not stop.is_set():
         try:
@@ -48,9 +50,6 @@ async def _admin_keepalive(ws: WebSocket, stop: asyncio.Event, session_is_valid)
             break
         except TimeoutError:
             pass
-        if not session_is_valid():
-            await ws.close(code=1008)
-            break
         try:
             await ws.send_text(payload)
         except Exception:
@@ -76,6 +75,8 @@ def create_lobby_router(
 
     def _require_host(portal_session_token: str | None) -> dict[str, Any]:
         user = _user(portal_session_token)
+        if user is None:
+            raise HTTPException(status_code=401, detail="尚未登入")
         try:
             return lobby_use_case.assert_host(user)
         except PermissionError as exc:
@@ -250,17 +251,7 @@ def create_lobby_router(
         connection_id = uuid.uuid4().hex
         lobby_use_case.hub.add_admin(room_id, connection_id, ws)
         stop = asyncio.Event()
-        keepalive_task = asyncio.create_task(
-            _admin_keepalive(
-                ws,
-                stop,
-                lambda: portal_use_case.authenticate_portal_session(
-                    portal_session_token or "",
-                    refresh_activity=False,
-                )
-                is not None,
-            )
-        )
+        keepalive_task = asyncio.create_task(_admin_keepalive(ws, stop))
         try:
             await _send_admin_snapshot(ws, room)
             while True:

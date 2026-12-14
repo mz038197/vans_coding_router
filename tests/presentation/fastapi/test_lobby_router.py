@@ -1,3 +1,4 @@
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -56,7 +57,7 @@ def _student_cookie(client: TestClient, repo) -> dict[str, str]:
 
 def test_lobby_page_requires_teacher(tmp_path):
     client, repo = _lobby_client(tmp_path)
-    assert client.get("/lobby").status_code == 403
+    assert client.get("/lobby").status_code == 401
     assert client.get("/lobby", cookies=_student_cookie(client, repo)).status_code == 403
     response = client.get("/lobby", cookies=_teacher_cookie(client, repo))
     assert response.status_code == 200
@@ -80,7 +81,7 @@ def test_lobby_rejects_legacy_user_id_cookie(tmp_path):
         cookies={"session_user_id": str(teacher["id"])},
     )
 
-    assert response.status_code == 403
+    assert response.status_code == 401
 
 
 def test_lobby_mutation_rejects_cross_site_origin(tmp_path):
@@ -111,6 +112,29 @@ def test_create_and_list_rooms_creator_only(tmp_path):
     other_token, _ = repo.create_portal_session(other["id"], "Test browser")
     other_list = client.get("/lobby/api/rooms", cookies={"vcr_portal_session": other_token})
     assert other_list.json()["items"] == []
+
+
+def test_host_actions_return_401_after_the_portal_session_stops(tmp_path):
+    client, repo = _lobby_client(tmp_path)
+    teacher_cookies = _teacher_cookie(client, repo)
+    assert client.post("/lobby/api/rooms", json={"room_id": "ROOM-A"}, cookies=teacher_cookies).status_code == 200
+    teacher = repo.upsert_google_user(email="teacher@school.edu", name="Teacher")
+    old_token, _ = repo.create_portal_session(
+        teacher["id"], "Test browser", now=datetime.now(UTC) - timedelta(hours=2, seconds=1)
+    )
+    old_cookies = {"vcr_portal_session": old_token}
+
+    responses = [
+        client.get("/lobby/api/rooms", cookies=old_cookies),
+        client.post("/lobby/api/rooms", json={"room_id": "ROOM-B"}, cookies=old_cookies),
+        client.get("/lobby/api/rooms/ROOM-A", cookies=old_cookies),
+        client.patch("/lobby/api/rooms/ROOM-A/config", json={}, cookies=old_cookies),
+        client.post("/lobby/api/rooms/ROOM-A/start", cookies=old_cookies),
+        client.post("/lobby/api/rooms/ROOM-A/broadcast", json={"text": "hi"}, cookies=old_cookies),
+        client.delete("/lobby/api/rooms/ROOM-A", cookies=old_cookies),
+    ]
+
+    assert [response.status_code for response in responses] == [401] * len(responses)
 
 
 def test_admin_sees_all_rooms(tmp_path):

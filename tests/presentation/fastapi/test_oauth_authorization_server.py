@@ -2226,6 +2226,22 @@ def test_teacher_not_me_goes_to_google_and_finishes_as_the_new_teacher(tmp_path)
     assert claims["sub"] == str(other["id"])
 
 
+def test_teacher_portal_session_older_than_two_hours_gets_the_google_only_teacher_page(h):
+    user = h.repo.upsert_google_user("lin@school.edu", "林老師")
+    token, _ = h.repo.create_portal_session(
+        user["id"], "Test browser", now=datetime.now(UTC) - timedelta(hours=2, seconds=1)
+    )
+    h.client.cookies.set("vcr_portal_session", token)
+
+    response = _teacher_page(h)
+
+    assert response.status_code == 200
+    text = _page_text(response)
+    assert "以 Google 帳號登入" in text
+    assert "以 林老師 繼續" not in text
+    assert TEACHER_NOT_ME not in text
+
+
 def test_student_portal_session_keeps_the_google_only_teacher_page(h):
     h.sign_in("ming@gmail.com", "王小明")
 

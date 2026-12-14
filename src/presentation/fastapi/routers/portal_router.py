@@ -230,13 +230,13 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
     def _set_session(response: Response, user_id: int, request: Request) -> None:
         browser_description = _browser_description(request.headers.get("user-agent") or "")
         token, _ = portal_use_case.create_portal_session(user_id, browser_description)
+        # ADR 0111: no max_age, so the cookie ends when the browser closes.
         response.set_cookie(
             portal_session_cookie,
             token,
             httponly=True,
             samesite="lax",
             secure=secure_cookie,
-            max_age=7 * 24 * 60 * 60,
             path="/",
         )
         response.delete_cookie("session_user_id", path="/")

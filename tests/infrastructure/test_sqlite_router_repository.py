@@ -85,7 +85,21 @@ def test_eleventh_portal_session_revokes_least_recently_active(tmp_path):
     assert len(repo.list_portal_sessions(user["id"], now=start + timedelta(minutes=11))) == 10
 
 
-def test_portal_session_has_idle_and_absolute_expiry_and_throttled_activity(tmp_path):
+def test_portal_session_lasts_two_hours_from_sign_in(tmp_path):
+    settings = _settings(tmp_path)
+    repo = SqliteRouterRepository(settings.database.path, settings)
+    user = repo.upsert_google_user("student@gmail.com", "Student")
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    token, issued = repo.create_portal_session(user["id"], "Firefox on Linux", now=start)
+
+    assert issued.absolute_expires_at == start + timedelta(hours=2)
+    assert repo.authenticate_portal_session(
+        token, now=start + timedelta(hours=2) - timedelta(seconds=1)
+    ) is not None
+    assert repo.authenticate_portal_session(token, now=start + timedelta(hours=2)) is None
+
+
+def test_portal_session_activity_does_not_extend_two_hours_and_refresh_is_throttled(tmp_path):
     settings = _settings(tmp_path)
     repo = SqliteRouterRepository(settings.database.path, settings)
     user = repo.upsert_google_user("student@gmail.com", "Student")
@@ -96,16 +110,59 @@ def test_portal_session_has_idle_and_absolute_expiry_and_throttled_activity(tmp_
     unchanged = repo.list_portal_sessions(user["id"], now=start + timedelta(minutes=4))[0]
     assert unchanged["last_seen_at"] == start.isoformat()
 
-    assert repo.authenticate_portal_session(token, now=start + timedelta(minutes=5)) is not None
-    refreshed = repo.list_portal_sessions(user["id"], now=start + timedelta(minutes=5))[0]
-    assert refreshed["last_seen_at"] == (start + timedelta(minutes=5)).isoformat()
-    assert repo.authenticate_portal_session(token, now=start + timedelta(hours=12, minutes=5)) is None
+    for minutes in range(5, 120, 5):
+        assert repo.authenticate_portal_session(token, now=start + timedelta(minutes=minutes)) is not None
+    refreshed = repo.list_portal_sessions(user["id"], now=start + timedelta(minutes=115))[0]
+    assert refreshed["last_seen_at"] == (start + timedelta(minutes=115)).isoformat()
 
-    absolute_token, _ = repo.create_portal_session(user["id"], "Firefox on Linux", now=start)
-    assert repo.authenticate_portal_session(
-        absolute_token,
-        now=start + timedelta(days=7),
-    ) is None
+    assert repo.authenticate_portal_session(token, now=start + timedelta(hours=2)) is None
+    assert repo.list_portal_sessions(user["id"], now=start + timedelta(hours=2)) == []
+
+
+def test_portal_session_from_before_the_two_hour_rule_stops_two_hours_after_creation(tmp_path):
+    settings = _settings(tmp_path)
+    repo = SqliteRouterRepository(settings.database.path, settings)
+    user = repo.upsert_google_user("teacher@example.com", "Teacher")
+    now = datetime(2026, 1, 1, 12, tzinfo=UTC)
+    created_at = now - timedelta(hours=3)
+    token, issued = repo.create_portal_session(user["id"], "Chrome", now=created_at)
+    with repo._connect() as conn:
+        conn.execute(
+            "UPDATE portal_sessions SET absolute_expires_at = ? WHERE id = ?",
+            ((created_at + timedelta(days=7)).isoformat(), issued.session_id),
+        )
+
+    assert repo.list_portal_sessions(user["id"], now=now) == []
+    assert repo.authenticate_portal_session(token, now=now) is None
+
+
+def test_portal_session_limit_counts_only_portal_sessions_that_did_not_stop(tmp_path):
+    settings = _settings(tmp_path)
+    repo = SqliteRouterRepository(settings.database.path, settings)
+    user = repo.upsert_google_user("teacher@example.com", "Teacher")
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    for index in range(5):
+        repo.create_portal_session(user["id"], f"Old {index}", now=start + timedelta(minutes=index))
+    later = start + timedelta(hours=3)
+    issued = [
+        repo.create_portal_session(user["id"], f"New {index}", now=later + timedelta(minutes=index))
+        for index in range(10)
+    ]
+
+    check = later + timedelta(minutes=10)
+    assert len(repo.list_portal_sessions(user["id"], now=check)) == 10
+    assert all(repo.authenticate_portal_session(token, now=check) is not None for token, _ in issued)
+
+
+def test_purge_deletes_a_portal_session_30_days_after_it_stopped(tmp_path):
+    settings = _settings(tmp_path)
+    repo = SqliteRouterRepository(settings.database.path, settings)
+    user = repo.upsert_google_user("teacher@example.com", "Teacher")
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    repo.create_portal_session(user["id"], "Chrome", now=start)
+
+    assert repo.purge_portal_sessions(now=start + timedelta(days=30, hours=2)) == 0
+    assert repo.purge_portal_sessions(now=start + timedelta(days=30, hours=3)) == 1
 
 
 def test_non_activity_validation_does_not_refresh_last_seen(tmp_path):

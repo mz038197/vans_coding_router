@@ -644,6 +644,56 @@ def test_https_portal_uses_host_prefixed_secure_cookie(tmp_path):
     assert "Domain=" not in cookie
 
 
+@pytest.mark.parametrize("oauth_client", [None, "authorize"])
+def test_google_login_sets_a_portal_session_cookie_that_ends_with_the_browser(tmp_path, oauth_client):
+    settings = _settings(
+        tmp_path,
+        google_client_id="cid",
+        google_client_secret="csecret",
+        dev_auth_enabled=False,
+    )
+    settings = replace(settings, public_url="https://portal.example.com")
+    repo = SqliteRouterRepository(settings.database.path, settings)
+    app = FastAPI()
+    app.include_router(create_portal_router(PortalUseCase(repo, settings), settings))
+    client = TestClient(app, base_url=settings.public_url)
+    oauth = GoogleOAuthService(
+        client_id="cid",
+        client_secret="csecret",
+        redirect_uri="https://portal.example.com/auth/google/callback",
+        session_secret=settings.auth.session_secret,
+    )
+    state = oauth.create_state()
+    claims = GoogleUserClaims(email="teacher@school.edu", name="Teacher", google_sub="sub")
+    cookies = {"oauth_state": state}
+    if oauth_client:
+        cookies["oauth_client"] = oauth_client
+
+    with patch(
+        "src.presentation.fastapi.routers.portal_router.GoogleOAuthService.exchange_code",
+        new=AsyncMock(return_value=claims),
+    ):
+        response = client.get(
+            f"/auth/google/callback?code=fake&state={state}",
+            cookies=cookies,
+            follow_redirects=False,
+        )
+
+    session_cookies = [
+        value
+        for value in response.headers.get_list("set-cookie")
+        if value.startswith("__Host-vcr_portal_session=")
+    ]
+    assert len(session_cookies) == 1
+    cookie = session_cookies[0]
+    assert "max-age" not in cookie.lower()
+    assert "expires" not in cookie.lower()
+    assert "HttpOnly" in cookie
+    assert "SameSite=lax" in cookie
+    assert "Secure" in cookie
+    assert "Path=/" in cookie
+
+
 def test_dev_google_login_blocked_when_oauth_enabled(tmp_path):
     client, _, _ = _client(tmp_path, google_client_id="cid", google_client_secret="csecret")
     response = client.post("/auth/google", json={"email": "student@gmail.com", "name": "Student"})
