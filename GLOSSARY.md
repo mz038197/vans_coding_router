@@ -185,8 +185,8 @@ A teacher-set maximum of distinct student identities that may redeem a Classroom
 _Avoid_: 暱稱座位, nickname-only cap, capping only Nickname Redeem, treating disable as freeing a seat, coupling this limit to open_registration, one roster row per key
 
 **Portal Session**:
-A browser login state established after verified Google authentication, authorizing one user's Portal and lobby access until expiry or revocation. One user may hold multiple Portal Sessions; it is distinct from a Class Session.
-_Avoid_: session cookie, login cookie, Class Session
+A browser login state established after verified Google authentication, authorizing one user's Portal and lobby access until expiry or revocation. One user may hold multiple Portal Sessions; it is distinct from a Class Session. Every Portal Session, for a teacher, an admin, or a student, stops two hours after the sign-in, whatever the activity, or when the browser closes. There is only one kind. A sign-out from it also signs the browser out of Google.
+_Avoid_: session cookie, login cookie, Class Session, Shared Portal Session, Personal Portal Session, remember me, trusted device
 
 **Classroom Sign-in**:
 What the router remembers in one browser after a student joins a Class Session on the Authorization Page, by Nickname Redeem or by Google: this student, in this sitting, and how the student joined. With it, the Authorization Page lets the student continue into that sitting without the Invite Code again. It lasts at most until the sitting ends, and it stops when the student is disabled, the sitting ends, or its Class stops being active. A start moved later only pauses it until the new start. "Not me" on the Authorization Page and Portal logout both remove it from that browser. It is not a key, and it is not a Portal Session. A teacher's Portal Session is never used as a Classroom Sign-in.

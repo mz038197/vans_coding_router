@@ -38,6 +38,20 @@ from src.infrastructure.repositories.router_repository_helpers import dt, parse_
 
 _ARCHIVE_BATCH_SIZE = 20
 _DEFAULT_SESSION_LENGTH = timedelta(hours=2)
+# ADR 0111: a Portal Session stops two hours after the sign-in. Activity does not extend it.
+PORTAL_SESSION_LIFETIME = timedelta(hours=2)
+
+
+def _portal_session_expires_at(created_at: datetime) -> datetime:
+    """Return when a Portal Session stops. Only created_at counts (ADR 0111)."""
+    return created_at + PORTAL_SESSION_LIFETIME
+
+
+def _portal_session_created_after(current: datetime) -> str | None:
+    """Return the created_at value that a Portal Session must pass to be active at current."""
+    return dt(current - PORTAL_SESSION_LIFETIME)
+
+
 # A Selector Usage record counts toward token totals but is not a request (ADR-0097).
 # Its one placeholder takes SELECTOR_USAGE_ENDPOINT.
 _REQUEST_COUNT_COLUMN = (
@@ -114,14 +128,24 @@ class RouterRepositoryBase(ABC):
         return 1 if enabled else 0
 
     def _portal_session_context(self, row: Any) -> PortalSessionContext:
+        created_at = parse_dt(row["created_at"]) or utc_now()
         return PortalSessionContext(
             session_id=int(row["id"]),
             user_id=int(row["user_id"]),
             browser_description=str(row["browser_description"]),
-            created_at=parse_dt(row["created_at"]) or utc_now(),
+            created_at=created_at,
             last_seen_at=parse_dt(row["last_seen_at"]) or utc_now(),
-            absolute_expires_at=parse_dt(row["absolute_expires_at"]) or utc_now(),
+            # Rows from before ADR 0111 store a 7-day value; the rule uses created_at.
+            absolute_expires_at=_portal_session_expires_at(created_at),
         )
+
+    def _listed_portal_session(self, row: Any) -> dict[str, Any]:
+        item = dict(row)
+        created_at = parse_dt(item["created_at"])
+        if created_at is not None:
+            # Rows from before ADR 0111 store a 7-day value; the rule uses created_at.
+            item["absolute_expires_at"] = dt(_portal_session_expires_at(created_at))
+        return item
 
     def _record_portal_session_event(
         self,
@@ -246,16 +270,15 @@ class RouterRepositoryBase(ABC):
         current = now or utc_now()
         token = secrets.token_urlsafe(32)
         token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
-        absolute_expires_at = current + timedelta(days=7)
+        absolute_expires_at = _portal_session_expires_at(current)
         with self._connect() as conn:
             active_rows = conn.execute(
                 self._sql(
                     "SELECT id FROM portal_sessions "
-                    "WHERE user_id = ? AND revoked_at IS NULL "
-                    "AND last_seen_at > ? AND absolute_expires_at > ? "
+                    "WHERE user_id = ? AND revoked_at IS NULL AND created_at > ? "
                     "ORDER BY last_seen_at ASC, created_at ASC"
                 ),
-                (user_id, dt(current - timedelta(hours=12)), dt(current)),
+                (user_id, _portal_session_created_after(current)),
             ).fetchall()
             for stale in active_rows[: max(0, len(active_rows) - 9)]:
                 conn.execute(
@@ -313,10 +336,10 @@ class RouterRepositoryBase(ABC):
             if not row:
                 return None
             last_seen_at = parse_dt(row["last_seen_at"])
-            absolute_expires_at = parse_dt(row["absolute_expires_at"])
-            if last_seen_at is None or absolute_expires_at is None:
+            created_at = parse_dt(row["created_at"])
+            if last_seen_at is None or created_at is None:
                 return None
-            if current >= absolute_expires_at or current - last_seen_at >= timedelta(hours=12):
+            if current >= _portal_session_expires_at(created_at):
                 conn.execute(
                     self._sql(
                         "UPDATE portal_sessions SET revoked_at = ?, revocation_reason = ? "
@@ -343,19 +366,17 @@ class RouterRepositoryBase(ABC):
         now: datetime | None = None,
     ) -> list[dict[str, Any]]:
         current = now or utc_now()
-        idle_cutoff = current - timedelta(hours=12)
         with self._connect() as conn:
             rows = conn.execute(
                 self._sql(
                     "SELECT id, browser_description, created_at, last_seen_at, absolute_expires_at "
                     "FROM portal_sessions "
-                    "WHERE user_id = ? AND revoked_at IS NULL "
-                    "AND last_seen_at > ? AND absolute_expires_at > ? "
+                    "WHERE user_id = ? AND revoked_at IS NULL AND created_at > ? "
                     "ORDER BY last_seen_at DESC"
                 ),
-                (user_id, dt(idle_cutoff), dt(current)),
+                (user_id, _portal_session_created_after(current)),
             ).fetchall()
-            return [dict(row) for row in rows]
+            return [self._listed_portal_session(row) for row in rows]
 
     def revoke_portal_session(
         self,
@@ -456,10 +477,9 @@ class RouterRepositoryBase(ABC):
                 self._sql(
                     "DELETE FROM portal_sessions WHERE "
                     "(revoked_at IS NOT NULL AND revoked_at < ?) OR "
-                    "(revoked_at IS NULL AND absolute_expires_at < ?) OR "
-                    "(revoked_at IS NULL AND last_seen_at < ?)"
+                    "(revoked_at IS NULL AND created_at < ?)"
                 ),
-                (dt(cutoff), dt(cutoff), dt(cutoff - timedelta(hours=12))),
+                (dt(cutoff), _portal_session_created_after(cutoff)),
             )
             return int(cur.rowcount or 0)
 

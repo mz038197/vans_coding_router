@@ -1,6 +1,7 @@
 from pathlib import Path
 from urllib.parse import quote
 import logging
+from datetime import UTC, datetime
 from ipaddress import ip_address
 
 from typing import Any
@@ -177,6 +178,13 @@ def portal_session_cookie_name(public_url: str) -> str:
 _GOOGLE_LOGIN_CLIENTS = frozenset({"authorize"})
 # The Authorization Page (ADR 0094) picks up after Google login here.
 OAUTH_AUTHORIZE_RESUME_PATH = "/oauth/authorize/resume"
+# /auth/logout is a fetch POST, so the page goes to this URL itself (ADR 0111).
+GOOGLE_LOGOUT_URL = "https://accounts.google.com/Logout"
+
+
+def _iso_utc(moment: datetime) -> str:
+    """ISO 8601 in UTC with a `Z` suffix, e.g. 2026-12-14T10:00:00Z."""
+    return moment.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSettings) -> APIRouter:
@@ -230,13 +238,13 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
     def _set_session(response: Response, user_id: int, request: Request) -> None:
         browser_description = _browser_description(request.headers.get("user-agent") or "")
         token, _ = portal_use_case.create_portal_session(user_id, browser_description)
+        # ADR 0111: no max_age, so the cookie ends when the browser closes.
         response.set_cookie(
             portal_session_cookie,
             token,
             httponly=True,
             samesite="lax",
             secure=secure_cookie,
-            max_age=7 * 24 * 60 * 60,
             path="/",
         )
         response.delete_cookie("session_user_id", path="/")
@@ -445,9 +453,12 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
 
     @router.get("/auth/me")
     async def me(request: Request):
-        user = portal_use_case.me(portal_session_user_id(request))
+        context = portal_session_context(request)
+        user = portal_use_case.me(context.user_id)
         if not user:
             raise HTTPException(status_code=404, detail="找不到使用者")
+        # ADR 0111: the Portal shows a notice before the Portal Session stops.
+        user["session_expires_at"] = _iso_utc(context.absolute_expires_at)
         return user
 
     @router.post("/auth/logout")
@@ -464,6 +475,9 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         )
         response.delete_cookie("session_user_id", path="/")
         forget_classroom_sign_ins(response, settings.public_url)
+        if oauth.is_configured():
+            # ADR 0111: also sign the shared browser out of Google.
+            return {"success": True, "google_logout_url": GOOGLE_LOGOUT_URL}
         return {"success": True}
 
     @router.get("/auth/sessions")

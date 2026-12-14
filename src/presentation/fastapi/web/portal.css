@@ -1128,6 +1128,29 @@
     }
     .wizard-template-banner[hidden] { display: none; }
 
+    /* Portal Session expiry notice (ADR 0111): warning tint before, danger tint after. */
+    .portal-session-notice {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+      padding: 12px 16px;
+      border-radius: var(--radius);
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--warning);
+      background: color-mix(in srgb, var(--warning-fill) 12%, transparent);
+      border: 1px solid var(--warning-fill);
+    }
+    .portal-session-notice[data-kind="expired"] {
+      color: var(--danger);
+      background: color-mix(in srgb, var(--danger) 10%, transparent);
+      border-color: var(--danger);
+    }
+    .portal-session-notice[hidden] { display: none; }
+
     .wizard-menu { position: relative; }
 
     .wizard-menu-list {
