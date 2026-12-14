@@ -5,7 +5,7 @@ from typing import Any, Protocol, Sequence
 
 from src.domain.auto_tier import TierSelection
 from src.domain.entities.agent_action_audit import AgentActionAudit
-from src.domain.entities.auth import AuthContext, RouterSignInContext
+from src.domain.entities.auth import SIGN_IN_GOOGLE, AuthContext, RouterSignInContext
 from src.domain.session_model_allowlist import (
     MODEL_ALLOWLIST_UNCHANGED,
     SESSION_CHAT_LANGUAGE_MODELS_UNCHANGED,
@@ -50,7 +50,7 @@ class RouterRepositoryPort(Protocol):
         user_id: int,
         browser_description: str,
         now: datetime | None = None,
-        sign_in_method: str = "google",
+        sign_in_method: str = SIGN_IN_GOOGLE,
     ) -> tuple[str, RouterSignInContext]:
         ...
 

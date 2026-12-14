@@ -34,9 +34,8 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from src.application.use_cases.oauth_use_case import FreshSignIn, OAuthUseCase, PendingAuthorization
 from src.application.use_cases.portal_use_case import PortalUseCase
-from src.application.use_cases.sign_in_use_case import SignedIn, SignInUseCase
-from src.domain.entities.auth import SIGN_IN_GOOGLE as LOGIN_GOOGLE
-from src.domain.entities.auth import SIGN_IN_NICKNAME as LOGIN_NICKNAME
+from src.application.use_cases.sign_in_use_case import Seat, SignedIn, SignInUseCase
+from src.domain.entities.auth import SIGN_IN_GOOGLE, SIGN_IN_NICKNAME
 from src.infrastructure.auth.google_oauth import GoogleOAuthService
 from src.infrastructure.config import RouterSettings
 from src.presentation.fastapi import oauth_pages
@@ -96,6 +95,31 @@ def _refusal(message: str, status_code: int = 400) -> HTMLResponse:
 
 _PENDING_GONE = "這次授權已逾時或無效，請回到原本的應用程式重新開始。"
 _OTHER_PENDING = "這個登入頁屬於另一個授權請求，請回到原本的應用程式重新開始。"
+_OTHER_ORIGIN = "不允許的請求來源。"
+
+
+def _from_other_site(request: Request, public_url: str) -> bool:
+    """A post from another site. It must not sign a person in as someone else (and so sign out the current person)."""
+    return request.headers.get("origin", "").rstrip("/") != public_url
+
+
+def _sign_in_with_nickname(
+    sign_ins: SignInUseCase, request: Request, public_url: str, invite_code: str, nickname: str
+) -> SignedIn:
+    """Nickname Redeem, then a new Router Sign-in for this browser. A refusal raises ValueError with its notice."""
+    return sign_ins.sign_in_with_nickname(
+        invite_code, nickname, request_browser_description(request), current_token(request, public_url)
+    )
+
+
+def _fresh_sign_in(pending_id: str, sign_in_id: int, seat: Seat | None, sign_in_method: str) -> FreshSignIn:
+    """The Router Sign-in that the Sign-in Page made for one pending request; for a student, also the seat and the method."""
+    return FreshSignIn(
+        pending_id=pending_id,
+        sign_in_id=sign_in_id,
+        class_session_id=seat.class_session_id if seat else None,
+        sign_in_method=sign_in_method if seat else None,
+    )
 
 
 def create_sign_in_router(
@@ -162,11 +186,8 @@ def create_sign_in_router(
 
     @router.post(SIGN_IN_PATH, response_class=HTMLResponse)
     async def sign_in_submit(request: Request):
-        # Another site must not sign a person in as someone else (and so sign out the current person).
-        if request.headers.get("origin", "").rstrip("/") != public_url:
-            return HTMLResponse(
-                oauth_pages.refusal_page("不允許的請求來源。"), status_code=403, headers=headers()
-            )
+        if _from_other_site(request, public_url):
+            return HTMLResponse(oauth_pages.refusal_page(_OTHER_ORIGIN), status_code=403, headers=headers())
         form = await request.form()
         method = str(form.get("method") or "")
         invite_code = str(form.get("invite_code") or "").strip()
@@ -174,9 +195,7 @@ def create_sign_in_router(
 
         if method == "nickname":
             try:
-                signed = sign_ins.sign_in_with_nickname(
-                    invite_code, nickname, request_browser_description(request), current_token(request, public_url)
-                )
+                signed = _sign_in_with_nickname(sign_ins, request, public_url, invite_code, nickname)
             except ValueError as exc:
                 return page(error=str(exc), status_code=400, invite_code=invite_code, nickname=nickname)
             return signed_in(RedirectResponse(PORTAL_PATH, status_code=303, headers=_PAGE_HEADERS), signed.token)
@@ -267,12 +286,7 @@ def create_sign_in_router(
             except ValueError as exc:
                 # The person is signed in; the Sign-in Page shows why the seat failed.
                 return to_authorize_sign_in(str(exc))
-        fresh = FreshSignIn(
-            pending_id=pending_id,
-            sign_in_id=signed.router_sign_in.session_id,
-            class_session_id=seat.class_session_id if seat else None,
-            login_method=LOGIN_GOOGLE if seat else None,
-        )
+        fresh = _fresh_sign_in(pending_id, signed.router_sign_in.sign_in_id, seat, SIGN_IN_GOOGLE)
         response = RedirectResponse(OAUTH_AUTHORIZE_RESUME_PATH, status_code=302, headers=_PAGE_HEADERS)
         set_authorization_cookie(response, FRESH_SIGN_IN_COOKIE, oauth.seal_fresh_sign_in(fresh), secure=secure_cookie)
         return response
@@ -347,8 +361,8 @@ def _add_authorize_modes(
 
     @router.post(AUTHORIZE_SIGN_IN_PATH, response_class=HTMLResponse)
     async def authorize_sign_in_submit(request: Request):
-        if request.headers.get("origin", "").rstrip("/") != public_url:
-            return _refusal("不允許的請求來源。", status_code=403)
+        if _from_other_site(request, public_url):
+            return _refusal(_OTHER_ORIGIN, status_code=403)
         pending = oauth.open_pending(request.cookies.get(PENDING_COOKIE))
         if pending is None:
             return _refusal(_PENDING_GONE)
@@ -363,18 +377,10 @@ def _add_authorize_modes(
 
         if method == "nickname" and is_student:
             try:
-                signed = sign_ins.sign_in_with_nickname(
-                    invite_code, nickname, request_browser_description(request), current_token(request, public_url)
-                )
+                signed = _sign_in_with_nickname(sign_ins, request, public_url, invite_code, nickname)
             except ValueError as exc:
                 return page(pending, request, error=str(exc), status_code=400, invite_code=invite_code, nickname=nickname)
-            assert signed.seat is not None
-            fresh = FreshSignIn(
-                pending_id=pending.pending_id,
-                sign_in_id=signed.router_sign_in.session_id,
-                class_session_id=signed.seat.class_session_id,
-                login_method=LOGIN_NICKNAME,
-            )
+            fresh = _fresh_sign_in(pending.pending_id, signed.router_sign_in.sign_in_id, signed.seat, SIGN_IN_NICKNAME)
             return back_to_authorize(fresh, signed.token)
         if method == "current" and is_student:
             return seat_for_current_sign_in(request, pending, invite_code)
@@ -400,18 +406,11 @@ def _add_authorize_modes(
             seat = sign_ins.seat_for_current_sign_in(context, invite_code)
         except ValueError as exc:
             return page(pending, request, error=str(exc), status_code=400, invite_code=invite_code)
-        return back_to_authorize(
-            FreshSignIn(
-                pending_id=pending.pending_id,
-                sign_in_id=context.session_id,
-                class_session_id=seat.class_session_id,
-                login_method=LOGIN_NICKNAME if context.sign_in_method == LOGIN_NICKNAME else LOGIN_GOOGLE,
-            )
-        )
+        return back_to_authorize(_fresh_sign_in(pending.pending_id, context.sign_in_id, seat, context.sign_in_method))
 
     def dev_google_sign_in(request: Request, pending: PendingAuthorization, invite_code: str) -> Response:
         """Local development only: the development login's Router Sign-in stands in for Google."""
-        context = portal_use_case.authenticate_router_sign_in(current_token(request, public_url) or "")
+        context = current_sign_in(request)
         if context is None:
             return page(pending, request, error="Google 登入沒有完成，請再試一次。", status_code=401, invite_code=invite_code)
         seat = None
@@ -420,11 +419,4 @@ def _add_authorize_modes(
                 seat = sign_ins.google_redeem(context.user_id, invite_code)
             except ValueError as exc:
                 return page(pending, request, error=str(exc), status_code=400, invite_code=invite_code)
-        return back_to_authorize(
-            FreshSignIn(
-                pending_id=pending.pending_id,
-                sign_in_id=context.session_id,
-                class_session_id=seat.class_session_id if seat else None,
-                login_method=LOGIN_GOOGLE if seat else None,
-            )
-        )
+        return back_to_authorize(_fresh_sign_in(pending.pending_id, context.sign_in_id, seat, SIGN_IN_GOOGLE))

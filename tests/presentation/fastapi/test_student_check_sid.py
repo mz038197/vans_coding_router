@@ -63,7 +63,7 @@ def _signed_in_student(repo, now=None):
     redeemed = repo.redeem_invite_with_nickname(session["invite_code"], "07王小明")
     student_id = int(repo.verify_api_key_context(redeemed["api_key"]).user_id)
     _token, sign_in = repo.create_router_sign_in(student_id, "Test browser", now=now, sign_in_method=SIGN_IN_NICKNAME)
-    return student_id, session, sign_in.session_id, teacher
+    return student_id, session, sign_in.sign_in_id, teacher
 
 
 def test_a_live_router_sign_in_gets_the_same_answer_as_no_sid(router):
@@ -98,7 +98,7 @@ def test_a_router_sign_in_of_another_user_is_refused_as_signed_out(router):
     _token, teachers_sign_in = repo.create_router_sign_in(teacher["id"], "Teacher browser")
 
     response = _student_check(
-        client, {"student_id": student_id, "class_session_id": session["id"], "sid": teachers_sign_in.session_id}
+        client, {"student_id": student_id, "class_session_id": session["id"], "sid": teachers_sign_in.sign_in_id}
     )
 
     assert response.json() == _example("signed-out.json")

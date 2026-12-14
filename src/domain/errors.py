@@ -422,3 +422,22 @@ class AdminBusinessError(AppError):
             code=code,
             details=details,
         )
+
+
+class RedeemRefusedError(ValueError):
+    """The Invite Code rules refuse a seat. ``code`` names the reason; the message stays as the Portal shows it.
+
+    It is a ValueError, so a caller that shows ``str(exc)`` keeps doing so. The Sign-in Page
+    picks its own notice from ``code`` and never matches the message text.
+    """
+
+    INVALID_INVITE = "invalid_invite"
+    EXPIRED_INVITE = "expired_invite"
+    NICKNAME_REQUIRED = "nickname_required"
+    NICKNAME_TOO_LONG = "nickname_too_long"
+    # A nickname student's Invite Code card takes only a sitting of the own Class (ADR 0113).
+    OTHER_CLASS_INVITE = "other_class_invite"
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code

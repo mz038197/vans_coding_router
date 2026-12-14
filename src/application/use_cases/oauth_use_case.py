@@ -56,7 +56,7 @@ import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal
+from typing import Any
 from urllib.parse import parse_qsl, unquote_plus, urlencode, urlsplit, urlunsplit
 
 from src.application.use_cases.key_check_use_case import LAST_USED_WRITE_INTERVAL, check_students_classroom_key
@@ -70,10 +70,6 @@ from src.infrastructure.auth.oauth_signing import OAuthSigningKey
 from src.infrastructure.config import OAuthClientSettings, RouterSettings
 from src.infrastructure.repositories.router_repository_helpers import parse_dt
 
-
-# How the student signed in: the Router Sign-in's method (ADR 0113). The Student ID Token names it.
-LoginMethod = Literal["nickname", "google"]
-LOGIN_METHODS: frozenset[str] = SIGN_IN_METHODS
 
 # The four scope tokens, one meaning each (ADR 0109).
 SCOPE_OPENID = "openid"
@@ -246,7 +242,7 @@ class FreshSignIn:
     pending_id: str
     sign_in_id: int
     class_session_id: int | None = None
-    login_method: LoginMethod | None = None
+    sign_in_method: str | None = None
 
 
 class AuthorizationRequestError(Exception):
@@ -463,12 +459,12 @@ class OAuthUseCase:
         request: AuthorizationRequest,
         user_id: int,
         class_session_id: int,
-        login_method: LoginMethod,
+        sign_in_method: str,
         sign_in_id: int,
     ) -> str:
         """The code redirect for 「以 … 繼續」: the same key, no new seat (ADR 0113).
 
-        The caller takes ``user_id``, ``login_method`` and ``sign_in_id`` only from the browser's
+        The caller takes ``user_id``, ``sign_in_method`` and ``sign_in_id`` only from the browser's
         Router Sign-in, never from a form; the form names only the sitting. The ID token names
         ``sign_in_id`` as ``sid`` (ADR 0114). No student Standing in that sitting raises
         NoStudentStandingError.
@@ -477,7 +473,7 @@ class OAuthUseCase:
             raise ValueError("這個登入只接受教師。")
         if self.standings.student_standing(int(user_id), int(class_session_id)) is None:
             raise NoStudentStandingError("找不到這堂課的座位，請重新選擇或用其他邀請碼加入。")
-        return self._code_redirect(request, user_id, class_session_id, login_method, sign_in_id=sign_in_id)
+        return self._code_redirect(request, user_id, class_session_id, sign_in_method, sign_in_id=sign_in_id)
 
     def authorize_teacher(self, request: AuthorizationRequest, user_id: int, sign_in_id: int | None = None) -> str:
         """The code redirect for ``openid teacher``. A user with no teacher or admin Standing raises TeacherOnlyError.
@@ -497,10 +493,10 @@ class OAuthUseCase:
         """
         if not request.is_student:
             return self.authorize_teacher(request, user_id, fresh.sign_in_id)
-        if fresh.class_session_id is None or fresh.login_method is None:
+        if fresh.class_session_id is None or fresh.sign_in_method is None:
             raise ValueError("請先輸入邀請碼。")
         return self._code_redirect(
-            request, user_id, fresh.class_session_id, fresh.login_method, sign_in_id=fresh.sign_in_id
+            request, user_id, fresh.class_session_id, fresh.sign_in_method, sign_in_id=fresh.sign_in_id
         )
 
     def teacher_name(self, user_id: int) -> str | None:
@@ -521,7 +517,7 @@ class OAuthUseCase:
         request: AuthorizationRequest,
         user_id: int,
         session_id: int | None,
-        login_method: LoginMethod | None,
+        sign_in_method: str | None,
         *,
         sign_in_id: int | None,
     ) -> str:
@@ -539,8 +535,8 @@ class OAuthUseCase:
         }
         if request.nonce is not None:
             grant["o"] = request.nonce
-        if login_method is not None:
-            grant["m"] = login_method
+        if sign_in_method is not None:
+            grant["m"] = sign_in_method
         if sign_in_id is not None:
             grant["i"] = int(sign_in_id)
         params = {"code": self._seal(self._code_key, grant)}
@@ -582,7 +578,7 @@ class OAuthUseCase:
                 "p": fresh.pending_id,
                 "s": fresh.sign_in_id,
                 "k": fresh.class_session_id,
-                "m": fresh.login_method,
+                "m": fresh.sign_in_method,
                 "e": int(expires.timestamp()),
             },
         )
@@ -608,18 +604,18 @@ class OAuthUseCase:
         if payload is None:
             return None
         pending_id, sign_in_id = payload.get("p"), payload.get("s")
-        class_session_id, login_method = payload.get("k"), payload.get("m")
+        class_session_id, sign_in_method = payload.get("k"), payload.get("m")
         if not isinstance(pending_id, str) or not _is_int(sign_in_id):
             return None
         if class_session_id is not None and not _is_int(class_session_id):
             return None
-        if login_method is not None and login_method not in LOGIN_METHODS:
+        if sign_in_method is not None and sign_in_method not in SIGN_IN_METHODS:
             return None
         return FreshSignIn(
             pending_id=pending_id,
             sign_in_id=sign_in_id,
             class_session_id=class_session_id,
-            login_method=login_method,
+            sign_in_method=sign_in_method,
         )
 
     # Token endpoint
@@ -674,7 +670,7 @@ class OAuthUseCase:
     ) -> dict[str, Any]:
         """The classroom answer for a code or a refresh grant, with a Student ID Token when the scope gives one."""
         shape = _grant_shape(grant)
-        login_method = _login_method(grant) if shape.gives_student_id_token else None
+        sign_in_method = _sign_in_method(grant) if shape.gives_student_id_token else None
         # The client gets the key, so this counts as a use of it, as a Key Check does.
         seat = self._student_sitting(grant, record_use=True)
         refresh_grant: dict[str, Any] = {
@@ -684,8 +680,8 @@ class OAuthUseCase:
             "s": shape.scope,
             "e": int(seat.expires_at.timestamp()),
         }
-        if login_method is not None:
-            refresh_grant["m"] = login_method
+        if sign_in_method is not None:
+            refresh_grant["m"] = sign_in_method
         sid = _sid(grant)
         if sid is not None:
             # A refreshed Student ID Token keeps the sid of the sign-in (ADR 0114).
@@ -697,8 +693,8 @@ class OAuthUseCase:
             "scope": shape.scope,
             "refresh_token": self._seal(self._refresh_key, refresh_grant),
         }
-        if login_method is not None:
-            body["id_token"] = self._student_id_token(client, seat, login_method, nonce, sid)
+        if sign_in_method is not None:
+            body["id_token"] = self._student_id_token(client, seat, sign_in_method, nonce, sid)
         return body
 
     def _student_identity_token(
@@ -706,11 +702,11 @@ class OAuthUseCase:
     ) -> dict[str, Any]:
         """The `openid student` answer: a Student ID Token only, no key and no refresh token (ADR 0109)."""
         shape = _grant_shape(grant)
-        login_method = _login_method(grant)
+        sign_in_method = _sign_in_method(grant)
         # The key stays in the router, so this is not a use of it, as for the Student Check.
         seat = self._student_sitting(grant, record_use=False)
         return {
-            "id_token": self._student_id_token(client, seat, login_method, nonce, _sid(grant)),
+            "id_token": self._student_id_token(client, seat, sign_in_method, nonce, _sid(grant)),
             "token_type": "Bearer",
             "expires_in": seat.expires_in,
             "scope": shape.scope,
@@ -744,7 +740,7 @@ class OAuthUseCase:
         self,
         client: OAuthClientSettings,
         seat: _StudentSitting,
-        login_method: LoginMethod,
+        sign_in_method: str,
         nonce: str | None,
         sid: int | None,
     ) -> str:
@@ -765,7 +761,8 @@ class OAuthUseCase:
             "class_name": str(klass.get("name") or ""),
             "class_session_id": seat.session_id,
             "session_name": str(seat.sitting.get("name") or ""),
-            "login_method": login_method,
+            # The claim keeps its ADR 0100 name; it holds the Router Sign-in's method (ADR 0113).
+            "login_method": sign_in_method,
         }
         if nonce is not None:
             claims["nonce"] = nonce
@@ -859,8 +856,8 @@ def _grant_shape(grant: Mapping[str, Any]) -> ScopeShape:
     return shape
 
 
-def _login_method(grant: Mapping[str, Any]) -> LoginMethod:
-    if grant.get("m") not in LOGIN_METHODS:
+def _sign_in_method(grant: Mapping[str, Any]) -> str:
+    if grant.get("m") not in SIGN_IN_METHODS:
         raise TokenRequestError("invalid_grant", "the grant names no login method")
     return grant["m"]
 

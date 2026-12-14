@@ -64,7 +64,7 @@ def _signed_in_teacher(repo, email="teacher@school.edu", now=None):
     teacher = repo.upsert_google_user(email, "Teacher")
     repo.create_class(teacher["id"], "Mon AM", None)
     _token, sign_in = repo.create_router_sign_in(teacher["id"], "Test browser", now=now)
-    return teacher, sign_in.session_id
+    return teacher, sign_in.sign_in_id
 
 
 def test_a_live_router_sign_in_gets_the_same_answer_as_no_sid(router):

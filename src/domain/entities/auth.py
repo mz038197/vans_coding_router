@@ -30,7 +30,7 @@ SIGN_IN_METHODS = frozenset({SIGN_IN_GOOGLE, SIGN_IN_NICKNAME})
 class RouterSignInContext:
     """One Router Sign-in (ADR 0113): one user in one browser. It holds no rights."""
 
-    session_id: int
+    sign_in_id: int
     user_id: int
     browser_description: str
     created_at: datetime

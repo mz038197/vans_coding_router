@@ -2121,7 +2121,7 @@ def test_openid_student_key_continue_names_the_join_method(h):
 def test_continue_gives_an_id_token_that_names_the_current_router_sign_in(h):
     _, _, session = h.live_session()
     _nickname_code(h, session["invite_code"], "Ada")
-    sign_in_id = h.repo.authenticate_router_sign_in(h.client.cookies.get("vcr_portal_session")).session_id
+    sign_in_id = h.repo.authenticate_router_sign_in(h.client.cookies.get("vcr_portal_session")).sign_in_id
 
     code = _query(_continue(h, session["id"], **STUDENT_PARAMS).headers["location"])["code"]
     body = _student_token(h, code).json()

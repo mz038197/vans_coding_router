@@ -17,6 +17,7 @@ from src.infrastructure.config import RouterSettings
 from src.infrastructure.lobby.paths import InvalidRoomIdError, validate_room_id
 from src.infrastructure.lobby.protocol import JoinMessage, PassMessage, SayMessage, TurnDoneMessage, parse_client_message
 from src.infrastructure.lobby.storage import load_room_messages, load_room_timeline
+from src.presentation.fastapi.router_sign_in_cookie import router_sign_in_cookie_name
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 LOBBY_HTML_PATH = WEB_DIR / "lobby_host.html"
@@ -63,19 +64,16 @@ def create_lobby_router(
     settings: RouterSettings,
 ) -> APIRouter:
     router = APIRouter(tags=["Lobby"])
-    secure_cookie = settings.public_url.startswith("https://")
-    portal_session_cookie = (
-        "__Host-vcr_portal_session" if secure_cookie else "vcr_portal_session"
-    )
+    sign_in_cookie = router_sign_in_cookie_name(settings.public_url)
 
-    def _user(portal_session_token: str | None) -> dict[str, Any] | None:
-        if not portal_session_token:
+    def _user(sign_in_token: str | None) -> dict[str, Any] | None:
+        if not sign_in_token:
             return None
-        context = portal_use_case.authenticate_router_sign_in(portal_session_token)
+        context = portal_use_case.authenticate_router_sign_in(sign_in_token)
         return portal_use_case.me(context.user_id) if context else None
 
-    def _require_host(portal_session_token: str | None) -> dict[str, Any]:
-        user = _user(portal_session_token)
+    def _require_host(sign_in_token: str | None) -> dict[str, Any]:
+        user = _user(sign_in_token)
         if user is None:
             raise HTTPException(status_code=401, detail="尚未登入")
         try:
@@ -99,7 +97,7 @@ def create_lobby_router(
     router.dependencies.append(Depends(_enforce_lobby_origin))
 
     @router.get("/lobby", response_class=HTMLResponse)
-    async def lobby_page(session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie)):
+    async def lobby_page(session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie)):
         _require_host(session_user_id)
         return HTMLResponse(LOBBY_HTML_PATH.read_text(encoding="utf-8"))
 
@@ -122,14 +120,14 @@ def create_lobby_router(
         }
 
     @router.get("/lobby/api/rooms")
-    async def list_rooms(session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie)):
+    async def list_rooms(session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie)):
         user = _require_host(session_user_id)
         return {"items": lobby_use_case.list_rooms(user)}
 
     @router.post("/lobby/api/rooms")
     async def create_room(
         body: CreateRoomRequest,
-        session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
+        session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie),
     ):
         user = _require_host(session_user_id)
         try:
@@ -140,7 +138,7 @@ def create_lobby_router(
             raise _handle_value_error(exc) from None
 
     @router.get("/lobby/api/rooms/{room_id}")
-    async def get_room(room_id: str, session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie)):
+    async def get_room(room_id: str, session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie)):
         user = _require_host(session_user_id)
         try:
             return lobby_use_case.get_room(user, room_id)
@@ -153,7 +151,7 @@ def create_lobby_router(
     async def patch_room_config(
         room_id: str,
         body: RoomConfigPatch,
-        session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
+        session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie),
     ):
         user = _require_host(session_user_id)
         try:
@@ -164,7 +162,7 @@ def create_lobby_router(
             raise _handle_value_error(exc) from None
 
     @router.post("/lobby/api/rooms/{room_id}/start")
-    async def start_room(room_id: str, session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie)):
+    async def start_room(room_id: str, session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie)):
         user = _require_host(session_user_id)
         try:
             return await lobby_use_case.start_discussion(user, room_id)
@@ -177,7 +175,7 @@ def create_lobby_router(
     async def broadcast_room(
         room_id: str,
         body: BroadcastRequest,
-        session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie),
+        session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie),
     ):
         user = _require_host(session_user_id)
         try:
@@ -189,7 +187,7 @@ def create_lobby_router(
             raise _handle_value_error(exc) from None
 
     @router.delete("/lobby/api/rooms/{room_id}")
-    async def delete_room_api(room_id: str, session_user_id: str | None = Cookie(default=None, alias=portal_session_cookie)):
+    async def delete_room_api(room_id: str, session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie)):
         user = _require_host(session_user_id)
         try:
             await lobby_use_case.delete_room(user, room_id)
@@ -236,8 +234,8 @@ def create_lobby_router(
         if (ws.headers.get("origin") or "").rstrip("/") != settings.public_url.rstrip("/"):
             await ws.close(code=1008)
             return
-        portal_session_token = ws.cookies.get(portal_session_cookie)
-        user = _user(portal_session_token)
+        sign_in_token = ws.cookies.get(sign_in_cookie)
+        user = _user(sign_in_token)
         try:
             lobby_use_case.assert_host(user)
             config = lobby_use_case.assert_room_access(user, room_id)

@@ -11,6 +11,7 @@ from typing import Any, Iterator, Sequence
 
 from src.domain.entities.agent_action_audit import AgentActionAudit
 from src.domain.entities.auth import SIGN_IN_GOOGLE, SIGN_IN_METHODS, AuthContext, RouterSignInContext
+from src.domain.errors import RedeemRefusedError
 from src.domain.decision_model import (
     DECISION_MODEL_UNCHANGED,
     normalize_decision_model,
@@ -134,7 +135,7 @@ class RouterRepositoryBase(ABC):
     def _router_sign_in_context(self, row: Any) -> RouterSignInContext:
         created_at = parse_dt(row["created_at"]) or utc_now()
         return RouterSignInContext(
-            session_id=int(row["id"]),
+            sign_in_id=int(row["id"]),
             user_id=int(row["user_id"]),
             browser_description=str(row["browser_description"]),
             created_at=created_at,
@@ -1573,10 +1574,10 @@ class RouterRepositoryBase(ABC):
             (invite_code.strip().upper(),),
         ).fetchone()
         if not session or session["class_status"] != "active":
-            raise ValueError("invalid invite")
+            raise RedeemRefusedError(RedeemRefusedError.INVALID_INVITE, "invalid invite")
         expires = parse_dt(session["expires_at"])
         if expires is None or utc_now() >= expires:
-            raise ValueError("expired invite")
+            raise RedeemRefusedError(RedeemRefusedError.EXPIRED_INVITE, "expired invite")
         starts = parse_dt(session["session_at"])
         if starts is not None and utc_now() < starts:
             raise ValueError(f"課堂尚未開始，開始時間 {dt(starts)}，請在開始後再領取")
@@ -1649,7 +1650,7 @@ class RouterRepositoryBase(ABC):
             session = self._live_session_by_invite(conn, invite_code)
             session_id = int(session["id"])
             if own_class_only and not self._has_classroom_nickname(conn, int(session["class_id"]), user_id):
-                raise ValueError(OTHER_CLASS_INVITE_NOTICE)
+                raise RedeemRefusedError(RedeemRefusedError.OTHER_CLASS_INVITE, OTHER_CLASS_INVITE_NOTICE)
             seat_limit = self._lock_class_session(conn, session_id)
             self._reject_if_user_inactive(conn, user_id, "此學生已被停用，無法領取")
             self._reject_if_session_seats_full(conn, session_id, user_id, seat_limit)

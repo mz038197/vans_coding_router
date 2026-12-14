@@ -21,24 +21,23 @@ from typing import Any
 
 from src.application.use_cases.portal_use_case import PortalUseCase
 from src.domain.entities.auth import SIGN_IN_GOOGLE, SIGN_IN_NICKNAME, RouterSignInContext
-from src.infrastructure.repositories.router_repository_base import OTHER_CLASS_INVITE_NOTICE
+from src.domain.errors import RedeemRefusedError
 
-# Redeem refusals the repository raises in English; the pages show them in Traditional Chinese.
+# The Sign-in Page notice for each redeem refusal, by its code.
 _REDEEM_NOTICES = {
-    "invalid invite": "邀請碼無效，請確認後再輸入。",
-    "expired invite": "這堂課已結束，邀請碼無法再使用。",
-    "classroom nickname is required": "請輸入暱稱。",
-    "classroom nickname is too long": "暱稱最多 64 個字。",
+    RedeemRefusedError.INVALID_INVITE: "邀請碼無效，請確認後再輸入。",
+    RedeemRefusedError.EXPIRED_INVITE: "這堂課已結束，邀請碼無法再使用。",
+    RedeemRefusedError.NICKNAME_REQUIRED: "請輸入暱稱。",
+    RedeemRefusedError.NICKNAME_TOO_LONG: "暱稱最多 64 個字。",
+    # On the Sign-in Page the nickname field is on the same page, so the notice points there.
+    RedeemRefusedError.OTHER_CLASS_INVITE: "這個邀請碼屬於其他班級。請在下方輸入暱稱，以那個班級的另一位學生加入。",
 }
 
 
-# On the Sign-in Page the nickname field is on the same page, so the notice points there.
-OTHER_CLASS_SIGN_IN_NOTICE = "這個邀請碼屬於其他班級。請在下方輸入暱稱，以那個班級的另一位學生加入。"
-
-
-def redeem_notice(exc: Exception) -> str:
-    message = str(exc)
-    return _REDEEM_NOTICES.get(message, message)
+def redeem_notice(exc: ValueError) -> str:
+    if isinstance(exc, RedeemRefusedError):
+        return _REDEEM_NOTICES.get(exc.code, str(exc))
+    return str(exc)
 
 
 @dataclass(frozen=True)
@@ -95,8 +94,6 @@ class SignInUseCase:
                 user_id, invite_code, own_class_only=router_sign_in.sign_in_method == SIGN_IN_NICKNAME
             )
         except ValueError as exc:
-            if str(exc) == OTHER_CLASS_INVITE_NOTICE:
-                raise ValueError(OTHER_CLASS_SIGN_IN_NOTICE) from None
             raise ValueError(redeem_notice(exc)) from None
         return Seat(user_id=user_id, class_session_id=int(result["session"]["id"]))
 

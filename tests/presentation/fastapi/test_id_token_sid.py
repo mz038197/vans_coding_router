@@ -100,7 +100,7 @@ class Router:
     def current_sid(self) -> int:
         context = self.repo.authenticate_router_sign_in(self.client.cookies.get(SIGN_IN_COOKIE) or "")
         assert context is not None
-        return context.session_id
+        return context.sign_in_id
 
     def authorize(self, client_id: str, redirect_uri: str, scope: str):
         params = {
@@ -205,7 +205,7 @@ def test_the_teacher_id_token_names_the_router_sign_in_that_continued(router):
     code = _query(confirmed.headers["location"])["code"]
     claims = _claims(router.token("club-booking-admin", BOOKING_CALLBACK, code)["id_token"])
 
-    assert claims["sid"] == sign_in.session_id
+    assert claims["sid"] == sign_in.sign_in_id
 
 
 def test_the_contract_examples_carry_an_integer_sid():

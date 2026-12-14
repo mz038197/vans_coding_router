@@ -52,7 +52,7 @@ def test_postgres_portal_session_roundtrip(postgres_repo):
     authenticated = postgres_repo.authenticate_router_sign_in(token)
 
     assert authenticated is not None
-    assert authenticated.session_id == issued.session_id
+    assert authenticated.sign_in_id == issued.sign_in_id
     assert postgres_repo.list_router_sign_ins(user["id"])[0]["browser_description"] == "Chrome on Linux"
 
 
@@ -88,7 +88,7 @@ def test_postgres_portal_session_from_before_the_two_hour_rule_stops_two_hours_a
     with postgres_repo._connect() as conn:
         conn.execute(
             "UPDATE portal_sessions SET absolute_expires_at = %s WHERE id = %s",
-            ((created_at + timedelta(days=7)).isoformat(), issued.session_id),
+            ((created_at + timedelta(days=7)).isoformat(), issued.sign_in_id),
         )
 
     assert postgres_repo.list_router_sign_ins(user["id"], now=now) == []
@@ -104,7 +104,7 @@ def test_postgres_listed_portal_session_from_before_the_two_hour_rule_shows_expi
     with postgres_repo._connect() as conn:
         conn.execute(
             "UPDATE portal_sessions SET absolute_expires_at = %s WHERE id = %s",
-            ("2026-01-08T12:00:00+00:00", issued.session_id),
+            ("2026-01-08T12:00:00+00:00", issued.sign_in_id),
         )
 
     listed = postgres_repo.list_router_sign_ins(user["id"], now=created_at + timedelta(minutes=30))
@@ -653,7 +653,7 @@ def test_postgres_portal_session_from_before_the_sign_in_method_becomes_a_google
 
     context = reopened.authenticate_router_sign_in(token)
     assert context is not None
-    assert context.session_id == issued.session_id
+    assert context.sign_in_id == issued.sign_in_id
     assert context.sign_in_method == "google"
 
 

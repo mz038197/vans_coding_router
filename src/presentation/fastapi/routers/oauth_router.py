@@ -192,7 +192,7 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
             if not session_id.isdecimal():
                 raise NoStudentStandingError("找不到這堂課的座位，請重新選擇或用其他邀請碼加入。")
             url = oauth.continue_as_student(
-                request, context.user_id, int(session_id), context.sign_in_method, context.session_id
+                request, context.user_id, int(session_id), context.sign_in_method, context.sign_in_id
             )
         except NoStudentStandingError as exc:
             return entry_page(http_request, request, error=str(exc), status_code=400)
@@ -213,7 +213,7 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
         if context is None:
             return to_sign_in(request)
         try:
-            url = oauth.authorize_teacher(request, context.user_id, context.session_id)
+            url = oauth.authorize_teacher(request, context.user_id, context.sign_in_id)
         except TeacherOnlyError:
             return to_sign_in(request)
         return _to_callback(url, status_code=303)
@@ -315,7 +315,7 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
             fresh is None
             or fresh.pending_id != pending.pending_id
             or context is None
-            or context.session_id != fresh.sign_in_id
+            or context.sign_in_id != fresh.sign_in_id
         ):
             return entry_page(http_request, request)
         try:

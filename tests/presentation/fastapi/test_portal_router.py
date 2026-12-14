@@ -876,12 +876,12 @@ def test_user_can_list_and_revoke_another_signed_in_device(tmp_path):
     listing = client.get("/auth/sessions")
     assert listing.status_code == 200
     assert {item["id"] for item in listing.json()["items"]} == {
-        current.session_id,
-        other.session_id,
+        current.sign_in_id,
+        other.sign_in_id,
     }
-    assert next(item for item in listing.json()["items"] if item["current"])["id"] == current.session_id
+    assert next(item for item in listing.json()["items"] if item["current"])["id"] == current.sign_in_id
 
-    revoked = client.delete(f"/auth/sessions/{other.session_id}")
+    revoked = client.delete(f"/auth/sessions/{other.sign_in_id}")
     assert revoked.status_code == 200
     assert repo.authenticate_router_sign_in(other_token) is None
     assert repo.authenticate_router_sign_in(current_token) is not None
@@ -903,7 +903,7 @@ def test_user_can_revoke_every_other_signed_in_device(tmp_path):
     assert response.json() == {"revoked": 2}
     assert repo.authenticate_router_sign_in(current_token) is not None
     assert all(repo.authenticate_router_sign_in(token) is None for token in other_tokens)
-    assert [item["id"] for item in repo.list_router_sign_ins(user["id"])] == [current.session_id]
+    assert [item["id"] for item in repo.list_router_sign_ins(user["id"])] == [current.sign_in_id]
 
 
 def test_admin_endpoint_rejects_forged_legacy_admin_cookie(tmp_path):

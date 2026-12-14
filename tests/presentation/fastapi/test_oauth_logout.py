@@ -65,7 +65,7 @@ class Router:
         teacher = self.repo.upsert_google_user("lin@school.edu", "林老師")
         token, sign_in = self.repo.create_router_sign_in(teacher["id"], "Test browser")
         self.client.cookies.set(COOKIE, token)
-        return teacher, sign_in.session_id
+        return teacher, sign_in.sign_in_id
 
     def teacher_classes(self, user_id: int, sid: int) -> dict:
         return self.client.post(
@@ -132,7 +132,7 @@ def test_logout_ends_only_this_browsers_router_sign_in(router):
     router.client.get("/oauth/logout", params=LOGOUT_PARAMS)
 
     assert router.teacher_classes(teacher["id"], sid)["reason"] == "signed_out"
-    assert router.teacher_classes(teacher["id"], other.session_id)["accepted"] is True
+    assert router.teacher_classes(teacher["id"], other.sign_in_id)["accepted"] is True
 
 
 def test_discovery_lists_the_logout_endpoint_as_end_session_endpoint(router):

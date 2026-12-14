@@ -35,7 +35,7 @@ def test_portal_session_authenticates_with_server_issued_opaque_token(tmp_path):
 
     authenticated = repo.authenticate_router_sign_in(token)
     assert authenticated is not None
-    assert authenticated.session_id == issued.session_id
+    assert authenticated.sign_in_id == issued.sign_in_id
     assert authenticated.user_id == user["id"]
     assert authenticated.browser_description == "Chrome on Windows"
     assert repo.authenticate_router_sign_in(str(user["id"])) is None
@@ -54,10 +54,10 @@ def test_user_can_list_and_revoke_one_portal_session(tmp_path):
     second_token, second = repo.create_router_sign_in(user["id"], "Safari on macOS")
 
     sessions = repo.list_router_sign_ins(user["id"])
-    assert {item["id"] for item in sessions} == {first.session_id, second.session_id}
+    assert {item["id"] for item in sessions} == {first.sign_in_id, second.sign_in_id}
     assert all("token" not in item and "token_hash" not in item for item in sessions)
 
-    assert repo.revoke_router_sign_in(user["id"], first.session_id, "user_logout")
+    assert repo.revoke_router_sign_in(user["id"], first.sign_in_id, "user_logout")
     assert repo.authenticate_router_sign_in(first_token) is None
     assert repo.authenticate_router_sign_in(second_token) is not None
 
@@ -129,7 +129,7 @@ def test_portal_session_from_before_the_two_hour_rule_stops_two_hours_after_crea
     with repo._connect() as conn:
         conn.execute(
             "UPDATE portal_sessions SET absolute_expires_at = ? WHERE id = ?",
-            ((created_at + timedelta(days=7)).isoformat(), issued.session_id),
+            ((created_at + timedelta(days=7)).isoformat(), issued.sign_in_id),
         )
 
     assert repo.list_router_sign_ins(user["id"], now=now) == []
@@ -145,7 +145,7 @@ def test_listed_portal_session_from_before_the_two_hour_rule_shows_expiry_two_ho
     with repo._connect() as conn:
         conn.execute(
             "UPDATE portal_sessions SET absolute_expires_at = ? WHERE id = ?",
-            ("2026-01-08T12:00:00+00:00", issued.session_id),
+            ("2026-01-08T12:00:00+00:00", issued.sign_in_id),
         )
 
     listed = repo.list_router_sign_ins(user["id"], now=created_at + timedelta(minutes=30))
@@ -219,7 +219,7 @@ def test_portal_session_events_exclude_secrets_and_old_sessions_are_purged(tmp_p
     token, session = repo.create_router_sign_in(user["id"], "Safari", now=start)
     repo.revoke_router_sign_in(
         user["id"],
-        session.session_id,
+        session.sign_in_id,
         "user_logout",
         now=start + timedelta(hours=1),
     )
@@ -1152,7 +1152,7 @@ def test_a_portal_session_from_before_the_sign_in_method_becomes_a_google_router
 
     context = reopened.authenticate_router_sign_in(token)
     assert context is not None
-    assert context.session_id == issued.session_id
+    assert context.sign_in_id == issued.sign_in_id
     assert context.sign_in_method == "google"
 
 

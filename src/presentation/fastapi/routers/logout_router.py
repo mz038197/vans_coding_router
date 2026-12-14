@@ -16,26 +16,24 @@ from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 
 from src.application.use_cases.portal_use_case import PortalUseCase
+from src.infrastructure.auth.google_oauth import GOOGLE_LOGOUT_URL
 from src.infrastructure.config import RouterSettings
-from src.presentation.fastapi.cookie_security import serves_https
-from src.presentation.fastapi.router_sign_in_cookie import router_sign_in_cookie_name
-from src.presentation.fastapi.routers.portal_router import GOOGLE_LOGOUT_URL
+from src.presentation.fastapi.router_sign_in_cookie import current_token, forget_router_sign_in_cookie
 
 LOGOUT_PATH = "/oauth/logout"
 
 
 def create_logout_router(portal: PortalUseCase, settings: RouterSettings) -> APIRouter:
     router = APIRouter(tags=["OAuth"])
-    cookie_name = router_sign_in_cookie_name(settings.public_url)
-    secure_cookie = serves_https(settings.public_url.rstrip("/"))
+    public_url = settings.public_url
 
     @router.get(LOGOUT_PATH)
     async def logout(request: Request) -> RedirectResponse:
-        token = request.cookies.get(cookie_name, "")
+        token = current_token(request, public_url)
         if token:
             portal.revoke_current_router_sign_in(token)
         response = RedirectResponse(GOOGLE_LOGOUT_URL, status_code=303, headers={"Cache-Control": "no-store"})
-        response.delete_cookie(cookie_name, path="/", secure=secure_cookie, httponly=True, samesite="lax")
+        forget_router_sign_in_cookie(response, public_url)
         return response
 
     return router

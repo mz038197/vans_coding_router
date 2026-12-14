@@ -6,7 +6,13 @@ from typing import Any
 from src.application.use_cases.standing import Standings
 from src.domain.entities.agent_action_audit import AgentActionAudit
 from src.domain.entities.auth import SIGN_IN_GOOGLE, RouterSignInContext
-from src.domain.errors import ApiKeyExpiredError, ApiKeyNotStartedError, MissingTargetError, QuarantineReleaseCooldownError
+from src.domain.errors import (
+    ApiKeyExpiredError,
+    ApiKeyNotStartedError,
+    MissingTargetError,
+    QuarantineReleaseCooldownError,
+    RedeemRefusedError,
+)
 from src.domain.ports.router_repository import RouterRepositoryPort
 from src.domain.log_resource_type import endpoints_of_resource_type
 from src.application.upstream_model_catalog import (
@@ -119,7 +125,7 @@ class PortalUseCase:
         """
         current = self.repo.authenticate_router_sign_in(current_token or "", refresh_activity=False)
         if current is not None and current.user_id != user_id:
-            self.repo.revoke_router_sign_in(current.user_id, current.session_id, "switch_user")
+            self.repo.revoke_router_sign_in(current.user_id, current.sign_in_id, "switch_user")
         return self.repo.create_router_sign_in(user_id, browser_description, sign_in_method=sign_in_method)
 
     def revoke_current_router_sign_in(self, token: str, reason: str = "user_logout") -> bool:
@@ -129,7 +135,7 @@ class PortalUseCase:
             return False
         return self.repo.revoke_router_sign_in(
             context.user_id,
-            context.session_id,
+            context.sign_in_id,
             reason,
         )
 
@@ -626,9 +632,9 @@ class PortalUseCase:
     def redeem_with_nickname(self, invite_code: str, nickname: str) -> dict[str, Any]:
         cleaned = (nickname or "").strip()
         if not cleaned:
-            raise ValueError("classroom nickname is required")
+            raise RedeemRefusedError(RedeemRefusedError.NICKNAME_REQUIRED, "classroom nickname is required")
         if len(cleaned) > _NICKNAME_MAX_LEN:
-            raise ValueError("classroom nickname is too long")
+            raise RedeemRefusedError(RedeemRefusedError.NICKNAME_TOO_LONG, "classroom nickname is too long")
         return _student_redemption(self.repo.redeem_invite_with_nickname(invite_code, cleaned))
 
     def router_model_template(self, user_id: int) -> list[dict[str, Any]]:
