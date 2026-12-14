@@ -15,6 +15,9 @@ The `id_token` of an `openid student` or `openid student key` answer. See `stude
 - `name`: the Display Name at sign-in, for display only.
 - `class_id`, `class_name`, `class_session_id`, `session_name`: the Class and the Class Session.
 - `login_method`: `nickname` or `google`, the way the student joined the Class Session.
+- `sid`: the id of the Router Sign-in that made the token, as an integer (ADR 0114). Keep it in the
+  website's signed cookie and send it with the Student Check. A refreshed token of `openid student
+  key` keeps the same `sid`. A program may ignore it.
 - `nonce`: the `nonce` of the authorization request.
 
 The token has no email, no Google subject, no Invite Code and no key.
@@ -28,6 +31,8 @@ The `id_token` of an `openid teacher` answer. See `teacher-claims.json`.
   integer `user_id` of Teacher Classes.
 - `name`: the Display Name at sign-in, for display only.
 - `exp`: 5 minutes after `iat`. A Partner Service reads the token once, at sign-in.
+- `sid`: the id of the Router Sign-in that made the token, as an integer (ADR 0114). Keep it in the
+  website's signed cookie and send it with Teacher Classes.
 
 The token has no email, no Google subject, no role and no key.
 
@@ -79,5 +84,7 @@ Refuse the sign-in when one of these checks fails:
 
 ### After the sign-in
 
-Do not keep the ID token. Keep only the identity in the Partner Service's own signed cookie, and ask
-the Student Check or Teacher Classes whether the identity still holds (ADR 0109).
+Do not keep the ID token. Keep only the identity and `sid` in the Partner Service's own signed
+cookie, and ask the Student Check or Teacher Classes, with `sid`, whether the identity still holds
+(ADR 0109, ADR 0114). On the refusal `signed_out`, clear the cookie. A cookie with no `sid` counts as
+signed out.

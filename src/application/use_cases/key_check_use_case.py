@@ -5,6 +5,11 @@ verdict on the router and on every Partner Service.
 
 Teacher Classes (ADR 0094) is the same Partner Service's question about one user id:
 which Classes that user may manage, answered as the Personal API Key answer names them.
+
+The Student Check and Teacher Classes also take `sid`, the id of the Router Sign-in that
+made the ID token (ADR 0114). When that Router Sign-in has ended, or belongs to another
+user, the answer is the refusal `signed_out`. For the switch, a request with no `sid`
+gets the answer as before.
 """
 
 from __future__ import annotations
@@ -45,6 +50,15 @@ NOT_A_TEACHER_REFUSAL: dict[str, Any] = {
     "accepted": False,
     "reason": "not_a_teacher",
     "message": "此帳號不是教師或管理員",
+}
+
+
+# A Student Check or Teacher Classes refusal: the Router Sign-in that `sid` names has
+# ended, or it belongs to another user (ADR 0114).
+SIGNED_OUT_REFUSAL: dict[str, Any] = {
+    "accepted": False,
+    "reason": "signed_out",
+    "message": "已登出，請重新登入",
 }
 
 
@@ -135,12 +149,15 @@ class KeyCheckUseCase:
             return self._personal_answer(context)
         return _classroom_answer(context)
 
-    def student_check(self, student_id: int, class_session_id: int) -> dict[str, Any]:
+    def student_check(self, student_id: int, class_session_id: int, sid: int | None = None) -> dict[str, Any]:
         """Whether one student is still a student of one sitting (ADR 0109).
 
         The verdict is the Key Check verdict for that student's Classroom API Key. The
-        check does not record a use of the key: the student did not call with it.
+        check does not record a use of the key: the student did not call with it. With
+        ``sid``, the Router Sign-in must also hold for that student (ADR 0114).
         """
+        if sid is not None and not self._router_sign_in_holds(student_id, sid):
+            return dict(SIGNED_OUT_REFUSAL)
         context, failure = check_students_classroom_key(
             self.api_key_repo, student_id, class_session_id, now=self.clock(), record_use=False
         )
@@ -148,11 +165,14 @@ class KeyCheckUseCase:
             return _refusal(failure)
         return _classroom_answer(context)
 
-    def teacher_classes(self, user_id: int) -> dict[str, Any]:
+    def teacher_classes(self, user_id: int, sid: int | None = None) -> dict[str, Any]:
         """The Classes an active teacher or admin may manage (ADR 0094).
 
-        Standing comes from the role table only, as for `is_admin` (ADR 0078).
+        Standing comes from the role table only, as for `is_admin` (ADR 0078). With ``sid``,
+        the Router Sign-in must also hold for that user (ADR 0114).
         """
+        if sid is not None and not self._router_sign_in_holds(user_id, sid):
+            return dict(SIGNED_OUT_REFUSAL)
         user = self.api_key_repo.get_user(user_id)
         if user is None or user.get("status") != "active":
             return dict(NOT_A_TEACHER_REFUSAL)
@@ -184,6 +204,16 @@ class KeyCheckUseCase:
             "class_session_id": class_session_id,
             "class_id": int(klass["id"]),
         }
+
+    def _router_sign_in_holds(self, user_id: int, sid: int) -> bool:
+        """The Router Sign-in ``sid`` belongs to ``user_id`` and has not ended (ADR 0114).
+
+        The list holds only the user's Router Sign-ins that are not revoked and not past the
+        two-hour limit. A sign-out, a revoke, a switch to another user, a role change and a
+        suspension all revoke the row.
+        """
+        live = self.api_key_repo.list_router_sign_ins(user_id, now=self.clock())
+        return any(int(row["id"]) == sid for row in live)
 
     def _classes_in_progress(self, user_id: int, is_admin: bool) -> list[dict[str, Any]]:
         # Only Classes in progress (ADR 0101, ADR 0103). An admin gets every such Class;

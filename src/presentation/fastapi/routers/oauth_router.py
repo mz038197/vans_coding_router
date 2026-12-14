@@ -191,7 +191,9 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
         try:
             if not session_id.isdecimal():
                 raise NoStudentStandingError("找不到這堂課的座位，請重新選擇或用其他邀請碼加入。")
-            url = oauth.continue_as_student(request, context.user_id, int(session_id), context.sign_in_method)
+            url = oauth.continue_as_student(
+                request, context.user_id, int(session_id), context.sign_in_method, context.session_id
+            )
         except NoStudentStandingError as exc:
             return entry_page(http_request, request, error=str(exc), status_code=400)
         return _to_callback(url, status_code=303)
@@ -207,11 +209,11 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
 
     def continue_as_teacher(http_request: Request, request: AuthorizationRequest) -> Response:
         """"以 王老師 繼續" for ``openid teacher``: the identity comes only from the Router Sign-in (ADR 0108)."""
-        user_id = current_user_id(http_request)
-        if user_id is None:
+        context = current_router_sign_in(http_request)
+        if context is None:
             return to_sign_in(request)
         try:
-            url = oauth.authorize_teacher(request, user_id)
+            url = oauth.authorize_teacher(request, context.user_id, context.session_id)
         except TeacherOnlyError:
             return to_sign_in(request)
         return _to_callback(url, status_code=303)

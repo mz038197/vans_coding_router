@@ -1114,7 +1114,7 @@ STUDENT_REDIRECT = "http://127.0.0.1:53111/oauth/callback"
 STUDENT_PARAMS = {"client_id": "vanspod", "redirect_uri": STUDENT_REDIRECT, "scope": "openid student key"}
 STUDENT_CLAIMS = {
     "iss", "aud", "sub", "iat", "exp", "name",
-    "class_id", "class_name", "class_session_id", "session_name", "login_method",
+    "class_id", "class_name", "class_session_id", "session_name", "login_method", "sid",
 }
 
 
@@ -2069,6 +2069,18 @@ def test_openid_student_key_continue_names_the_join_method(h):
     assert claims["login_method"] == "nickname"
     assert claims["name"] == "Ada"
     assert claims["class_session_id"] == session["id"]
+
+
+def test_continue_gives_an_id_token_that_names_the_current_router_sign_in(h):
+    _, _, session = h.live_session()
+    _nickname_code(h, session["invite_code"], "Ada")
+    sign_in_id = h.repo.authenticate_router_sign_in(h.client.cookies.get("vcr_portal_session")).session_id
+
+    code = _query(_continue(h, session["id"], **STUDENT_PARAMS).headers["location"])["code"]
+    body = _student_token(h, code).json()
+
+    claims = _verify_rs256(body["id_token"], h.client.get("/oauth/jwks").json())
+    assert claims["sid"] == sign_in_id
 
 
 def test_two_sittings_show_two_buttons_and_each_gives_its_own_key(h):
