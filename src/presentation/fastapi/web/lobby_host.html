@@ -115,8 +115,9 @@
     }
 
     async function logout() {
-      await api('/auth/logout', { method: 'POST' });
-      location.href = '/portal';
+      const result = await api('/auth/logout', { method: 'POST' });
+      // ADR 0111: also sign the browser out of Google when the router says so.
+      location.href = (result && result.google_logout_url) || '/portal';
     }
 
     function statusLabel(room) {
