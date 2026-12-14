@@ -15,7 +15,8 @@ permissions:
 
 concurrency:
   group: tests-${{ github.ref }}
-  cancel-in-progress: true
+  # Cancel an older run only on a pull request. Each push to master keeps its own run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   pytest:
@@ -45,6 +46,11 @@ jobs:
         with:
           enable-cache: true
 
+      # The browser contract tests need Node.js. Without it, pytest skips them.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
       - name: Install Python and dependencies
         run: uv sync --frozen
 
@@ -53,10 +59,11 @@ jobs:
         shell: bash
         run: uv run pytest -q -rs | tee pytest-output.txt
 
-      - name: Check that no Postgres test was skipped
+      # CI has Postgres and Node.js, so every test must run. A skipped test is not a pass.
+      - name: Check that no test was skipped
         shell: bash
         run: |
-          if grep -E "^SKIPPED .*test_postgres_router_repository\.py" pytest-output.txt; then
-            echo "A Postgres test was skipped. Every Postgres test must run in CI."
+          if grep -E "^SKIPPED " pytest-output.txt; then
+            echo "pytest skipped the tests above. Every test must run in CI."
             exit 1
           fi
