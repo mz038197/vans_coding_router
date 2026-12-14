@@ -250,6 +250,8 @@ Agent Builder 的設定：Authorization URL `https://ai.vanscoding.com/oauth/aut
 powershell -ExecutionPolicy Bypass -File scripts\deploy-fly.ps1
 ```
 
+這個本機指令不等 `Tests`，直接部署。要先確認測試通過，請用下面 GitHub Actions 的手動部署。
+
 ### 自動（已設定）
 
 `git push origin master` → GitHub Actions `Tests` 通過 → [`.github/workflows/fly-deploy.yml`](../.github/workflows/fly-deploy.yml) → `flyctl deploy`。

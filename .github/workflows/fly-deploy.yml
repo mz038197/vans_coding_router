@@ -31,6 +31,7 @@ jobs:
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     concurrency: deploy-group
     env:
       DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
@@ -39,6 +40,8 @@ jobs:
         with:
           ref: ${{ env.DEPLOY_SHA }}
 
+      # The job condition already checks the automatic path. This step is the
+      # gate for a manual run, and it is one more check for the automatic path.
       - name: Check that Tests passed on this commit
         shell: bash
         env:
@@ -46,7 +49,7 @@ jobs:
         run: |
           passed=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/tests.yml/runs?head_sha=${DEPLOY_SHA}&event=push&status=success" --jq '.total_count')
           if [ "$passed" -eq 0 ]; then
-            echo "::error::No successful Tests run on a push of ${DEPLOY_SHA}. Nothing deploys."
+            echo "::error::No successful Tests run on a push of ${DEPLOY_SHA}. Nothing deploys. If Tests is still in progress, wait for it to pass, then run this workflow again."
             exit 1
           fi
           echo "Tests passed on ${DEPLOY_SHA}."
@@ -65,9 +68,12 @@ jobs:
             echo "deploy=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Install flyctl
         if: steps.tip.outputs.deploy == 'true'
-      - if: steps.tip.outputs.deploy == 'true'
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Deploy to Fly
+        if: steps.tip.outputs.deploy == 'true'
         run: flyctl deploy --remote-only --app vans-coding-router
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
