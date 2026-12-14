@@ -252,7 +252,11 @@ powershell -ExecutionPolicy Bypass -File scripts\deploy-fly.ps1
 
 ### 自動（已設定）
 
-`git push origin master` → GitHub Actions [`.github/workflows/fly-deploy.yml`](../.github/workflows/fly-deploy.yml) → `flyctl deploy`。
+`git push origin master` → GitHub Actions `Tests` 通過 → [`.github/workflows/fly-deploy.yml`](../.github/workflows/fly-deploy.yml) → `flyctl deploy`。
+
+部署只在同一個 commit 的 `Tests` 通過後才跑。測試失敗就不部署。master 已經有更新的 commit 時，舊 commit 不部署。
+
+也可以在 GitHub 的 **Actions → Fly Deploy → Run workflow** 選 `master` 手動部署。手動部署也要先有這個 commit 的 `Tests` 通過紀錄。
 
 一次性設定 deploy token：
 

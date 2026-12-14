@@ -1,18 +1,73 @@
 name: Fly Deploy
 
+# Deploys master to Fly only after the Tests workflow passed on the same commit.
+# - Automatic: starts when a Tests run on a push to master completes. It deploys
+#   only when that run succeeded.
+# - Manual: run this workflow from the Actions tab on master. It deploys the
+#   master commit only when a Tests run on a push of that commit succeeded.
+
 on:
-  push:
+  workflow_run:
+    workflows:
+      - Tests
+    types:
+      - completed
     branches:
       - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
 
 jobs:
   deploy:
     name: Deploy app
+    # A pull request from a fork can use a branch named master, so the
+    # automatic path accepts only a push run in this repository.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master') ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     concurrency: deploy-group
+    env:
+      DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.DEPLOY_SHA }}
+
+      - name: Check that Tests passed on this commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/tests.yml/runs?head_sha=${DEPLOY_SHA}&event=push&status=success" --jq '.total_count')
+          if [ "$passed" -eq 0 ]; then
+            echo "::error::No successful Tests run on a push of ${DEPLOY_SHA}. Nothing deploys."
+            exit 1
+          fi
+          echo "Tests passed on ${DEPLOY_SHA}."
+
+      # Two pushes can finish their Tests runs in the other order. Deploy only
+      # the commit at the tip of master, so an older commit never replaces a newer one.
+      - name: Check that this commit is still the tip of master
+        id: tip
+        shell: bash
+        run: |
+          tip=$(git ls-remote origin refs/heads/master | cut -f1)
+          if [ "$tip" != "$DEPLOY_SHA" ]; then
+            echo "::notice::master is now at ${tip}. This run does not deploy the older commit ${DEPLOY_SHA}."
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: superfly/flyctl-actions/setup-flyctl@master
-      - run: flyctl deploy --remote-only --app vans-coding-router
+        if: steps.tip.outputs.deploy == 'true'
+      - if: steps.tip.outputs.deploy == 'true'
+        run: flyctl deploy --remote-only --app vans-coding-router
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
