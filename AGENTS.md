@@ -27,7 +27,7 @@ Run the tests through `uv`. Do not run them with a bare `python` or `pytest` com
 - Run the Postgres tests: set `TEST_DATABASE_URL` to a test database, then run `uv run pytest -q tests/infrastructure/test_postgres_router_repository.py`. Without `TEST_DATABASE_URL`, pytest skips these tests.
 - The browser contract tests in `tests/presentation/web/` need Node.js. Without Node.js, pytest skips them.
 
-The `Tests` workflow (`.github/workflows/tests.yml`) runs `uv run pytest -q -rs` on each pull request and on each push to master. It starts a Postgres service and installs Node.js. It fails when pytest skips a test. It uses no secrets.
+The `Tests` workflow (`.github/workflows/tests.yml`) runs `uv run pytest -q -rs` on each pull request and on each push to master. It starts a Postgres service and installs Node.js. It fails when pytest skips a test. It uses no secrets. The `Fly Deploy` workflow (`.github/workflows/fly-deploy.yml`) starts only after `Tests` passes on a push to master. When `Tests` fails, nothing deploys.
 
 ## Cursor Cloud specific instructions
 
@@ -59,6 +59,6 @@ Schema migrations run on every start and are not version-tracked. Keep them few:
 - Put a one-line comment on each migration naming its source (commit or ADR) and when it can be deleted.
 - A migration can be deleted once production and the owner's local SQLite database have both run it. Move its result into `CREATE TABLE` for SQLite and Postgres, then delete it.
 - When you change database code, delete every migration that meets that condition.
-- A push to master deploys to production and runs the migrations there. Tell the owner about a schema change before you push it.
+- A push to master deploys to production after the `Tests` workflow passes on that commit, and runs the migrations there. Tell the owner about a schema change before you push it.
 
 Portal login, classes, and class sessions do not need upstream API keys. Forwarding chat, image, or speech calls needs `OLLAMA_CLOUD_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY`, and/or `ANTHROPIC_API_KEY`.
