@@ -2705,15 +2705,35 @@ def test_registration_refuses_any_other_scope(h, scope):
     _assert_invalid_client_metadata(_register(h, scope=scope))
 
 
-def test_registered_client_without_scope_gets_student_key(h):
+@pytest.mark.parametrize("scope", [None, ""], ids=["no scope", "empty scope"])
+def test_registered_client_without_scope_gets_student_key(h, scope):
     _, _, session = h.live_session()
     client_id = _registered_client_id(h)
 
-    code = _nickname_code(h, session["invite_code"], "Ada", **_registered_params(client_id, scope=None))
+    code = _nickname_code(h, session["invite_code"], "Ada", **_registered_params(client_id, scope=scope))
     body = _token(h, code, redirect_uri=VSCODE_LOOPBACK, auth=None, client_id=client_id).json()
 
     assert body["scope"] == "student key"
     assert body["access_token"].startswith("vcr_sk_")
+
+
+@pytest.mark.parametrize(
+    ("client_id", "redirect_uri"),
+    [("road-test", ROAD_TEST_CALLBACK), ("agent-builder", AGENT_CALLBACK)],
+    ids=["road-test", "agent-builder"],
+)
+@pytest.mark.parametrize("scope", [None, ""], ids=["no scope", "empty scope"])
+def test_configured_client_without_scope_is_invalid_scope(h, client_id, redirect_uri, scope):
+    # The router does not fill in a scope for a Configured Client (ADR 0109).
+    params = _authorize_params(client_id=client_id, redirect_uri=redirect_uri, scope=scope)
+
+    response = h.client.get("/oauth/authorize", params=params)
+
+    assert response.status_code == 302, response.text
+    query = _query(response.headers["location"])
+    assert query["error"] == "invalid_scope"
+    assert query["error_description"] == "scope is required for this client"
+    assert query["state"] == "xyz-state"
 
 
 @pytest.mark.parametrize("scope", ["openid student", "openid student key", "openid teacher"])
