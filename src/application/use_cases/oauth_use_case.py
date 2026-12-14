@@ -28,7 +28,9 @@ name gets `invalid_grant`.
 
 The authorization code is a signed, 60-second, single-use grant bound to the client,
 the redirect URI, the PKCE challenge and the scope. It names the student and the
-sitting by integer id; it never carries a key. Single use is recorded in the
+sitting by integer id; it never carries a key. It also names the Router Sign-in that
+was current when the code was issued; every ID token carries that id as `sid`, and a
+refresh token keeps it (ADR 0114). Single use is recorded in the
 `extension_handoff_nonces` table (named for the removed Sign-in Handoff), so it holds
 across machines.
 
@@ -355,6 +357,7 @@ class OAuthUseCase:
                 "class_session_id",
                 "session_name",
                 "login_method",
+                "sid",
             ],
             "authorization_response_iss_parameter_supported": True,
         }
@@ -448,21 +451,29 @@ class OAuthUseCase:
 
     # Authorization Page outcomes
 
-    def continue_with_classroom_sign_in(self, request: AuthorizationRequest, sign_in: ClassroomSignIn) -> str:
+    def continue_with_classroom_sign_in(
+        self, request: AuthorizationRequest, sign_in: ClassroomSignIn, sign_in_id: int | None = None
+    ) -> str:
         """The code redirect for a Classroom Sign-in: the same key, no new seat (ADR 0108).
 
         The caller takes ``sign_in`` only from ``sign_ins.review`` or from a fresh sign-in, never from a form.
+        ``sign_in_id`` is the browser's current Router Sign-in, if any; the ID token names it as ``sid``.
         """
         if not request.is_student:
             raise ValueError("這個登入只接受 Google 帳號。")
-        return self._code_redirect(request, sign_in.user_id, sign_in.session_id, sign_in.login_method)
+        return self._code_redirect(
+            request, sign_in.user_id, sign_in.session_id, sign_in.login_method, sign_in_id=sign_in_id
+        )
 
-    def authorize_teacher(self, request: AuthorizationRequest, user_id: int) -> str:
-        """The code redirect for ``openid teacher``. A user with no teacher or admin Standing raises TeacherOnlyError."""
+    def authorize_teacher(self, request: AuthorizationRequest, user_id: int, sign_in_id: int | None = None) -> str:
+        """The code redirect for ``openid teacher``. A user with no teacher or admin Standing raises TeacherOnlyError.
+
+        ``sign_in_id`` is the browser's current Router Sign-in; the ID token names it as ``sid`` (ADR 0114).
+        """
         user = self.repo.get_user(user_id)
         if user is None or not _may_teach(user):
             raise TeacherOnlyError(str((user or {}).get("name") or ""))
-        return self._code_redirect(request, user_id, None, None)
+        return self._code_redirect(request, user_id, None, None, sign_in_id=sign_in_id)
 
     def finish_fresh_sign_in(
         self, request: AuthorizationRequest, user_id: int, fresh: FreshSignIn
@@ -474,13 +485,15 @@ class OAuthUseCase:
         that the Sign-in Page took. A teacher request needs a teacher or admin Standing.
         """
         if not request.is_student:
-            return AuthorizationOutcome(url=self.authorize_teacher(request, user_id))
+            return AuthorizationOutcome(url=self.authorize_teacher(request, user_id, fresh.sign_in_id))
         if fresh.class_session_id is None or fresh.login_method is None:
             raise ValueError("請先輸入邀請碼。")
         sign_in = ClassroomSignIn(
             user_id=int(user_id), session_id=fresh.class_session_id, login_method=fresh.login_method
         )
-        return AuthorizationOutcome(url=self.continue_with_classroom_sign_in(request, sign_in), sign_in=sign_in)
+        return AuthorizationOutcome(
+            url=self.continue_with_classroom_sign_in(request, sign_in, fresh.sign_in_id), sign_in=sign_in
+        )
 
     def teacher_name(self, user_id: int) -> str | None:
         """The Display Name of a user who may sign in with ``openid teacher``, else None (ADR 0108).
@@ -498,7 +511,10 @@ class OAuthUseCase:
         user_id: int,
         session_id: int | None,
         login_method: LoginMethod | None,
+        *,
+        sign_in_id: int | None,
     ) -> str:
+        """The code redirect. The code names ``sign_in_id``, the Router Sign-in current at issue (ADR 0114)."""
         expires = self.clock() + AUTHORIZATION_CODE_TTL
         grant = {
             "n": secrets.token_urlsafe(18),
@@ -514,6 +530,8 @@ class OAuthUseCase:
             grant["o"] = request.nonce
         if login_method is not None:
             grant["m"] = login_method
+        if sign_in_id is not None:
+            grant["i"] = int(sign_in_id)
         params = {"code": self._seal(self._code_key, grant)}
         if request.state is not None:
             params["state"] = request.state
@@ -608,7 +626,7 @@ class OAuthUseCase:
             return self._classroom_token(client, grant, nonce)
         if shape.joins_as_student:
             return self._student_identity_token(client, grant, nonce)
-        return self._teacher_token(client, int(grant["u"]), nonce)
+        return self._teacher_token(client, int(grant["u"]), nonce, _sid(grant))
 
     def _refresh_classroom_token(self, client: OAuthClientSettings, form: Mapping[str, str]) -> dict[str, Any]:
         refresh_token = form.get("refresh_token") or ""
@@ -641,6 +659,10 @@ class OAuthUseCase:
         }
         if login_method is not None:
             refresh_grant["m"] = login_method
+        sid = _sid(grant)
+        if sid is not None:
+            # A refreshed Student ID Token keeps the sid of the sign-in (ADR 0114).
+            refresh_grant["i"] = sid
         body: dict[str, Any] = {
             "access_token": self.repo.classroom_api_key(seat.user_id, seat.session_id),
             "token_type": "Bearer",
@@ -649,7 +671,7 @@ class OAuthUseCase:
             "refresh_token": self._seal(self._refresh_key, refresh_grant),
         }
         if login_method is not None:
-            body["id_token"] = self._student_id_token(client, seat, login_method, nonce)
+            body["id_token"] = self._student_id_token(client, seat, login_method, nonce, sid)
         return body
 
     def _student_identity_token(
@@ -661,7 +683,7 @@ class OAuthUseCase:
         # The key stays in the router, so this is not a use of it, as for the Student Check.
         seat = self._student_sitting(grant, record_use=False)
         return {
-            "id_token": self._student_id_token(client, seat, login_method, nonce),
+            "id_token": self._student_id_token(client, seat, login_method, nonce, _sid(grant)),
             "token_type": "Bearer",
             "expires_in": seat.expires_in,
             "scope": shape.scope,
@@ -697,8 +719,12 @@ class OAuthUseCase:
         seat: _StudentSitting,
         login_method: LoginMethod,
         nonce: str | None,
+        sid: int | None,
     ) -> str:
-        """The Student ID Token: display facts only, never an email, a Google subject, an Invite Code or a key."""
+        """The Student ID Token: display facts only, never an email, a Google subject, an Invite Code or a key.
+
+        ``sid`` names the Router Sign-in that made the token (ADR 0114).
+        """
         user = self.repo.get_user(seat.user_id) or {}
         klass = self.repo.get_class(seat.class_id) or {}
         claims: dict[str, Any] = {
@@ -716,9 +742,13 @@ class OAuthUseCase:
         }
         if nonce is not None:
             claims["nonce"] = nonce
+        if sid is not None:
+            claims["sid"] = sid
         return self.signing_key.sign_jwt(claims)
 
-    def _teacher_token(self, client: OAuthClientSettings, user_id: int, nonce: str | None) -> dict[str, Any]:
+    def _teacher_token(
+        self, client: OAuthClientSettings, user_id: int, nonce: str | None, sid: int | None
+    ) -> dict[str, Any]:
         user = self.repo.get_user(user_id)
         if user is None or not _may_teach(user):
             raise TokenRequestError("invalid_grant", "the user may no longer sign in as a teacher")
@@ -733,6 +763,8 @@ class OAuthUseCase:
         }
         if nonce is not None:
             claims["nonce"] = nonce
+        if sid is not None:
+            claims["sid"] = sid
         return {
             "id_token": self.signing_key.sign_jwt(claims),
             "token_type": "Bearer",
@@ -804,6 +836,12 @@ def _login_method(grant: Mapping[str, Any]) -> LoginMethod:
     if grant.get("m") not in LOGIN_METHODS:
         raise TokenRequestError("invalid_grant", "the grant names no login method")
     return grant["m"]
+
+
+def _sid(grant: Mapping[str, Any]) -> int | None:
+    """The Router Sign-in id that a code or a refresh grant names, if any (ADR 0114)."""
+    value = grant.get("i")
+    return value if _is_int(value) else None
 
 
 def _is_int(value: Any) -> bool:

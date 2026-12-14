@@ -1114,7 +1114,7 @@ STUDENT_REDIRECT = "http://127.0.0.1:53111/oauth/callback"
 STUDENT_PARAMS = {"client_id": "vanspod", "redirect_uri": STUDENT_REDIRECT, "scope": "openid student key"}
 STUDENT_CLAIMS = {
     "iss", "aud", "sub", "iat", "exp", "name",
-    "class_id", "class_name", "class_session_id", "session_name", "login_method",
+    "class_id", "class_name", "class_session_id", "session_name", "login_method", "sid",
 }
 
 
