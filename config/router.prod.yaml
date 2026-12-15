@@ -72,7 +72,7 @@ routing:
 web_search:
   api_key_env: "TAVILY_API_KEY"
 
-# OAuth Clients (ADR 0094). Uncomment only after VCR_OAUTH_SIGNING_KEY is set as a Fly secret:
+# OAuth Clients (ADR 0094). This block needs VCR_OAUTH_SIGNING_KEY as a Fly secret:
 # with a client registered and no signing key, production refuses to start.
 # See guide/DEPLOYMENT.md (OAuth authorization server).
 oauth:
