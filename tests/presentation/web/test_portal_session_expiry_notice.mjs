@@ -42,7 +42,7 @@ const at = (iso) => new Date(iso).getTime();
 // ---- The notice 5 minutes before the end ----
 
 function notice(now) {
-  const { portalSessionNotice } = load(["portalSessionNotice"]);
+  const { portalSessionNotice } = load(["portalSessionEndTime", "portalSessionNotice"]);
   // Plain copy, so deepEqual does not compare objects across vm realms.
   return JSON.parse(JSON.stringify(portalSessionNotice(EXPIRES_AT, now)));
 }
@@ -65,7 +65,7 @@ test("no 登入已過期 notice after the end: the Portal leaves for the Sign-in
 });
 
 test("no notice when the Portal does not know the expiry", () => {
-  const { portalSessionNotice } = load(["portalSessionNotice"]);
+  const { portalSessionNotice } = load(["portalSessionEndTime", "portalSessionNotice"]);
   assert.equal(portalSessionNotice(null, at("2026-12-14T11:59:00Z")), null);
 });
 
@@ -93,6 +93,7 @@ test("the expiring notice button opens the Sign-in Page, which returns to /porta
   });
   context.renderPortalSessionNotice({ kind: "expiring", message: "登入將在 5 分鐘後過期", action: "重新登入" });
   assert.equal(elements.portalSessionNotice.hidden, false);
+  assert.equal(elements.portalSessionNotice.attributes.role, "status");
   assert.equal(elements.portalSessionNoticeText.textContent, "登入將在 5 分鐘後過期");
   assert.equal(elements.portalSessionNoticeAction.textContent, "重新登入");
   assert.equal(elements.portalSessionNoticeAction.href, "/signin");
@@ -131,6 +132,7 @@ const LEAVE_FUNCTIONS = [
   "leaveForSignIn",
   "stopUpstreamPoolsPoll",
   "stopCourseCardTimer",
+  "portalSessionEndTime",
   "portalSessionNotice",
   "portalSessionEnded",
   "renderPortalSessionNotice",
@@ -178,6 +180,7 @@ function portalPage({ respond, now = at("2026-12-14T10:00:00Z"), activeTab = "in
     stopLoginNetwork() {},
     TEACHER_TAB_IDS: ["inviteTab", "keyTab", "classTab", "monitorTab", "probeTab", "adminTab"],
     PORTAL_TAB_KEY: "vcr_portal_tab",
+    PROBE_API_KEY_STORAGE_KEY: "vcr_probe_api_key",
     document: {
       getElementById: (id) => elements[id] ?? null,
       // The menu button of the current tab.
