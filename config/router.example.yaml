@@ -90,7 +90,7 @@ key_check:
 # Client must name its scope. A request that names no scope gets `invalid_scope`.
 # A secret is optional: name its SHA-256 hex (client_secret_sha256) or the env var holding it
 # (client_secret_env), never the secret itself. Without one the client is public (PKCE only).
-# ID tokens are signed with VCR_OAUTH_SIGNING_KEY; on a loopback public_url a key is made at start.
+# The ID token signing key is VCR_OAUTH_SIGNING_KEY: see guide/DEPLOYMENT.md (簽章金鑰).
 oauth:
   # Registered Clients (ADR 0106) register themselves at POST /oauth/register. Each redirect URI
   # must be an http 127.0.0.1 or localhost URI (any port), or match one entry here exactly.
