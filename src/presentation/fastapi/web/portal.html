@@ -1584,7 +1584,7 @@
       const providers = data?.providers || {};
       const names = Object.keys(providers);
       if (!names.length) {
-        host.innerHTML = '<p class="hint">目前沒有設定併發上限的上游</p>';
+        host.innerHTML = '<p class="hint">目前沒有設定金鑰的上游</p>';
         return;
       }
       host.innerHTML = names.map(name => {
@@ -1796,17 +1796,18 @@
         const sub = `${alerts}<span>${escapeHtml([cap, resets].filter(Boolean).join(' · '))}</span>`;
         return tile(creditText, credit == null, upstreamKpiMeterHtml(fraction, warn), sub);
       };
-      // Anthropic has no balance API, so its tile shows only the in-flight light and Key
-      // Quarantine: no Account Credit Remaining, Key Monthly Limit or Included Monthly Usage.
-      const anthropicKeys = providers?.anthropic?.pool?.keys || [];
-      const anthropicTile = (key) => `<div class="upstream-kpi">
-          <div class="lbl"><span class="upstream-kpi-name">${upstreamLogoHtml('anthropic')}<span>#${Number(key.index)}</span></span>${upstreamKpiLightHtml(key)}</div>
+      // Anthropic and OpenAI show no money on the tile, so their tiles show only the in-flight
+      // light and Key Quarantine: no Account Credit Remaining, Key Monthly Limit or Included
+      // Monthly Usage (VC-272). Anthropic has no balance API; OpenAI money needs an Admin key (VC-271).
+      const keyStatusTiles = (provider) => (providers?.[provider]?.pool?.keys || []).map((key) => `<div class="upstream-kpi">
+          <div class="lbl"><span class="upstream-kpi-name">${upstreamLogoHtml(provider)}<span>#${Number(key.index)}</span></span>${upstreamKpiLightHtml(key)}</div>
           <div class="val val-muted">${key.quarantined ? '暫停使用' : '可用'}</div>
-          <div class="sub">${key.quarantined ? quarantine('anthropic', key) : ''}</div>
-        </div>`;
+          <div class="sub">${key.quarantined ? quarantine(provider, key) : ''}</div>
+        </div>`).join('');
       return ollamaKeys.map(ollamaTile).join('')
         + openrouterKeys.map(openrouterTile).join('')
-        + anthropicKeys.map(anthropicTile).join('');
+        + keyStatusTiles('anthropic')
+        + keyStatusTiles('openai');
     }
 
     async function loadUpstreamPools() {
@@ -1853,7 +1854,7 @@
       bindUpstreamKpiBoard(board);
       const providers = upstreamKpiData?.providers || {};
       if (!Object.keys(providers).length) {
-        board.innerHTML = '<p class="hint">目前沒有設定併發上限的上游</p>';
+        board.innerHTML = '<p class="hint">目前沒有設定金鑰的上游</p>';
         return;
       }
       board.innerHTML = `<div class="upstream-kpi-head">上游狀態</div>

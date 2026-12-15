@@ -60,7 +60,7 @@ def is_anthropic_credit_exhaustion(status_code: int, body: Any) -> bool:
     message = (extract_upstream_error_text(body) or "").strip().lower()
     if "credit balance is too low" in message:
         return True
-    error = _anthropic_error_object(body)
+    error = _upstream_error_object(body)
     if status_code == 402:
         return error.get("type") == "billing_error"
     if status_code == 400:
@@ -71,7 +71,7 @@ def is_anthropic_credit_exhaustion(status_code: int, body: Any) -> bool:
     return False
 
 
-def _anthropic_error_object(body: Any) -> dict[str, Any]:
+def _upstream_error_object(body: Any) -> dict[str, Any]:
     if isinstance(body, bytes):
         body = body.decode("utf-8", errors="replace")
     if isinstance(body, str):
@@ -81,6 +81,35 @@ def _anthropic_error_object(body: Any) -> dict[str, Any]:
             return {}
     error = body.get("error") if isinstance(body, dict) else None
     return error if isinstance(error, dict) else {}
+
+
+_OPENAI_CREDIT_EXHAUSTION_CODES = frozenset(
+    {
+        "insufficient_quota",
+        "credit_balance_exhausted",
+        "organization_spend_limit_exceeded",
+        "project_spend_limit_exceeded",
+        "api_key_spend_limit_exceeded",
+        "organization_usage_limit_exceeded",
+    }
+)
+
+
+def is_openai_credit_exhaustion(status_code: int, body: Any) -> bool:
+    """True when an OpenAI response is Credit Exhaustion (VC-272).
+
+    OpenAI sends every billing stop as a 429: ``error.type`` is ``insufficient_quota``, or
+    ``error.code`` names a credit, spend-limit or usage-limit stop. A plain rate limit
+    (``rate_limit_exceeded``, ``slow_down``) is busy, not exhaustion.
+    Source: https://developers.openai.com/api/docs/guides/error-codes
+    """
+    if status_code != 429:
+        return False
+    error = _upstream_error_object(body)
+    code = error.get("code")
+    return error.get("type") == "insufficient_quota" or (
+        isinstance(code, str) and code in _OPENAI_CREDIT_EXHAUSTION_CODES
+    )
 
 
 def is_key_failover_exhaustion(status_code: int, body: Any) -> bool:

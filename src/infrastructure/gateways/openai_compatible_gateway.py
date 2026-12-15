@@ -22,6 +22,7 @@ from src.domain.extra_usage import (
     account_credit_remaining_from_credits_payload,
     included_monthly_usage_from_documents,
     is_key_failover_exhaustion,
+    is_openai_credit_exhaustion,
     key_monthly_limit_from_key_payload,
 )
 from src.infrastructure.config import (
@@ -39,6 +40,10 @@ from src.infrastructure.gateways.copilot_compat import (
     project_responses_reasoning,
     project_responses_reasoning_sse,
     sanitize_responses_request,
+)
+from src.infrastructure.gateways.credit_exhaustion_error import (
+    credit_exhaustion_error,
+    default_credit_exhaustion_message,
 )
 from src.infrastructure.gateways.realtime_proxy import RealtimeUpstreamTarget, http_base_to_realtime_ws_url
 from src.infrastructure.gateways.slot_policy import wait_for_pool_slot
@@ -144,11 +149,9 @@ class OpenAICompatibleGateway:
             await self._usage_client.aclose()
             self._usage_client = None
 
-    def pool_status(self, *, limited_only: bool = False) -> dict[str, Any] | None:
-        """Sanitized upstream key-pool snapshot, or None when unavailable / filtered."""
+    def pool_status(self) -> dict[str, Any] | None:
+        """Sanitized upstream key-pool snapshot, or None when the provider has no keys."""
         if self._pool is None:
-            return None
-        if limited_only and self.provider.max_concurrent_per_key <= 0:
             return None
         raw = self._pool.status()
         label_prefix = self.provider.name.upper()
@@ -349,7 +352,7 @@ class OpenAICompatibleGateway:
         return pool.is_quarantined(index)
 
     async def health(self) -> dict[str, Any]:
-        pool = self.pool_status(limited_only=False)
+        pool = self.pool_status()
         try:
             response = await self._request("GET", "/models", use_pool=False)
             return {
@@ -462,14 +465,30 @@ class OpenAICompatibleGateway:
             async for chunk in stream:
                 yield chunk
 
+    def _uses_openai_credit_exhaustion_rule(self) -> bool:
+        """True for the provider named "openai": its 429 Credit Exhaustion becomes a 402 (VC-272)."""
+        return self.provider.name == "openai"
+
     def _exhausted_keys_error(self, pool: UpstreamKeyPool | None) -> UpstreamServiceError:
         message = None
         if pool is not None:
             message = pool.last_extra_usage_message
+        if self._uses_openai_credit_exhaustion_rule():
+            return credit_exhaustion_error(message or DEFAULT_OPENAI_CREDIT_EXHAUSTION_MESSAGE, backend="openai")
         body = {"error": message or DEFAULT_EXTRA_USAGE_MESSAGE}
         return UpstreamServiceError(status_code=402, backend=self.provider.name, body=body)
 
+    def _is_key_failover_exhaustion(self, status_code: int, body: Any) -> bool:
+        """True when this provider's response should quarantine the key and run Key Failover."""
+        if is_key_failover_exhaustion(status_code, body):
+            return True
+        return self._uses_openai_credit_exhaustion_rule() and is_openai_credit_exhaustion(status_code, body)
+
     def _quarantine_exhausted_key(self, pool: UpstreamKeyPool, index: int, body: Any) -> UpstreamServiceError:
+        if self._uses_openai_credit_exhaustion_rule():
+            message = extract_upstream_error_text(body) or DEFAULT_OPENAI_CREDIT_EXHAUSTION_MESSAGE
+            pool.quarantine(index, message)
+            return credit_exhaustion_error(message, backend="openai", upstream=body)
         message = extract_upstream_error_text(body) or DEFAULT_EXTRA_USAGE_MESSAGE
         pool.quarantine(index, message)
         return UpstreamServiceError(status_code=402, backend=self.provider.name, body=body)
@@ -520,7 +539,7 @@ class OpenAICompatibleGateway:
                     headers=headers,
                     **kwargs,
                 )
-                if response.status_code >= 400 and is_key_failover_exhaustion(
+                if response.status_code >= 400 and self._is_key_failover_exhaustion(
                     response.status_code, response.text
                 ):
                     last_error = self._quarantine_exhausted_key(pool, index, response.text)
@@ -609,7 +628,7 @@ class OpenAICompatibleGateway:
                         if response.status_code >= 400:
                             body = await response.aread()
                             text = body.decode("utf-8", errors="replace")
-                            if is_key_failover_exhaustion(response.status_code, text):
+                            if self._is_key_failover_exhaustion(response.status_code, text):
                                 last_error = self._quarantine_exhausted_key(pool, index, text)
                                 tried.add(index)
                                 failover = True
@@ -713,6 +732,9 @@ class OpenAICompatibleGateway:
             show_model,
             self._headers(),
         )
+
+
+DEFAULT_OPENAI_CREDIT_EXHAUSTION_MESSAGE = default_credit_exhaustion_message("OpenAI")
 
 
 def _multipart_form_data(fields: dict[str, Any]) -> dict[str, str]:
