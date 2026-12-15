@@ -257,7 +257,7 @@ Agent Builder 的設定：Authorization URL `https://ai.vanscoding.com/oauth/aut
 
 **和它無關的東西**（輪換後不受影響）：
 
-- Router Sign-in（以前叫 Portal Session 或 Classroom Sign-in）。它是存在資料庫的亂數，不是簽名，所以已登入的瀏覽器不會被登出。ADR 0106 說 Portal Session 會失效，這一點在 ADR 0113 之後已經不對。
+- Router Sign-in（以前叫 Portal Session 或 Classroom Sign-in）。它是存在資料庫的亂數，不是簽名，所以已登入的瀏覽器不會被登出。ADR 0106 曾說 Portal Session 會失效，這一點不對：Portal Session 從 ADR 0005 起就是存雜湊的亂數，ADR 0113 把它改名為 Router Sign-in，做法沒變。
 - Personal API Key。
 - ID token（用 `VCR_OAUTH_SIGNING_KEY` 簽）。
 - Service Credential（`VCR_SERVICE_TOKENS`）。
