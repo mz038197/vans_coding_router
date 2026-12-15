@@ -62,7 +62,7 @@ notepad "$HOME\.vans_coding_router\fly.secrets.env"
 |------|------|
 | `DATABASE_URL` | Neon 專案 `VCRouter-db` 的 database `neondb`。執行中的服務用 role `vans_coding_router_app`，不是 `neondb_owner`。這組 role 在 `neondb` 的 `public` 可以建物件、讀和寫；不能連 `vans_signals` 或 `vans_mcp_server`，也不是 superuser。驗收是那兩個庫都連不上。換這組 secret 排在最後：`vans_signals_app` 已上線、驗票已切換、表已搬完、`vans-mcp-server` 已用 `vans_mcp_server_app`。`neondb_owner` 只留作管理帳號 |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth |
-| `SESSION_SECRET` | 強隨機字串，至少 32 字元（公開部署不符合就拒絕啟動）。更換的步驟和影響見下方〈更換 `SESSION_SECRET`〉 |
+| `SESSION_SECRET` | 強隨機字串，至少 32 字元（公開部署不符合就拒絕啟動）。輪換的步驟和影響見下方〈輪換 `SESSION_SECRET`〉 |
 | `OLLAMA_CLOUD_API_KEY` | 必要（Ollama Cloud 帳號 A） |
 | `OLLAMA_CLOUD_API_KEY_2` | 選填（帳號 B；與 A 為不同訂閱時可內部分流） |
 | `OPENROUTER_API_KEY` | 選填（OpenRouter 帳號 A） |
@@ -240,45 +240,56 @@ Agent Builder 的設定：Authorization URL `https://ai.vanscoding.com/oauth/aut
 
 **3. Google 登入**：Authorization Page 的 Google 選項走既有的 `/auth/google/callback`，Google Cloud Console 不用新增 redirect URI。
 
-### 更換 `SESSION_SECRET`
+### 輪換 `SESSION_SECRET`
 
-`SESSION_SECRET` 是 router 簽名用的根密鑰。只有在它外洩，或懷疑它外洩時才換。router 不支援新舊兩把同時有效：換下去的那一刻，舊的簽名全部失效。
+`SESSION_SECRET` 是 router 的根密鑰。只有在它外洩，或懷疑它外洩時才輪換。router 不支援新舊兩把同時有效。輪換的那一刻，用舊密鑰做出的東西全部失效。
 
-**它簽了什麼**（換了就失效）：
+**用它簽名或算出的東西**（輪換後失效）：
 
-- 授權碼（60 秒）、待用的授權請求、Sign-in Page 的登入標記和提示（各 10 分鐘）。
+- 授權碼（60 秒）。
+- 待用的授權請求、Sign-in Page 的登入標記和提示（各 10 分鐘）。
 - Google 登入的 state（10 分鐘）。
 - refresh token（ADR 0096）。
 - Registered Client 的 `client_id`（`rc_` 開頭，ADR 0106）。
-- Classroom API Key 的算法：router 用 `SESSION_SECRET` 從「學生 + 這堂課」算出 key，再拿算出的 key 去比對資料庫裡的雜湊。
+- Classroom API Key 的算法：router 用 `SESSION_SECRET` 從「學生 + Class Session」算出 key，再和資料庫裡的雜湊比對。
 
-**它沒有簽的**（換了不受影響）：
+**和它無關的東西**（輪換後不受影響）：
 
-- Router Sign-in（以前叫 Portal Session 或 Classroom Sign-in）。它是存在資料庫的亂數，不是簽名，所以已登入的瀏覽器不會被登出。
-- Personal API Key、ID token（用 `VCR_OAUTH_SIGNING_KEY` 簽）、Service Credential（`VCR_SERVICE_TOKENS`）。
+- Router Sign-in（以前叫 Portal Session 或 Classroom Sign-in）。它是存在資料庫的亂數，不是簽名，所以已登入的瀏覽器不會被登出。ADR 0106 說 Portal Session 會失效，這一點在 ADR 0113 之後已經不對。
+- Personal API Key。
+- ID token（用 `VCR_OAUTH_SIGNING_KEY` 簽）。
+- Service Credential（`VCR_SERVICE_TOKENS`）。
 - Configured Client（VansPod、Vans VS Code 擴充、Agent Builder、club-booking-admin）的 `client_id` 和 secret。
 
-**換了以後會怎樣**：
+**輪換後的影響**：
 
-| 對象 | 換了以後 | 要做什麼 |
-|------|----------|----------|
-| 已登入 Portal 的老師和學生 | 不會被登出 | 不用做 |
-| 正在登入的人（在 Google 頁面、Sign-in Page 或 Authorization Page 上） | 這一次登入失敗 | 從頭再登入一次 |
-| Registered Client（VS Code 為 MCP Server 自己註冊的） | 舊的 `client_id` 失效，Authorization Page 顯示「這個應用程式沒有登記在 VCRouter。」 | VS Code 要重新註冊。它沒有自己重新註冊時，學生在 VS Code 移除 `ai.vanscoding.com` 的動態驗證提供者（命令選擇區的 `Authentication: Remove Dynamic Authentication Providers`），再連一次 MCP Server |
-| refresh token（VansPod、VS Code 擴充、Agent Builder 等程式拿到的） | 全部失效，換新 key 時回 `invalid_grant` | 程式要學生重新登入一次 |
-| 程式手上的 Classroom API Key | 直接拿它呼叫 `/v1` 和 Key Check 仍然可以，直到學生重新輸入這堂課的 Invite Code | 見下一列 |
-| 課堂中的學生身分（student Standing） | router 用新密鑰算出的 key 對不上資料庫，所以認為學生不在這堂課：Portal 不顯示這堂課、Authorization Page 不能「以這個身分繼續」、Student Check 回拒絕，用 `openid student` 登入的 Partner Service 網站在一分鐘內把學生登出 | 學生在 Sign-in Page 或 Portal 再輸入一次這堂課的 Invite Code。不佔新座位，但會拿到**新的** Classroom API Key，舊 key 立刻失效，所以學生的程式也要重新登入一次 |
-| 已結束的課堂 | 沒有影響 | 不用做 |
-| 老師 | 老師身分（teacher Standing）來自角色表，不受影響；用 `openid teacher` 登入的網站也不受影響 | 只有正在登入的那一次要重來 |
+| 對象 | 輪換後 | 要做什麼 |
+|------|--------|----------|
+| 有 Router Sign-in 的老師和學生 | 不會被登出 | 不用做 |
+| 登入到一半的人（在 Google 頁面、Sign-in Page 或 Authorization Page 上） | 這一次登入失敗 | 從頭再登入一次 |
+| Registered Client（VS Code 為 MCP Server 自己註冊的） | 舊的 `client_id` 失效。Authorization Page 顯示「這個應用程式沒有登記在 VCRouter。」 | VS Code 要重新註冊。它沒有自己重新註冊時，學生在命令選擇區執行 `Authentication: Remove Dynamic Authentication Providers`，移除 `ai.vanscoding.com`，再連一次 MCP Server |
+| refresh token（VansPod、VS Code 擴充、Agent Builder 等程式拿到的） | 全部失效。程式用它要新的 Classroom API Key 時，router 回 `invalid_grant` | 程式要學生重新登入一次 |
+| 程式手上的 Classroom API Key | 呼叫 `/v1` 和 Key Check 仍然可以，直到學生再輸入一次 Invite Code | 見下一列 |
+| 進行中 Class Session 的學生身分（student Standing） | router 用新密鑰算出的 key 和資料庫對不上，所以認為學生不在這個 Class Session。Portal 不顯示它。Authorization Page 不能「以這個身分繼續」。Student Check 回拒絕。用 `openid student` 登入的 Partner Service 網站在一分鐘內把學生登出 | 學生再輸入一次這個 Class Session 的 Invite Code（見下方說明） |
+| 已結束的 Class Session | 沒有影響 | 不用做 |
+| 老師 | teacher Standing 來自角色表，不受影響。用 `openid teacher` 登入的網站也不受影響 | 只有登入到一半的那一次要重來 |
 
-一句話：換完以後，**每個上課中的學生都要再輸入一次 Invite Code，再讓自己的程式重新登入**；老師什麼都不用做。
+學生再輸入一次 Invite Code 時：
+
+- 用同一個 Google 帳號，或打同一個 Classroom Nickname，不佔新座位。打不同的暱稱會變成新的學生，佔一個新座位。
+- 學生拿到**新的** Classroom API Key，舊 key 立刻失效。
+- 所以學生的程式（VansPod、VS Code）也要重新登入一次。
+
+總結：輪換後，每個在進行中 Class Session 的學生都要再輸入一次 Invite Code，再讓自己的程式重新登入。老師什麼都不用做。
 
 **步驟**（Git Bash，在 repo 根目錄）：
 
-注意：換下去以後，上課中的學生會失去學生身分。挑一個沒有在上課的時間換。外洩時不要等，馬上換，再通知老師。
+注意：輪換後，進行中 Class Session 的學生會失去學生身分。沒有外洩時，挑一個沒有 Class Session 在進行的時間輪換。外洩時不要等，跳過第 1 步，馬上輪換。
 
-1. 在 Portal 確認現在沒有進行中的課堂。
+1. 在 Portal 確認現在沒有進行中的 Class Session。
 2. 產生新密鑰，直接寫進 `fly.secrets.env`，值不經過畫面：
+
+   注意：一定要改 `fly.secrets.env`，不要只用 `fly secrets set` 改 Fly。部署腳本會把這個檔案裡的所有值寫到 Fly。檔案留著舊值時，下次執行腳本就把密鑰改回舊值。
 
    ```bash
    NEW_SECRET=$(openssl rand -hex 32)
@@ -286,7 +297,7 @@ Agent Builder 的設定：Authorization URL `https://ai.vanscoding.com/oauth/aut
    unset NEW_SECRET
    ```
 
-3. 確認檔案裡有一行 64 個字元的新值（印出 `1` 才對，不會印出值）：
+3. 確認檔案裡有一行 64 個字元的新值。這個指令只印行數，不印值，印出 `1` 才對：
 
    ```bash
    grep -c '^SESSION_SECRET=[0-9a-f]\{64\}$' "$HOME/.vans_coding_router/fly.secrets.env"
@@ -299,10 +310,9 @@ Agent Builder 的設定：Authorization URL `https://ai.vanscoding.com/oauth/aut
    ```
 
 5. 確認 `https://ai.vanscoding.com/health` 正常。
-6. 用一個測試學生輸入 Invite Code，確認可以拿到 key，Portal 也顯示這堂課。
-7. 通知老師：下一堂課開始時，請學生再輸入一次 Invite Code，再讓 VansPod 或 VS Code 重新登入。
-
-注意：一定要改 `fly.secrets.env`，不要只用 `fly secrets set` 改 Fly。`-SecretsOnly` 會把檔案裡的所有值寫到 Fly，檔案留著舊值時，下次執行就把密鑰換回舊的。
+6. 用一個測試學生輸入 Invite Code，確認拿得到 Classroom API Key。
+7. 確認 Portal 對這個測試學生顯示這個 Class Session。
+8. 通知老師：下一個 Class Session 開始時，請學生再輸入一次 Invite Code，再讓 VansPod 或 VS Code 重新登入。
 
 ---
 
