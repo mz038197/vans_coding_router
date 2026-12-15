@@ -24,7 +24,8 @@ VS Code and other MCP clients answer a 401 with Dynamic Client Registration (RFC
 
 ## Consequences
 
-- Rotation of `auth.session_secret` ends every Registered Client, every pending authorization code and refresh token, and every Portal Session. Each MCP client must register again.
+- Rotation of `auth.session_secret` ends every Registered Client and every pending authorization code and refresh token. Each MCP client must register again.
+- Rotation of `auth.session_secret` does not end a Router Sign-in. A Router Sign-in is a random token, and the router stores only its hash (ADR 0005, ADR 0113). No key from `auth.session_secret` signs it. This ADR first said that a rotation ends every Portal Session. That was never true. The steps of a rotation and their effect on students are in `guide/DEPLOYMENT.md`.
 - A single Registered Client cannot be revoked. To stop a misused key, disable the student or end the sitting, as before.
 - A program on the student's computer can register under any name. The Authorization Page note is the only defense against a false name, and that program could already read what the student types.
 - `client_id` values are long. They are not stored, so the length costs nothing on the router.
