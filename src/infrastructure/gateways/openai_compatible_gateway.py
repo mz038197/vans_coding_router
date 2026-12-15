@@ -144,11 +144,9 @@ class OpenAICompatibleGateway:
             await self._usage_client.aclose()
             self._usage_client = None
 
-    def pool_status(self, *, limited_only: bool = False) -> dict[str, Any] | None:
-        """Sanitized upstream key-pool snapshot, or None when unavailable / filtered."""
+    def pool_status(self) -> dict[str, Any] | None:
+        """Sanitized upstream key-pool snapshot, or None when the provider has no keys."""
         if self._pool is None:
-            return None
-        if limited_only and self.provider.max_concurrent_per_key <= 0:
             return None
         raw = self._pool.status()
         label_prefix = self.provider.name.upper()
@@ -349,7 +347,7 @@ class OpenAICompatibleGateway:
         return pool.is_quarantined(index)
 
     async def health(self) -> dict[str, Any]:
-        pool = self.pool_status(limited_only=False)
+        pool = self.pool_status()
         try:
             response = await self._request("GET", "/models", use_pool=False)
             return {

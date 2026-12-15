@@ -408,3 +408,57 @@ test("a quarantined Anthropic key shows 隔離中 N 分 and a Quarantine Release
   assert.deepEqual(statuses(tile), ["隔離中 2 分"]);
   assert.deepEqual(releaseButtons(tile), ["anthropic|1"]);
 });
+
+// OpenAI has no concurrency cap, so the pool reports cap null (VC-272).
+function openaiKey(overrides = {}) {
+  return {
+    index: 0,
+    label: "OPENAI 1",
+    cap: null,
+    in_flight: 0,
+    quarantined: false,
+    quarantine_remaining_sec: null,
+    ...overrides,
+  };
+}
+
+test("two OpenAI keys give #0 and #1 tiles with the OpenAI logo after the Anthropic tiles", () => {
+  const { upstreamKpiTilesHtml } = loadKpi();
+  const html = upstreamKpiTilesHtml({
+    openai: { pool: { capacity: null, keys: [openaiKey(), openaiKey({ index: 1 })] } },
+    anthropic: { pool: { capacity: 10, keys: [anthropicKey()] } },
+  });
+
+  assert.deepEqual(tiles(html).map(label), ["Anthropic #0", "OpenAI #0", "OpenAI #1"]);
+  const [, first] = tiles(html);
+  assert.match(first, /class="upstream-logo upstream-logo-openai" role="img" aria-label="OpenAI"/);
+});
+
+test("an OpenAI key not in Key Quarantine shows 可用 with no meter and no money", () => {
+  const { upstreamKpiTilesHtml } = loadKpi();
+  const [tile] = tiles(upstreamKpiTilesHtml({ openai: { pool: { keys: [openaiKey()] } } }));
+
+  assert.match(tile, /<div class="val val-muted">可用<\/div>/);
+  assert.doesNotMatch(tile, /class="meter|\$|餘額|月上限|月用量|NaN|null|undefined/);
+  assert.deepEqual(statuses(tile), []);
+  assert.deepEqual(releaseButtons(tile), []);
+});
+
+test("a quarantined OpenAI key shows 暫停使用, 隔離中 N 分 and a Quarantine Release button", () => {
+  const { upstreamKpiTilesHtml } = loadKpi();
+  const key = openaiKey({ index: 1, quarantined: true, quarantine_remaining_sec: 300 });
+  const [tile] = tiles(upstreamKpiTilesHtml({ openai: { pool: { keys: [key] } } }));
+
+  assert.match(tile, /<div class="val val-muted">暫停使用<\/div>/);
+  assert.deepEqual(statuses(tile), ["隔離中 5 分"]);
+  assert.deepEqual(releaseButtons(tile), ["openai|1"]);
+});
+
+test("an uncapped OpenAI key light shows only its in-flight count and never 滿載", () => {
+  const { upstreamKpiTilesHtml } = loadKpi();
+  const [tile] = tiles(upstreamKpiTilesHtml({ openai: { pool: { keys: [openaiKey({ in_flight: 7 })] } } }));
+
+  assert.match(tile, /<span aria-hidden="true">7<\/span>/);
+  assert.match(tile, /aria-label="工作中 7"/);
+  assert.doesNotMatch(tile, /滿載|is-full|7\//);
+});

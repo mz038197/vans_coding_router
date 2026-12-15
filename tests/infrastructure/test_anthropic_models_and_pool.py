@@ -122,7 +122,7 @@ async def test_the_catalog_lists_anthropic_models_under_all_models_only(monkeypa
 
 
 async def _portal_pools(routing: RoutingGateway) -> dict:
-    status = routing.pool_status(limited_only=True)
+    status = routing.pool_status()
     for overlay in (
         routing.overlay_included_monthly_usage,
         routing.overlay_account_credit_remaining,

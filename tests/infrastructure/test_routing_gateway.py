@@ -321,10 +321,11 @@ def test_routing_gateway_resolve_realtime(monkeypatch, audio_gateway: RoutingGat
     assert target.api_key == "sk-from-env"
 
 
-def test_routing_gateway_pool_status_limited_only(monkeypatch):
-    monkeypatch.setenv("K1", "a")
-    monkeypatch.setenv("K2", "b")
-    monkeypatch.setenv("OPENROUTER_API_KEY", "or")
+def test_routing_gateway_pool_status_lists_every_provider_with_keys(monkeypatch):
+    monkeypatch.setenv("K1", "fake-ollama-key-a")
+    monkeypatch.setenv("K2", "fake-ollama-key-b")
+    monkeypatch.setenv("FAKE_OPENAI_KEY", "fake-openai-key")
+    monkeypatch.delenv("FAKE_MISSING_KEY", raising=False)
     from src.infrastructure.gateways.openai_compatible_gateway import OpenAICompatibleGateway
 
     limited = OpenAICompatibleGateway(
@@ -337,25 +338,39 @@ def test_routing_gateway_pool_status_limited_only(monkeypatch):
         ),
         timeout=30.0,
     )
-    unlimited = OpenAICompatibleGateway(
+    uncapped = OpenAICompatibleGateway(
         ProviderSettings(
-            name="openrouter",
+            name="openai",
             type="openai_compatible",
-            base_url="https://openrouter.ai/api/v1",
-            api_key_env="OPENROUTER_API_KEY",
+            base_url="https://api.openai.com/v1",
+            api_key_envs=("FAKE_OPENAI_KEY",),
             max_concurrent_per_key=0,
         ),
         timeout=30.0,
     )
-    gateway = RoutingGateway({"ollama_cloud": limited, "openrouter": unlimited})
-    status = gateway.pool_status(limited_only=True)
-    assert set(status["providers"]) == {"ollama_cloud"}
+    keyless = OpenAICompatibleGateway(
+        ProviderSettings(
+            name="openrouter",
+            type="openai_compatible",
+            base_url="https://openrouter.ai/api/v1",
+            api_key_env="FAKE_MISSING_KEY",
+            max_concurrent_per_key=0,
+        ),
+        timeout=30.0,
+    )
+    gateway = RoutingGateway({"ollama_cloud": limited, "openai": uncapped, "openrouter": keyless})
+    status = gateway.pool_status()
+    assert set(status["providers"]) == {"ollama_cloud", "openai"}
     pool = status["providers"]["ollama_cloud"]["pool"]
     assert pool["keys"][0]["label"] == "OLLAMA_CLOUD 1"
     assert pool["keys"][1]["label"] == "OLLAMA_CLOUD 2"
+    openai_pool = status["providers"]["openai"]["pool"]
+    assert openai_pool["capacity"] is None
+    assert [item["index"] for item in openai_pool["keys"]] == [0]
+    assert openai_pool["keys"][0]["cap"] is None
     dumped = str(status)
-    assert "secret" not in dumped
-    assert "'a'" not in dumped
+    assert "fake-ollama-key" not in dumped
+    assert "fake-openai-key" not in dumped
 
     assert gateway.is_key_quarantined("ollama_cloud", 0) is False
     assert limited._pool is not None

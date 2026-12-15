@@ -101,3 +101,27 @@ def test_shipped_openrouter_second_key_optional(monkeypatch):
     root = Path(__file__).resolve().parents[2]
     settings = load_router_settings(str(root / "config/router.prod.yaml"))
     assert resolve_provider_api_keys(settings.providers["openrouter"]) == ["or-key"]
+
+
+def test_shipped_openai_configs_list_two_keys_without_cap(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-openai-key")
+    monkeypatch.setenv("OPENAI_API_KEY_2", "fake-openai-key-2")
+    root = Path(__file__).resolve().parents[2]
+    for relative in (
+        "config/router.example.yaml",
+        "config/router.stg.example.yaml",
+        "config/router.prod.yaml",
+    ):
+        settings = load_router_settings(str(root / relative))
+        provider = settings.providers["openai"]
+        assert provider.api_key_envs == ("OPENAI_API_KEY", "OPENAI_API_KEY_2")
+        assert provider.max_concurrent_per_key == 0
+        assert resolve_provider_api_keys(provider) == ["fake-openai-key", "fake-openai-key-2"]
+
+
+def test_shipped_openai_second_key_optional(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-openai-key")
+    monkeypatch.delenv("OPENAI_API_KEY_2", raising=False)
+    root = Path(__file__).resolve().parents[2]
+    settings = load_router_settings(str(root / "config/router.prod.yaml"))
+    assert resolve_provider_api_keys(settings.providers["openai"]) == ["fake-openai-key"]

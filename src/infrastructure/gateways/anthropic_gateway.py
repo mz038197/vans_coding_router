@@ -196,10 +196,8 @@ class AnthropicGateway:
     # Optional methods the routing gateway and Portal call through getattr.
     # The money overlays (attach_*) are deliberately absent: Anthropic has no balance API.
 
-    def pool_status(self, *, limited_only: bool = False) -> dict[str, Any] | None:
+    def pool_status(self) -> dict[str, Any] | None:
         if self._pool is None:
-            return None
-        if limited_only and self.provider.max_concurrent_per_key <= 0:
             return None
         raw = self._pool.status()
         label_prefix = self.provider.name.upper()

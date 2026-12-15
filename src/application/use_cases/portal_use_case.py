@@ -211,7 +211,7 @@ class PortalUseCase:
         status_fn = getattr(gateway, "pool_status", None)
         if not callable(status_fn):
             return {"providers": {}}
-        result = status_fn(limited_only=True)
+        result = status_fn()
         for method_name in (
             "overlay_included_monthly_usage",
             "overlay_account_credit_remaining",
@@ -375,7 +375,7 @@ class PortalUseCase:
         status_fn = getattr(gateway, "pool_status", None)
         if not callable(status_fn):
             raise ValueError("無法確認指定的上游金鑰是否在隔離中")
-        status = status_fn(limited_only=False)
+        status = status_fn()
         providers = status.get("providers") if isinstance(status, dict) else None
         provider_status = providers.get(provider) if isinstance(providers, dict) else None
         pool = provider_status.get("pool") if isinstance(provider_status, dict) else None

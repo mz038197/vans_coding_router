@@ -63,7 +63,7 @@ async def test_overlay_attaches_account_credit_remaining_and_hides_secrets(monke
         usage_client=client,
     )
     routing = RoutingGateway({"openrouter": openrouter})
-    status = await routing.overlay_account_credit_remaining(routing.pool_status(limited_only=True))
+    status = await routing.overlay_account_credit_remaining(routing.pool_status())
     keys = status["providers"]["openrouter"]["pool"]["keys"]
     assert [item["account_credit_remaining"] for item in keys] == [15.5, 8.5]
     assert "limit_remaining" not in keys[0]
@@ -91,7 +91,7 @@ async def test_one_key_credits_error_leaves_other_key_and_in_flight(monkeypatch)
         usage_client=client,
     )
     routing = RoutingGateway({"openrouter": openrouter})
-    status = await routing.overlay_account_credit_remaining(routing.pool_status(limited_only=True))
+    status = await routing.overlay_account_credit_remaining(routing.pool_status())
     keys = status["providers"]["openrouter"]["pool"]["keys"]
     assert keys[0]["account_credit_remaining"] is None
     assert keys[1]["account_credit_remaining"] == 8.5
@@ -121,8 +121,8 @@ async def test_successful_credit_remaining_is_cached_failures_are_retried(monkey
         usage_client=client,
     )
     routing = RoutingGateway({"openrouter": openrouter})
-    first = await routing.overlay_account_credit_remaining(routing.pool_status(limited_only=True))
-    second = await routing.overlay_account_credit_remaining(routing.pool_status(limited_only=True))
+    first = await routing.overlay_account_credit_remaining(routing.pool_status())
+    second = await routing.overlay_account_credit_remaining(routing.pool_status())
     assert first["providers"]["openrouter"]["pool"]["keys"][0]["account_credit_remaining"] == 8.5
     assert first["providers"]["openrouter"]["pool"]["keys"][1]["account_credit_remaining"] is None
     assert second["providers"]["openrouter"]["pool"]["keys"][0]["account_credit_remaining"] == 8.5

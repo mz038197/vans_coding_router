@@ -52,8 +52,8 @@ async def test_overlay_attaches_each_keys_monthly_limit_and_hides_secrets(monkey
     )
     routing = RoutingGateway({"openrouter": openrouter})
 
-    status = await routing.overlay_key_monthly_limit(routing.pool_status(limited_only=True))
-    again = await routing.overlay_key_monthly_limit(routing.pool_status(limited_only=True))
+    status = await routing.overlay_key_monthly_limit(routing.pool_status())
+    again = await routing.overlay_key_monthly_limit(routing.pool_status())
 
     keys = status["providers"]["openrouter"]["pool"]["keys"]
     assert keys[0]["key_monthly_limit"]["summary"] == "$8.20 of $20 used"
@@ -83,7 +83,7 @@ async def test_key_document_error_leaves_that_key_without_a_meter(monkeypatch):
     )
     routing = RoutingGateway({"openrouter": openrouter})
 
-    status = await routing.overlay_key_monthly_limit(routing.pool_status(limited_only=True))
+    status = await routing.overlay_key_monthly_limit(routing.pool_status())
 
     keys = status["providers"]["openrouter"]["pool"]["keys"]
     assert keys[0]["key_monthly_limit"] is None

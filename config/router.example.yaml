@@ -54,7 +54,10 @@ providers:
   openai:
     type: openai_compatible
     base_url: "https://api.openai.com/v1"
-    api_key_env: "OPENAI_API_KEY"
+    # Second env optional; no concurrency cap.
+    api_key_envs:
+      - OPENAI_API_KEY
+      - OPENAI_API_KEY_2
     enabled: true
 
   anthropic:
