@@ -22,6 +22,7 @@ from src.domain.extra_usage import (
     account_credit_remaining_from_credits_payload,
     included_monthly_usage_from_documents,
     is_key_failover_exhaustion,
+    is_openai_credit_exhaustion,
     key_monthly_limit_from_key_payload,
 )
 from src.infrastructure.config import (
@@ -464,10 +465,22 @@ class OpenAICompatibleGateway:
         message = None
         if pool is not None:
             message = pool.last_extra_usage_message
+        if self.provider.name == "openai":
+            return _openai_credit_exhaustion_error(message or DEFAULT_OPENAI_CREDIT_EXHAUSTION_MESSAGE)
         body = {"error": message or DEFAULT_EXTRA_USAGE_MESSAGE}
         return UpstreamServiceError(status_code=402, backend=self.provider.name, body=body)
 
+    def _is_key_failover_exhaustion(self, status_code: int, body: Any) -> bool:
+        """True when this provider's response should quarantine the key and run Key Failover."""
+        if is_key_failover_exhaustion(status_code, body):
+            return True
+        return self.provider.name == "openai" and is_openai_credit_exhaustion(status_code, body)
+
     def _quarantine_exhausted_key(self, pool: UpstreamKeyPool, index: int, body: Any) -> UpstreamServiceError:
+        if self.provider.name == "openai":
+            message = extract_upstream_error_text(body) or DEFAULT_OPENAI_CREDIT_EXHAUSTION_MESSAGE
+            pool.quarantine(index, message)
+            return _openai_credit_exhaustion_error(message, upstream=body)
         message = extract_upstream_error_text(body) or DEFAULT_EXTRA_USAGE_MESSAGE
         pool.quarantine(index, message)
         return UpstreamServiceError(status_code=402, backend=self.provider.name, body=body)
@@ -518,7 +531,7 @@ class OpenAICompatibleGateway:
                     headers=headers,
                     **kwargs,
                 )
-                if response.status_code >= 400 and is_key_failover_exhaustion(
+                if response.status_code >= 400 and self._is_key_failover_exhaustion(
                     response.status_code, response.text
                 ):
                     last_error = self._quarantine_exhausted_key(pool, index, response.text)
@@ -607,7 +620,7 @@ class OpenAICompatibleGateway:
                         if response.status_code >= 400:
                             body = await response.aread()
                             text = body.decode("utf-8", errors="replace")
-                            if is_key_failover_exhaustion(response.status_code, text):
+                            if self._is_key_failover_exhaustion(response.status_code, text):
                                 last_error = self._quarantine_exhausted_key(pool, index, text)
                                 tried.add(index)
                                 failover = True
@@ -711,6 +724,28 @@ class OpenAICompatibleGateway:
             show_model,
             self._headers(),
         )
+
+
+DEFAULT_OPENAI_CREDIT_EXHAUSTION_MESSAGE = "OpenAI credit is exhausted or a spend limit was reached"
+
+
+def _openai_credit_exhaustion_error(message: str, *, upstream: Any = None) -> UpstreamServiceError:
+    # OpenAI sends Credit Exhaustion as a 429 with no OpenRouter or Ollama marker, so the
+    # provider-agnostic checks (vcr-auto, operator alerts) would miss it. Re-shape it as a
+    # 402 Credit Exhaustion, as the Anthropic gateway does; the student still reads OpenAI's message.
+    error_body: dict[str, Any] = {"error": {"type": "payment_required", "message": message}}
+    if upstream is not None:
+        error_body["upstream"] = _json_or_text(upstream)
+    return UpstreamServiceError(status_code=402, backend="openai", body=error_body)
+
+
+def _json_or_text(value: Any) -> Any:
+    if isinstance(value, (bytes, str)):
+        try:
+            return json.loads(value)
+        except ValueError:
+            return value.decode("utf-8", errors="replace") if isinstance(value, bytes) else value
+    return value
 
 
 def _multipart_form_data(fields: dict[str, Any]) -> dict[str, str]:
