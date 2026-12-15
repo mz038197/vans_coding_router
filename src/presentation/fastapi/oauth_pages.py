@@ -178,6 +178,7 @@ def _invite_fields(invite_code: str, nickname: str, *, signed_in_as: str | None 
 
 
 SIGN_IN_PATH = "/signin"
+EXPIRED_NOTICE = "登入已過期，請重新登入"
 
 
 def sign_in_page(
@@ -186,13 +187,18 @@ def sign_in_page(
     error: str | None = None,
     invite_code: str = "",
     nickname: str = "",
+    expired: bool = False,
 ) -> str:
     """The Sign-in Page in Portal mode (ADR 0113): 「用邀請碼加入」, then one Google button.
 
     「用邀請碼加入」 opens the Invite Code, then Nickname Redeem. The Google button (VC-249)
     joins the sitting of a typed Invite Code; with no code it only signs in. One form holds
     both, and it posts only to the Sign-in Page.
+
+    ``expired`` (VC-265) shows the fixed 「登入已過期」 notice when no other notice shows.
     """
+    if expired and not error:
+        error = EXPIRED_NOTICE
     opened = " open" if (invite_code or nickname or not google) else ""
     google_choice = (
         _google_block(

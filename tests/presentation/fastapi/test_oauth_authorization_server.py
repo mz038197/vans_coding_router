@@ -491,6 +491,17 @@ def test_a_student_request_with_no_sign_in_goes_to_the_sign_in_page(h):
     assert _pending_id(page)
 
 
+def test_the_oauth_sign_in_page_does_not_read_expired(h):
+    """Only the Portal's Sign-in Page says 「登入已過期」 (VC-265); the OAuth one does not change."""
+    plain = _sign_in_page(h)
+
+    expired = h.client.get(SIGN_IN, params={"expired": "1"})
+
+    assert expired.status_code == 200
+    assert "登入已過期" not in expired.text
+    assert expired.text.replace(_pending_id(expired), "") == plain.text.replace(_pending_id(plain), "")
+
+
 def test_a_fresh_nickname_sign_in_goes_straight_back_to_the_client(h):
     _, _, session = h.live_session()
     page = _sign_in_page(h)
