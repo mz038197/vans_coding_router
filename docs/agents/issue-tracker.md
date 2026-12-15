@@ -51,7 +51,7 @@ The agents move each ticket (`Subtask`) and standalone issue (`Task`) through th
 1. **Start**: before any other work, the agent that takes the ticket assigns it to the user (`jira issue assign <KEY>-123 "$(jira me)"`) and moves it to `In Progress`. With `/implement-spec`, each implementer subagent does this for its own ticket.
 2. **Finish the work**: when the code is written and its tests pass, the same agent posts a comment with what it did and the branch or commit, then moves the ticket to `In Review`.
 3. **Review**: when every ticket of the spec is `In Review`, `/code-review` runs on the integration branch, and its fixes land.
-4. **Done**: after the review fixes land, move each ticket to `Done`, then close the spec (see **Close the spec**). Work with no code-review step, such as one ticket through `/implement`, runs `/code-review` on its branch before it moves the ticket to `Done`.
+4. **Done**: only after the user merges the PR into the default branch. Until the merge, each ticket stays in `In Review`. After the merge, the commander moves each ticket to `Done`, then closes the spec (see **Close the spec**). Work with no code-review step, such as one ticket through `/implement`, runs `/code-review` on its branch before it goes to `In Review`.
 
 Jira closes work only through these transitions. A pull request never closes a Jira issue, so `/implement-spec` treats this tracker as one that does not close work through PRs. A PR title carries the Jira key only to link the two.
 

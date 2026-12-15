@@ -27,6 +27,14 @@ Run the tests through `uv`. Do not run them with a bare `python` or `pytest` com
 - Run the Postgres tests: set `TEST_DATABASE_URL` to a test database, then run `uv run pytest -q tests/infrastructure/test_postgres_router_repository.py`. Without `TEST_DATABASE_URL`, pytest skips these tests.
 - The browser contract tests in `tests/presentation/web/` need Node.js. Without Node.js, pytest skips them.
 
+**Test levels**: each level runs a different set of tests.
+
+1. **Ticket branch**: run only the test files that the ticket changed or added. Then run `uv run pytest -q tests/presentation/web` (about 15 seconds). Do not run all tests on a ticket branch.
+2. **Integration branch**: run all tests one time before you push. Set `TEST_DATABASE_URL` first. On a local machine, one full run takes about 8 minutes.
+3. **Pull request**: the `Tests` workflow is the last check. It has Postgres and takes about 2.5 to 3 minutes.
+
+For a full run, write the output to a file: `uv run pytest -q -rs > <scratchpad>/pytest.txt 2>&1`. Then read the file with `tail` and `grep`. Do not run the tests again only to see the result.
+
 The `Tests` workflow (`.github/workflows/tests.yml`) runs `uv run pytest -q -rs` on each pull request and on each push to master. It starts a Postgres service and installs Node.js. It fails when pytest skips a test. It uses no secrets. The `Fly Deploy` workflow (`.github/workflows/fly-deploy.yml`) starts only after `Tests` passes on a push to master. When `Tests` fails, nothing deploys.
 
 ## Cursor Cloud specific instructions
