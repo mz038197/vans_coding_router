@@ -9,7 +9,7 @@ NODE = shutil.which("node")
 
 
 @pytest.mark.skipif(NODE is None, reason="Node.js is required for browser contract tests")
-def test_portal_shows_a_notice_before_and_after_the_portal_session_stops():
+def test_portal_warns_before_the_end_and_leaves_for_the_sign_in_page_after_it():
     test_file = Path(__file__).with_name("test_portal_session_expiry_notice.mjs")
     completed = subprocess.run(
         [NODE, "--test", str(test_file)],
