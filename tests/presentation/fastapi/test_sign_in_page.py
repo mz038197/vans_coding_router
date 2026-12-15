@@ -149,6 +149,50 @@ def test_without_google_the_sign_in_page_offers_only_the_invite_code(tmp_path):
     assert 'value="google"' not in page.text
 
 
+# After the Portal ends a Router Sign-in (VC-261, VC-265)
+
+EXPIRED = "登入已過期，請重新登入"
+
+
+def test_the_sign_in_page_says_the_sign_in_expired_for_expired_1(tmp_path):
+    page = Browser(tmp_path).client.get("/signin?expired=1").text
+
+    assert EXPIRED in page
+    assert page.index(EXPIRED) < page.index("<form")
+
+
+def test_the_sign_in_page_says_nothing_about_expiry_without_expired_1(tmp_path):
+    b = Browser(tmp_path)
+
+    for address in ("/signin", "/signin?expired=0", "/signin?expired=true", "/signin?expired=", "/signin?expired=11"):
+        assert EXPIRED not in b.client.get(address).text, address
+
+
+def test_after_expiry_the_sign_in_page_shows_nothing_from_the_address_and_returns_to_the_portal(tmp_path):
+    """Open redirect regression (VC-265): expired=1 is only a switch."""
+    b = Browser(tmp_path)
+    session = b.class_session()
+    query = "expired=1&next=https://evil.example/&return=//evil.example/&redirect_uri=https://evil.example/"
+
+    page = b.client.get(f"/signin?{query}").text
+    signed_in = b.client.post(
+        f"/signin?{query}",
+        data={"method": "nickname", "invite_code": session["invite_code"], "nickname": "小明"},
+    )
+    google = b.client.post(f"/signin?{query}", data={"method": "google"})
+    state = parse_qs(urlsplit(google.headers["location"]).query)["state"][0]
+    with patch.object(GoogleOAuthService, "exchange_code", new=AsyncMock(return_value=MING)):
+        callback = b.client.get(
+            f"/auth/google/callback?{query}", params={"code": "fake", "state": state}
+        )
+
+    assert EXPIRED in page
+    assert "evil.example" not in page
+    assert 'action="/signin"' in page
+    assert signed_in.headers["location"] == "/portal"
+    assert callback.headers["location"] == "/portal"
+
+
 # The Origin of each form post
 
 
