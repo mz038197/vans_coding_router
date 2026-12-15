@@ -6,6 +6,7 @@ import pytest
 
 from src.domain.entities.chat import ChatCompletionRequest, ChatMessage
 from src.domain.errors import UpstreamServiceError
+from src.domain.extra_usage import is_key_failover_exhaustion
 from src.infrastructure.config import ProviderSettings
 from src.infrastructure.gateways.openai_compatible_gateway import OpenAICompatibleGateway
 
@@ -329,3 +330,129 @@ async def test_decision_extra_usage_quarantine_blocks_following_chat(monkeypatch
     assert paths[2].endswith("/chat/completions")
     assert gateway._pool.status()["keys"][0]["quarantined"] is True
     assert gateway._pool.status()["keys"][1]["quarantined"] is False
+
+
+def _openai_gateway(monkeypatch) -> OpenAICompatibleGateway:
+    monkeypatch.setenv("K1", "key-a")
+    monkeypatch.setenv("K2", "key-b")
+    return OpenAICompatibleGateway(
+        ProviderSettings(
+            name="openai",
+            type="openai_compatible",
+            base_url="https://example.test/v1",
+            api_key_envs=("K1", "K2"),
+            acquire_delay_ms=0,
+            quarantine_ttl_sec=3600,
+        ),
+        timeout=5.0,
+    )
+
+
+_OPENAI_INSUFFICIENT_QUOTA = (
+    '{"error":{"message":"You exceeded your current quota.","type":"insufficient_quota",'
+    '"param":null,"code":"insufficient_quota"}}'
+)
+_OPENAI_RATE_LIMIT = (
+    '{"error":{"message":"Rate limit reached for requests.","type":"requests",'
+    '"param":null,"code":"rate_limit_exceeded"}}'
+)
+
+
+def _quarantined(gateway: OpenAICompatibleGateway) -> list[bool]:
+    return [item["quarantined"] for item in gateway._pool.status()["keys"]]
+
+
+@pytest.mark.asyncio
+async def test_openai_request_quarantines_key_and_failovers_on_insufficient_quota(monkeypatch):
+    gateway = _openai_gateway(monkeypatch)
+    exhausted = _response(429, text=_OPENAI_INSUFFICIENT_QUOTA)
+    ok = _response(200, text="{}", json_body={"ok": True})
+    gateway._client = MagicMock()
+    gateway._client.request = AsyncMock(side_effect=[exhausted, ok])
+
+    response = await gateway._request("POST", "/chat/completions", json={"model": "x"})
+
+    assert response.status_code == 200
+    auth_headers = [call.kwargs["headers"]["Authorization"] for call in gateway._client.request.await_args_list]
+    assert auth_headers == ["Bearer key-a", "Bearer key-b"]
+    assert _quarantined(gateway) == [True, False]
+    assert gateway._pool.in_flight_snapshot() == [0, 0]
+
+
+@pytest.mark.asyncio
+async def test_openai_stream_quarantines_key_and_failovers_on_insufficient_quota(monkeypatch):
+    gateway = _openai_gateway(monkeypatch)
+
+    failed = MagicMock()
+    failed.status_code = 429
+    failed.aread = AsyncMock(return_value=_OPENAI_INSUFFICIENT_QUOTA.encode())
+    failed.__aenter__ = AsyncMock(return_value=failed)
+    failed.__aexit__ = AsyncMock(return_value=None)
+
+    class _OkStream:
+        status_code = 200
+
+        async def aiter_bytes(self):
+            yield b"data: ok\n\n"
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+    gateway._client = MagicMock()
+    gateway._client.stream = MagicMock(side_effect=[failed, _OkStream()])
+
+    chunks = [chunk async for chunk in gateway._stream("POST", "/responses", json={})]
+
+    assert chunks == [b"data: ok\n\n"]
+    auth_headers = [call.kwargs["headers"]["Authorization"] for call in gateway._client.stream.call_args_list]
+    assert auth_headers == ["Bearer key-a", "Bearer key-b"]
+    assert _quarantined(gateway) == [True, False]
+    assert gateway._pool.in_flight_snapshot() == [0, 0]
+
+
+@pytest.mark.asyncio
+async def test_openai_request_does_not_quarantine_on_rate_limit(monkeypatch):
+    gateway = _openai_gateway(monkeypatch)
+    gateway._client = MagicMock()
+    gateway._client.request = AsyncMock(return_value=_response(429, text=_OPENAI_RATE_LIMIT))
+
+    result = await gateway._request("POST", "/chat/completions", json={"model": "x"})
+
+    assert result.status_code == 429
+    assert gateway._client.request.await_count == 1
+    assert _quarantined(gateway) == [False, False]
+
+
+@pytest.mark.asyncio
+async def test_openrouter_request_does_not_quarantine_on_openai_insufficient_quota(monkeypatch):
+    gateway = _openrouter_gateway(monkeypatch)
+    gateway._client = MagicMock()
+    gateway._client.request = AsyncMock(return_value=_response(429, text=_OPENAI_INSUFFICIENT_QUOTA))
+
+    result = await gateway._request("POST", "/chat/completions", json={"model": "x"})
+
+    assert result.status_code == 429
+    assert gateway._client.request.await_count == 1
+    assert _quarantined(gateway) == [False, False]
+
+
+@pytest.mark.asyncio
+async def test_openai_all_keys_out_of_credit_raise_a_credit_exhaustion_error(monkeypatch):
+    gateway = _openai_gateway(monkeypatch)
+    gateway._client = MagicMock()
+    gateway._client.request = AsyncMock(return_value=_response(429, text=_OPENAI_INSUFFICIENT_QUOTA))
+
+    with pytest.raises(UpstreamServiceError) as first:
+        await gateway._request("POST", "/chat/completions", json={"model": "x"})
+    with pytest.raises(UpstreamServiceError) as later:
+        await gateway._request("POST", "/chat/completions", json={"model": "x"})
+
+    assert gateway._client.request.await_count == 2
+    assert _quarantined(gateway) == [True, True]
+    for exc in (first.value, later.value):
+        assert exc.status_code == 402
+        assert is_key_failover_exhaustion(exc.status_code, exc.details["body"])
+        assert exc.user_facing_message() == "You exceeded your current quota."

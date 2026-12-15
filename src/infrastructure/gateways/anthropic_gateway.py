@@ -50,6 +50,11 @@ from src.infrastructure.gateways.anthropic_request_translation import (
     messages_request_from_chat,
     messages_request_from_responses,
 )
+from src.infrastructure.gateways.credit_exhaustion_error import (
+    credit_exhaustion_error,
+    default_credit_exhaustion_message,
+    json_or_text,
+)
 from src.infrastructure.gateways.slot_policy import wait_for_pool_slot
 from src.infrastructure.gateways.upstream_key_pool import NoSelectableUpstreamKeyError, UpstreamKeyPool
 
@@ -62,7 +67,7 @@ _MESSAGES_PATH = "/messages"
 _MODELS_PATH = "/models"
 # `lifecycle[]` is an array filter; Anthropic answers a bare `lifecycle` with a 400.
 _MODELS_PARAMS = {"lifecycle[]": "active", "limit": "1000"}
-DEFAULT_CREDIT_EXHAUSTION_MESSAGE = "Anthropic credit is exhausted or a spend limit was reached"
+DEFAULT_CREDIT_EXHAUSTION_MESSAGE = default_credit_exhaustion_message("Anthropic")
 CONTENT_REFUSAL_MESSAGE = "Claude 拒絕回應這個請求，請換個說法再試"
 
 
@@ -121,7 +126,7 @@ class AnthropicGateway:
             raise UpstreamServiceError(
                 status_code=response.status_code,
                 backend=self.provider.name,
-                body=_json_or_text(response.text),
+                body=json_or_text(response.text),
             )
         listed = response.json()
         return {
@@ -196,10 +201,8 @@ class AnthropicGateway:
     # Optional methods the routing gateway and Portal call through getattr.
     # The money overlays (attach_*) are deliberately absent: Anthropic has no balance API.
 
-    def pool_status(self, *, limited_only: bool = False) -> dict[str, Any] | None:
+    def pool_status(self) -> dict[str, Any] | None:
         if self._pool is None:
-            return None
-        if limited_only and self.provider.max_concurrent_per_key <= 0:
             return None
         raw = self._pool.status()
         label_prefix = self.provider.name.upper()
@@ -306,7 +309,7 @@ class AnthropicGateway:
                                 raise UpstreamServiceError(
                                     status_code=response.status_code,
                                     backend=self.provider.name,
-                                    body=_json_or_text(text),
+                                    body=json_or_text(text),
                                 )
                             last_error = self._quarantine_exhausted_key(pool, index, text)
                             tried.add(index)
@@ -355,16 +358,10 @@ class AnthropicGateway:
     def _quarantine_exhausted_key(self, pool: UpstreamKeyPool, index: int, text: str) -> UpstreamServiceError:
         message = extract_upstream_error_text(text) or DEFAULT_CREDIT_EXHAUSTION_MESSAGE
         pool.quarantine(index, message)
-        return self._credit_exhaustion_error(message, upstream=_json_or_text(text))
+        return self._credit_exhaustion_error(message, upstream=text)
 
     def _credit_exhaustion_error(self, message: str, *, upstream: Any = None) -> UpstreamServiceError:
-        # Anthropic's exhaustion bodies carry no OpenRouter or Ollama marker, so the router's
-        # provider-agnostic checks (vcr-auto, operator alerts) would miss them. Re-shape them as
-        # a 402 Credit Exhaustion; the student still reads Anthropic's own message.
-        body: dict[str, Any] = {"error": {"type": "payment_required", "message": message}}
-        if upstream is not None:
-            body["upstream"] = upstream
-        return UpstreamServiceError(status_code=402, backend=self.provider.name, body=body)
+        return credit_exhaustion_error(message, backend=self.provider.name, upstream=upstream)
 
     def _content_refusal_error(self) -> UpstreamServiceError:
         # A refusal is Claude's answer, not a failing key or Model ID: no quarantine, vcr-auto stops.
@@ -468,10 +465,3 @@ async def _sse_events(response: httpx.Response) -> AsyncGenerator[dict[str, Any]
             return
         if isinstance(event, dict):
             yield event
-
-
-def _json_or_text(text: str) -> Any:
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        return text

@@ -13,6 +13,8 @@ is needed.
   No `id_token_hint` is needed, and there is no confirmation page. The router ends the browser's
   Router Sign-in, deletes its cookie, and sends the browser to Google's sign-out. It does not return
   to the website.
+- `id_token_signing_alg_values_supported` has one value: the algorithm of the router signing key.
+  It is `RS256` for an RSA key and `ES256` for an EC P-256 key. The example shows an RSA key.
 - `claims_supported` includes `sid`, the id of the Router Sign-in that made an ID token. See
   `docs/contracts/id-token/README.md`.
 
