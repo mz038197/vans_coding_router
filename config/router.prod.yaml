@@ -72,9 +72,7 @@ routing:
 web_search:
   api_key_env: "TAVILY_API_KEY"
 
-# OAuth Clients (ADR 0094). In production, this block needs VCR_OAUTH_SIGNING_KEY as a Fly secret:
-# with a client registered and no signing key, production refuses to start.
-# See guide/DEPLOYMENT.md (OAuth authorization server).
+# OAuth Clients (ADR 0094). Signing key: see guide/DEPLOYMENT.md (OAuth authorization server, step 1).
 oauth:
   # Registered Clients (ADR 0106) register themselves at POST /oauth/register. Each redirect URI
   # must be an http 127.0.0.1 or localhost URI (any port), or match one entry here exactly.
