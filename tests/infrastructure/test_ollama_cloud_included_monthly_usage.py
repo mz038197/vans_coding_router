@@ -78,7 +78,7 @@ async def test_overlay_attaches_included_monthly_usage_and_hides_secrets(monkeyp
         usage_client=client,
     )
     routing = RoutingGateway({"ollama_cloud": ollama})
-    snapshot = routing.pool_status(limited_only=True)
+    snapshot = routing.pool_status()
     status = await routing.overlay_included_monthly_usage(snapshot)
     keys = status["providers"]["ollama_cloud"]["pool"]["keys"]
     meters = [item["included_monthly_usage"] for item in keys]
@@ -109,7 +109,7 @@ async def test_one_key_usage_error_leaves_other_key_and_in_flight(monkeypatch):
         usage_client=client,
     )
     routing = RoutingGateway({"ollama_cloud": ollama})
-    status = await routing.overlay_included_monthly_usage(routing.pool_status(limited_only=True))
+    status = await routing.overlay_included_monthly_usage(routing.pool_status())
     keys = status["providers"]["ollama_cloud"]["pool"]["keys"]
     assert len(keys) == 2
     assert keys[0]["included_monthly_usage"] is None
@@ -133,7 +133,7 @@ async def test_usage_timeout_marks_only_that_key_unavailable(monkeypatch):
         usage_client=client,
     )
     routing = RoutingGateway({"ollama_cloud": ollama})
-    status = await routing.overlay_included_monthly_usage(routing.pool_status(limited_only=True))
+    status = await routing.overlay_included_monthly_usage(routing.pool_status())
     keys = status["providers"]["ollama_cloud"]["pool"]["keys"]
     assert keys[0]["included_monthly_usage"] is None
     assert keys[1]["included_monthly_usage"]["summary"] == "$0.50 of $60 used"
@@ -154,7 +154,7 @@ async def test_session_only_usage_is_unavailable(monkeypatch):
         usage_client=client,
     )
     routing = RoutingGateway({"ollama_cloud": ollama})
-    status = await routing.overlay_included_monthly_usage(routing.pool_status(limited_only=True))
+    status = await routing.overlay_included_monthly_usage(routing.pool_status())
     keys = status["providers"]["ollama_cloud"]["pool"]["keys"]
     assert len(keys) == 1
     assert keys[0]["included_monthly_usage"] is None
@@ -176,7 +176,7 @@ async def test_unset_second_key_fetches_only_configured_key(monkeypatch):
         usage_client=client,
     )
     routing = RoutingGateway({"ollama_cloud": ollama})
-    status = await routing.overlay_included_monthly_usage(routing.pool_status(limited_only=True))
+    status = await routing.overlay_included_monthly_usage(routing.pool_status())
     keys = status["providers"]["ollama_cloud"]["pool"]["keys"]
     assert [item["label"] for item in keys] == ["OLLAMA_CLOUD 1"]
     assert set(calls) == {"secret-a"}
@@ -205,8 +205,8 @@ async def test_successful_meter_is_cached_failures_are_retried(monkeypatch):
         usage_client=client,
     )
     routing = RoutingGateway({"ollama_cloud": ollama})
-    first = await routing.overlay_included_monthly_usage(routing.pool_status(limited_only=True))
-    second = await routing.overlay_included_monthly_usage(routing.pool_status(limited_only=True))
+    first = await routing.overlay_included_monthly_usage(routing.pool_status())
+    second = await routing.overlay_included_monthly_usage(routing.pool_status())
     assert first["providers"]["ollama_cloud"]["pool"]["keys"][0]["included_monthly_usage"]["used_usd"] == 0.07
     assert first["providers"]["ollama_cloud"]["pool"]["keys"][1]["included_monthly_usage"] is None
     assert second["providers"]["ollama_cloud"]["pool"]["keys"][0]["included_monthly_usage"]["used_usd"] == 0.07
