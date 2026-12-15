@@ -2665,7 +2665,7 @@
 
     const COURSE_CARD_REFRESH_MS = 10000;
     const COURSE_CARD_LOG_LIMIT = 5;
-    let courseCardSessions = {};      // classId -> sessions, newest first
+    let courseCardSessions = {};      // classId -> sessions, in card order (sortCourseCardSessions)
     let courseCardOpen = {};          // classId -> Set of open session ids (this page load)
     let courseCardFilter = {};        // sessionId -> { email, name } student filter on the latest logs
     let courseCardType = {};          // sessionId -> resource type key filter on the latest logs
@@ -2724,6 +2724,35 @@
       }
       if (createdId != null && known.has(Number(createdId))) open.add(Number(createdId));
       return list.filter((session) => open.has(session.id)).map((session) => session.id);
+    }
+
+    // A sitting's start time for the card list order: session_at, else created_at, as the server
+    // orders them. A time that does not parse sorts as the oldest.
+    function courseCardStartAt(session) {
+      const at = Date.parse(session?.session_at || session?.created_at || '');
+      return Number.isFinite(at) ? at : -Infinity;
+    }
+
+    // The card list order (VC-270). Pure: no DOM; returns a new array.
+    // sort 'status' (the default, and the fallback for an unknown value): 進行中 then 未開始, each
+    // oldest start first, then 已結束, newest start first. 'newest' / 'oldest': start time only.
+    // The status is sessionStatusAt, the one on the card's tag. Equal start times: larger id first.
+    function sortCourseCardSessions(sessions, { course, now, sort = 'status' } = {}) {
+      const rank = { in_progress: 0, upcoming: 1, ended: 2 };
+      const rows = (sessions || []).map((session) => ({
+        session,
+        at: courseCardStartAt(session),
+        status: sessionStatusAt(session, course, now),
+      }));
+      const byTime = (a, b, newestFirst) => {
+        if (a.at !== b.at) return (newestFirst ? b.at > a.at : a.at > b.at) ? 1 : -1;
+        return (b.session.id || 0) - (a.session.id || 0);
+      };
+      let compare;
+      if (sort === 'newest') compare = (a, b) => byTime(a, b, true);
+      else if (sort === 'oldest') compare = (a, b) => byTime(a, b, false);
+      else compare = (a, b) => (rank[a.status] - rank[b.status]) || byTime(a, b, a.status === 'ended');
+      return rows.sort(compare).map((row) => row.session);
     }
 
     // Only open, in-progress cards poll, and not while the teacher is typing in a field.
@@ -2827,10 +2856,13 @@
       </section>`;
     }
 
-    function renderCourseCards(classId, sessions, { createdId = null } = {}) {
+    // A full redraw puts the cards in order. The timer only swaps status tags, so cards do not
+    // move under the teacher; they move on the next load, create, or edit.
+    function renderCourseCards(classId, serverSessions, { createdId = null } = {}) {
       const box = document.getElementById('sessions-panel');
       if (!box) return;
       const course = teacherClasses.find(c => c.id === classId);
+      const sessions = sortCourseCardSessions(serverSessions, { course, now: Date.now() });
       courseCardSessions[classId] = sessions;
       window.__sessionById = window.__sessionById || {};
       sessions.forEach((s) => { window.__sessionById[s.id] = s; });
