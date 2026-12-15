@@ -10,7 +10,9 @@ Request: `POST {ROUTER_URL}/oauth/token`
 - 200 `student-accepted.json`: the student passes the Key Check rule. The answer has `id_token`,
   `token_type`, `expires_in` and `scope`, and nothing else: no `access_token` and no
   `refresh_token`.
-  - `id_token` is the Student ID Token, signed with RS256. Verify it with `{ROUTER_URL}/oauth/jwks`.
+  - `id_token` is the Student ID Token. The router signs it with RS256 when its signing key is an
+    RSA key, and with ES256 when its signing key is an EC P-256 key. The header `alg` tells which.
+    Verify it with `{ROUTER_URL}/oauth/jwks`.
     Its claims are in `docs/contracts/id-token/student-claims.json`.
   - `expires_in` is the number of seconds until the Class Session ends.
   - `scope` is `openid student`.
