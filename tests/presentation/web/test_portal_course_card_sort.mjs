@@ -202,6 +202,7 @@ function loadRender({ course = ACTIVE, now = NOW } = {}) {
     window: {},
     teacherClasses: [{ id: 5, ...course }],
     courseCardSessions: {},
+    courseCardServerSessions: {},
     courseCardOpen: {},
     courseUsageCache: {},
     document: { getElementById: (id) => (id === "sessions-panel" ? panel : null) },
@@ -212,7 +213,7 @@ function loadRender({ course = ACTIVE, now = NOW } = {}) {
     courseCardDefaultOpenIds: () => [],
     courseCardHtml: (classId, session) => `[${session.name}]`,
   };
-  load([...SORT_FUNCTIONS, ...VIEW_FUNCTIONS, "renderCourseCards"], context);
+  load([...SORT_FUNCTIONS, "filterCourseCardSessions", "countCourseCardStatuses", ...VIEW_FUNCTIONS, "renderCourseCards"], context);
   return { context, panel };
 }
 
