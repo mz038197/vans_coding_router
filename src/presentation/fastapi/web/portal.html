@@ -2113,7 +2113,7 @@
             <input type="datetime-local" id="sessionEnd" aria-label="結束時間" title="結束時間" required value="${defaultSessionEndValue(defaultDatetimeLocalValue())}" oninput="this.dataset.touched = '1'" />
             <button onclick="createSession(${course.id})">新增課堂</button>
           </div>`}
-        ${courseCardViewHtml(course.id, readCourseCardView())}
+        <div id="courseCardView">${courseCardViewHtml(course.id, readCourseCardView())}</div>
         <div id="sessions-panel"><p class="hint">載入中…</p></div>
       `;
       loadClassSessions(course.id).catch(err => showSessionError(course.id, err.message));
@@ -2666,7 +2666,8 @@
 
     const COURSE_CARD_REFRESH_MS = 10000;
     const COURSE_CARD_LOG_LIMIT = 5;
-    let courseCardSessions = {};      // classId -> sessions, in card order (sortCourseCardSessions)
+    let courseCardSessions = {};      // classId -> the shown sessions, in card order (sorted, then filtered)
+    let courseCardServerSessions = {}; // classId -> every session of the Class, as the server sent them
     let courseCardOpen = {};          // classId -> Set of open session ids (this page load)
     let courseCardFilter = {};        // sessionId -> { email, name } student filter on the latest logs
     let courseCardType = {};          // sessionId -> resource type key filter on the latest logs
@@ -2756,6 +2757,25 @@
       return rows.sort(compare).map((row) => row.session);
     }
 
+    // The 狀態 filter (VC-275). Pure: no DOM; returns a new array in the same order.
+    // filter 'all' (the default, and the fallback for an unknown value) keeps every sitting;
+    // 'in_progress' / 'upcoming' / 'ended' keep the sittings whose sessionStatusAt is that status.
+    function filterCourseCardSessions(sessions, { course, now, filter = 'all' } = {}) {
+      const list = Array.from(sessions || []);
+      if (!['in_progress', 'upcoming', 'ended'].includes(filter)) return list;
+      return list.filter((session) => sessionStatusAt(session, course, now) === filter);
+    }
+
+    // The count of each status for the 狀態 options; all is the total. Pure: no DOM.
+    function countCourseCardStatuses(sessions, { course, now } = {}) {
+      const counts = { all: 0, in_progress: 0, upcoming: 0, ended: 0 };
+      for (const session of sessions || []) {
+        counts.all += 1;
+        counts[sessionStatusAt(session, course, now)] += 1;
+      }
+      return counts;
+    }
+
     // Only open, in-progress cards poll, and not while the teacher is typing in a field.
     function shouldAutoRefreshCourseCard({ open, inProgress, focusedTag }) {
       if (!open || !inProgress) return false;
@@ -2785,7 +2805,7 @@
     }
 
     // The card list view the teacher picked (VC-270): one JSON object for every Class, saved in
-    // localStorage. Today it holds { sort }; VC-275 adds the 狀態 filter to the same object.
+    // localStorage: { sort, filter }.
     function courseCardViewStorageKey() {
       return 'vcr.courseCards.view';
     }
@@ -2794,7 +2814,11 @@
     function normalizeCourseCardView(raw) {
       const view = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
       const sorts = ['status', 'newest', 'oldest'];
-      return { sort: sorts.includes(view.sort) ? view.sort : 'status' };
+      const filters = ['all', 'in_progress', 'upcoming', 'ended'];
+      return {
+        sort: sorts.includes(view.sort) ? view.sort : 'status',
+        filter: filters.includes(view.filter) ? view.filter : 'all',
+      };
     }
 
     // storage defaults to localStorage. Broken JSON, or a storage that throws, gives the defaults.
@@ -2820,21 +2844,36 @@
       return view;
     }
 
-    // The 排序 select above the cards, in the course toolbar look.
-    function courseCardViewHtml(classId, view) {
-      const sort = normalizeCourseCardView(view).sort;
-      const options = [['status', '依狀態'], ['newest', '開始時間：新到舊'], ['oldest', '開始時間：舊到新']]
-        .map(([value, label]) => `<option value="${value}"${value === sort ? ' selected' : ''}>${escapeHtml(label)}</option>`)
+    // The 排序 and 狀態 selects above the cards, in the course toolbar look. counts (from
+    // countCourseCardStatuses) adds the count after each 狀態 option; before the load it is absent.
+    function courseCardViewHtml(classId, view, counts = null) {
+      const { sort, filter } = normalizeCourseCardView(view);
+      const optionsHtml = (choices, picked) => choices
+        .map(([value, label]) => `<option value="${value}"${value === picked ? ' selected' : ''}>${escapeHtml(label)}</option>`)
         .join('');
+      const sortOptions = optionsHtml([['status', '依狀態'], ['newest', '開始時間：新到舊'], ['oldest', '開始時間：舊到新']], sort);
+      const filterOptions = optionsHtml(
+        [['all', '全部'], ['in_progress', '進行中'], ['upcoming', '未開始'], ['ended', '已結束']]
+          .map(([value, label]) => [value, counts ? `${label} (${Number(counts[value]) || 0})` : label]),
+        filter,
+      );
       return `<div class="course-toolbar course-card-view">
-          <select id="courseCardSort" aria-label="排序" onchange="onCourseCardSortChange(${Number(classId)}, this.value)">${options}</select>
+          <select id="courseCardSort" aria-label="排序" onchange="onCourseCardSortChange(${Number(classId)}, this.value)">${sortOptions}</select>
+          <select id="courseCardFilter" aria-label="狀態" onchange="onCourseCardFilterChange(${Number(classId)}, this.value)">${filterOptions}</select>
         </div>`;
     }
 
     // A new sort is a full redraw: the cards move, and the open ones load their logs again.
     function onCourseCardSortChange(classId, sort) {
       writeCourseCardView(undefined, { sort });
-      renderCourseCards(classId, courseCardSessions[classId] || []);
+      renderCourseCards(classId, courseCardServerSessions[classId] || []);
+      loadCourseActivity(classId).catch(() => {});
+    }
+
+    // A new filter is a full redraw from every sitting of the Class, like a new sort.
+    function onCourseCardFilterChange(classId, filter) {
+      writeCourseCardView(undefined, { filter });
+      renderCourseCards(classId, courseCardServerSessions[classId] || []);
       loadCourseActivity(classId).catch(() => {});
     }
 
@@ -2917,8 +2956,14 @@
       const box = document.getElementById('sessions-panel');
       if (!box) return;
       const course = teacherClasses.find(c => c.id === classId);
-      const { sort } = readCourseCardView();
-      const sessions = sortCourseCardSessions(serverSessions, { course, now: Date.now(), sort });
+      const now = Date.now();
+      // A new sitting must show, so the filter goes back to 全部 (and is saved).
+      const view = createdId != null ? writeCourseCardView(undefined, { filter: 'all' }) : readCourseCardView();
+      courseCardServerSessions[classId] = Array.from(serverSessions || []);
+      const sorted = sortCourseCardSessions(serverSessions, { course, now, sort: view.sort });
+      const sessions = filterCourseCardSessions(sorted, { course, now, filter: view.filter });
+      const viewBox = document.getElementById('courseCardView');
+      if (viewBox) viewBox.innerHTML = courseCardViewHtml(classId, view, countCourseCardStatuses(sorted, { course, now }));
       courseCardSessions[classId] = sessions;
       window.__sessionById = window.__sessionById || {};
       sessions.forEach((s) => { window.__sessionById[s.id] = s; });
@@ -2934,8 +2979,12 @@
       }
       if (createdId != null) writeSavedCourseCards(classId);
       const open = courseCardOpen[classId];
-      if (!sessions.length) {
+      if (!sorted.length) {
         box.innerHTML = '<p class="hint">尚無課堂，用上面的表單新增第一堂。</p>';
+        return;
+      }
+      if (!sessions.length) {
+        box.innerHTML = '<p class="hint">沒有符合的課堂</p>';
         return;
       }
       box.innerHTML = sessions.map((session) => courseCardHtml(classId, session, course, open.has(session.id))).join('');

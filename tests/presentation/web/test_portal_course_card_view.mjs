@@ -133,7 +133,8 @@ test("the 排序 select has the three choices, marks the saved one, and uses the
   assert.match(html, /class="course-toolbar[ "]/);
   assert.match(html, /<select[^>]*aria-label="排序"/);
   assert.match(html, /onCourseCardSortChange\(5, this\.value\)/);
-  const options = [...html.matchAll(/<option value="([^"]+)"( selected)?>([^<]+)<\/option>/g)].map((m) => [m[1], Boolean(m[2]), m[3]]);
+  const sortSelect = html.slice(html.indexOf('aria-label="排序"'), html.indexOf("</select>"));
+  const options = [...sortSelect.matchAll(/<option value="([^"]+)"( selected)?>([^<]+)<\/option>/g)].map((m) => [m[1], Boolean(m[2]), m[3]]);
   assert.deepEqual(options, [
     ["status", false, "依狀態"],
     ["newest", true, "開始時間：新到舊"],
@@ -187,6 +188,7 @@ function loadRender({ storage = memoryStorage(), course = ACTIVE } = {}) {
     localStorage: storage,
     teacherClasses: [{ id: 5, ...course }],
     courseCardSessions: {},
+    courseCardServerSessions: {},
     courseCardOpen: {},
     courseUsageCache: {},
     document: { getElementById: (id) => (id === "sessions-panel" ? panel : null) },
@@ -200,7 +202,7 @@ function loadRender({ storage = memoryStorage(), course = ACTIVE } = {}) {
       activity.push(classId);
     },
   };
-  load([...SORT_FUNCTIONS, ...VIEW_FUNCTIONS, "renderCourseCards", "onCourseCardSortChange"], context);
+  load([...SORT_FUNCTIONS, "filterCourseCardSessions", "countCourseCardStatuses", ...VIEW_FUNCTIONS, "renderCourseCards", "onCourseCardSortChange"], context);
   return { context, panel, storage, activity };
 }
 
