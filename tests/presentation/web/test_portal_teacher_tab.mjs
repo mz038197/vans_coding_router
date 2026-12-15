@@ -72,15 +72,17 @@ function loadTeacherTabFns() {
     "refresh",
     "reloadSessionViews",
     "toggleDeviceSessions",
+    "restoreTabAfterSignIn",
   ];
   const code = [
     "const TEACHER_TAB_IDS = ['inviteTab', 'keyTab', 'classTab', 'monitorTab', 'probeTab', 'adminTab'];",
+    "const PORTAL_TAB_KEY = 'vcr_portal_tab';",
     ...names.map((name) => extractNamedFunction(portalHtml, name)),
   ].join("\n");
   return { code, names };
 }
 
-function makeSandbox({ activeTab = "keyTab", selectedCourseId = "7" } = {}) {
+function makeSandbox({ activeTab = "keyTab", selectedCourseId = "7", savedTab = null } = {}) {
   const tabIds = ["inviteTab", "keyTab", "classTab", "monitorTab", "probeTab", "adminTab"];
   const byId = {};
   const pageMain = {
@@ -121,7 +123,14 @@ function makeSandbox({ activeTab = "keyTab", selectedCourseId = "7" } = {}) {
   byId.courseSearch = { value: "" };
   byId.courseDetail = { innerHTML: "" };
 
+  const store = new Map(savedTab === null ? [] : [["vcr_portal_tab", savedTab]]);
   const sandbox = {
+    sessionStorage: {
+      store,
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    },
     selectedCourseId,
     currentUserId: null,
     currentRoles: ["student"],
@@ -169,6 +178,7 @@ function makeSandbox({ activeTab = "keyTab", selectedCourseId = "7" } = {}) {
     renderTeacherKeyMeta() {},
     renderCourseDetailPanel() {},
     syncMonitorCourseSelect() {},
+    ensureLogResourceTypes() {},
     syncProbeApiKey() {},
     startUpstreamPoolsPoll() {},
     stopUpstreamPoolsPoll() {},
@@ -253,6 +263,84 @@ test("session-settings reload keeps 我的課程 when it is current", async () =
   assert.equal(byId.keyTab.classList.contains("hidden"), true);
   assert.equal(sandbox.selectedCourseId, "7");
   assert.equal(byId.courseSelect.value, "7");
+});
+
+// ---- After the sign-in again, the Portal opens the saved tab (VC-268) ----
+
+const STUDENT_ME = { id: 2, roles: ["student"], standing: { teacher: false, admin: false }, keys: [], classes: [] };
+const TEACHER_ME = { id: 1, roles: ["teacher"], standing: { teacher: true, admin: false }, keys: [], classes: [] };
+const ADMIN_ME = { id: 3, roles: ["admin"], standing: { teacher: false, admin: true }, keys: [], classes: [] };
+
+// A page that opens fresh after the Sign-in Page: the HTML default tab is 課堂邀請碼.
+function signedInAgain(me, savedTab) {
+  const page = makeSandbox({ activeTab: "inviteTab", savedTab });
+  page.sandbox.api = async (path) => (path === "/auth/me" ? me : {});
+  return page;
+}
+
+test("a teacher returns to 我的課程, 課堂監看 and 模型測試", async () => {
+  for (const tab of ["classTab", "monitorTab", "probeTab"]) {
+    const { sandbox, byId, navButtons } = signedInAgain(TEACHER_ME, tab);
+    await sandbox.refresh();
+    assert.equal(activeTab(navButtons), tab);
+    assert.equal(byId[tab].classList.contains("hidden"), false);
+    assert.equal(byId.inviteTab.classList.contains("hidden"), true);
+  }
+});
+
+test("an admin returns to 管理", async () => {
+  const { sandbox, byId, navButtons } = signedInAgain(ADMIN_ME, "adminTab");
+  await sandbox.refresh();
+  assert.equal(activeTab(navButtons), "adminTab");
+  assert.equal(byId.adminTab.classList.contains("hidden"), false);
+});
+
+test("a teacher who is not an admin gets the default tab for adminTab", async () => {
+  const { sandbox, byId, navButtons } = signedInAgain(TEACHER_ME, "adminTab");
+  await sandbox.refresh();
+  assert.equal(activeTab(navButtons), "inviteTab");
+  assert.equal(byId.adminTab.classList.contains("hidden"), true);
+});
+
+test("a student gets the default page for adminTab, a teacher tab, or an unknown id", async () => {
+  for (const saved of ["adminTab", "classTab", "monitorTab", "teacher", "javascript:alert(1)"]) {
+    const { sandbox, byId, navButtons } = signedInAgain(STUDENT_ME, saved);
+    await sandbox.refresh();
+    assert.equal(byId.teacher.classList.contains("hidden"), true);
+    assert.equal(activeTab(navButtons), "inviteTab");
+    for (const tab of ["keyTab", "classTab", "monitorTab", "probeTab", "adminTab"]) {
+      assert.equal(byId[tab].classList.contains("hidden"), true);
+    }
+    assert.equal(sandbox.sessionStorage.getItem("vcr_portal_tab"), null);
+  }
+});
+
+test("a teacher gets the default tab for an unknown id", async () => {
+  for (const saved of ["", "student", "deviceSessions", "constructor"]) {
+    const { sandbox, navButtons } = signedInAgain(TEACHER_ME, saved);
+    await sandbox.refresh();
+    assert.equal(activeTab(navButtons), "inviteTab");
+  }
+});
+
+test("the saved tab is read one time: the next page load opens the default tab", async () => {
+  const first = signedInAgain(TEACHER_ME, "monitorTab");
+  await first.sandbox.refresh();
+  assert.equal(activeTab(first.navButtons), "monitorTab");
+  assert.equal(first.sandbox.sessionStorage.getItem("vcr_portal_tab"), null);
+  // Reload the page: the same browser tab keeps the same sessionStorage.
+  const again = signedInAgain(TEACHER_ME, null);
+  again.sandbox.sessionStorage = first.sandbox.sessionStorage;
+  await again.sandbox.refresh();
+  assert.equal(activeTab(again.navButtons), "inviteTab");
+});
+
+test("a later refresh in the same page keeps the current tab", async () => {
+  const { sandbox, navButtons } = signedInAgain(TEACHER_ME, "probeTab");
+  await sandbox.refresh();
+  sandbox.showTab("keyTab");
+  await sandbox.refresh();
+  assert.equal(activeTab(navButtons), "keyTab");
 });
 
 test("prompt logging toggle does not start personal API Key", () => {
