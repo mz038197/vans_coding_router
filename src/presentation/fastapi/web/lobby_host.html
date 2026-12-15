@@ -105,7 +105,8 @@
         headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
         ...opts,
       });
-      if (res.status === 401) { location.href = '/portal'; throw new Error('未登入'); }
+      // ADR 0111 (VC-261): the Router Sign-in ended, so go to the Sign-in Page at once.
+      if (res.status === 401) { location.replace('/signin?expired=1'); throw new Error('未登入'); }
       if (res.status === 403) throw new Error('權限不足');
       const text = await res.text();
       let data = null;
