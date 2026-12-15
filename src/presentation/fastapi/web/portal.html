@@ -1232,23 +1232,28 @@
     }
 
     // ADR 0111: a Portal Session stops two hours after the sign-in. The Portal warns
-    // 5 minutes before, and says 「登入已過期」 after a 401.
+    // 5 minutes before. After the end it leaves for the Sign-in Page (VC-261).
     let portalSessionExpiresAt = null;
-    let lastPortalApiStatus = null;
+    // Set at the first good /auth/me: only a page that signed in leaves at a 401.
+    let portalSignedIn = false;
+    let portalLeaving = false;
+    let portalSessionCheckTimer = null;
 
-    function portalSessionNotice(expiresAt, now, lastApiStatus) {
+    function portalSessionNotice(expiresAt, now) {
       // The expiring text below says 5 minutes. Change both together.
       const EXPIRING_WINDOW_MS = 5 * 60 * 1000;
-      const expired = {kind: 'expired', message: '登入已過期', action: '重新登入'};
-      if (lastApiStatus === 401) return expired;
       const end = expiresAt ? new Date(expiresAt).getTime() : NaN;
       if (Number.isNaN(end)) return null;
       const remaining = end - now;
-      if (remaining <= 0) return expired;
-      if (remaining <= EXPIRING_WINDOW_MS) {
+      if (remaining > 0 && remaining <= EXPIRING_WINDOW_MS) {
         return {kind: 'expiring', message: '登入將在 5 分鐘後過期', action: '重新登入'};
       }
       return null;
+    }
+
+    function portalSessionEnded(expiresAt, now) {
+      const end = expiresAt ? new Date(expiresAt).getTime() : NaN;
+      return !Number.isNaN(end) && end <= now;
     }
 
     function renderPortalSessionNotice(notice) {
@@ -1259,7 +1264,6 @@
         return;
       }
       box.setAttribute('data-kind', notice.kind);
-      box.setAttribute('role', notice.kind === 'expired' ? 'alert' : 'status');
       document.getElementById('portalSessionNoticeText').textContent = notice.message;
       const action = document.getElementById('portalSessionNoticeAction');
       action.textContent = notice.action;
@@ -1271,19 +1275,53 @@
     function updatePortalSessionNotice() {
       // No expiry means no sign-in on this page yet: the login screen covers that case.
       if (!portalSessionExpiresAt) return;
-      renderPortalSessionNotice(
-        portalSessionNotice(portalSessionExpiresAt, Date.now(), lastPortalApiStatus),
-      );
+      renderPortalSessionNotice(portalSessionNotice(portalSessionExpiresAt, Date.now()));
     }
 
-    function notePortalApiStatus(status) {
-      lastPortalApiStatus = status;
+    // Each 15 seconds. After the end time the Portal asks /auth/me: api() leaves at a 401.
+    async function checkPortalSession() {
+      if (!portalSessionExpiresAt) return;
       updatePortalSessionNotice();
+      if (!portalSessionEnded(portalSessionExpiresAt, Date.now())) return;
+      try {
+        const me = await api('/auth/me');
+        portalSessionExpiresAt = (me && me.session_expires_at) || null;
+      } catch (_) { /* a 403 or a network error does not leave */ }
+    }
+
+    // ADR 0111 (VC-261): leave for the Sign-in Page. It runs one time only.
+    function leaveForSignIn() {
+      if (portalLeaving) return;
+      portalLeaving = true;
+      // 1. Hide the app: the menu, the tab content, and the name.
+      document.getElementById('appShell')?.classList.add('hidden');
+      const who = document.getElementById('navWho');
+      if (who) who.innerHTML = '';
+      // 2. Stop the poll timers.
+      stopUpstreamPoolsPoll();
+      stopCourseCardTimer();
+      if (portalSessionCheckTimer != null) {
+        clearInterval(portalSessionCheckTimer);
+        portalSessionCheckTimer = null;
+      }
+      // 3. VC-268 saves the id of the current tab in sessionStorage here.
+      // 4. The next person may sign in in this browser tab: delete the Probe API Key.
+      try { sessionStorage.removeItem('vcr_probe_api_key'); } catch (_) {}
+      // 5. Go to the Sign-in Page in place of this page.
+      location.replace('/signin?expired=1');
+    }
+
+    function notePortalApiStatus(url, status) {
+      if (url === '/auth/me' && status >= 200 && status < 300) portalSignedIn = true;
+      if (status === 401 && portalSignedIn) leaveForSignIn();
     }
 
     async function api(url, options = {}) {
+      // 6. After the Portal leaves, a call never ends: no error text and no alert.
+      if (portalLeaving) return new Promise(() => {});
       const r = await fetch(url, {headers: {'content-type': 'application/json'}, ...options});
-      notePortalApiStatus(r.status);
+      notePortalApiStatus(url, r.status);
+      if (portalLeaving) return new Promise(() => {});
       const text = await r.text();
       if (!r.ok) {
         let message = text || r.statusText;
@@ -2973,6 +3011,13 @@
     function ensureCourseCardTimer() {
       if (courseCardTimer != null) return;
       courseCardTimer = setInterval(() => { tickCourseCards().catch(() => {}); }, COURSE_CARD_REFRESH_MS);
+    }
+
+    function stopCourseCardTimer() {
+      if (courseCardTimer != null) {
+        clearInterval(courseCardTimer);
+        courseCardTimer = null;
+      }
     }
 
     async function tickCourseCards() {
@@ -6155,7 +6200,7 @@ snippets:
       .catch(() => showLoginShell());
     refresh()
       .catch(() => showLoginShell());
-    setInterval(updatePortalSessionNotice, 15000);
+    portalSessionCheckTimer = setInterval(() => { checkPortalSession(); }, 15000);
   </script>
 </body>
 </html>

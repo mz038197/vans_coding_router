@@ -66,7 +66,7 @@ function fakeElement() {
   return { hidden: true, textContent: "", href: "", attributes: {}, setAttribute(k, v) { this.attributes[k] = v; } };
 }
 
-for (const kind of ["expired", "expiring"]) {
+for (const kind of ["expiring"]) {
   test(`the ${kind} notice button opens the Sign-in Page, with or without Google`, () => {
     for (const portalOauthEnabled of [true, false]) {
       const elements = {
@@ -78,7 +78,7 @@ for (const kind of ["expired", "expiring"]) {
         portalOauthEnabled,
         document: { getElementById: (id) => elements[id] ?? null },
       });
-      context.renderPortalSessionNotice({ kind, message: "登入已過期", action: "重新登入" });
+      context.renderPortalSessionNotice({ kind, message: "登入將在 5 分鐘後過期", action: "重新登入" });
       assert.equal(elements.portalSessionNoticeAction.href, "/signin");
     }
   });
