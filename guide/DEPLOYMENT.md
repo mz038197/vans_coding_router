@@ -242,7 +242,9 @@ Agent Builder 的設定：Authorization URL `https://ai.vanscoding.com/oauth/aut
 
 ### 輪換 `SESSION_SECRET`
 
-`SESSION_SECRET` 是 router 的根密鑰。只有在它外洩，或懷疑它外洩時才輪換。router 不支援新舊兩把同時有效。輪換的那一刻，用舊密鑰做出的東西全部失效。
+`SESSION_SECRET` 是 router 的根密鑰。只有在它外洩，或懷疑它外洩時才輪換。輪換的那一刻，用舊密鑰做出的東西全部失效。
+
+新舊兩把密鑰同時有效的過渡期：決定不做。原因是密鑰外洩時，舊密鑰應該馬上作廢，過渡期會讓外洩的密鑰多用一段時間。
 
 **用它簽名或算出的東西**（輪換後失效）：
 
@@ -267,7 +269,7 @@ Agent Builder 的設定：Authorization URL `https://ai.vanscoding.com/oauth/aut
 |------|--------|----------|
 | 有 Router Sign-in 的老師和學生 | 不會被登出 | 不用做 |
 | 登入到一半的人（在 Google 頁面、Sign-in Page 或 Authorization Page 上） | 這一次登入失敗 | 從頭再登入一次 |
-| Registered Client（VS Code 為 MCP Server 自己註冊的） | 舊的 `client_id` 失效。Authorization Page 顯示「這個應用程式沒有登記在 VCRouter。」 | VS Code 要重新註冊。它沒有自己重新註冊時，學生在命令選擇區執行 `Authentication: Remove Dynamic Authentication Providers`，移除 `ai.vanscoding.com`，再連一次 MCP Server |
+| Registered Client（VS Code 為 MCP Server 自己註冊的） | 舊的 `client_id` 失效。Authorization Page 顯示「這個應用程式沒有登記在 VCRouter。」 | VS Code 要重新註冊。它沒有自己重新註冊時，學生在命令選擇區執行 `Authentication: Remove Dynamic Authentication Providers`，選 Client ID 以 `rc_` 開頭的那一項，按 Remove，再連一次 MCP Server |
 | refresh token（VansPod、VS Code 擴充、Agent Builder 等程式拿到的） | 全部失效。程式用它要新的 Classroom API Key 時，router 回 `invalid_grant` | 程式要學生重新登入一次 |
 | 程式手上的 Classroom API Key | 呼叫 `/v1` 和 Key Check 仍然可以，直到學生再輸入一次 Invite Code | 見下一列 |
 | 進行中 Class Session 的學生身分（student Standing） | router 用新密鑰算出的 key 和資料庫對不上，所以認為學生不在這個 Class Session。Portal 不顯示它。Authorization Page 不能「以這個身分繼續」。Student Check 回拒絕。用 `openid student` 登入的 Partner Service 網站在一分鐘內把學生登出 | 學生再輸入一次這個 Class Session 的 Invite Code（見下方說明） |
