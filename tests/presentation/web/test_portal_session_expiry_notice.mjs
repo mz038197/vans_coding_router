@@ -138,10 +138,11 @@ const LEAVE_FUNCTIONS = [
   "checkPortalSession",
   "showLoginShell",
   "showAppShell",
+  "currentTeacherTabId",
 ];
 
 // A fake browser for the Portal page. `respond(url)` gives the status and the body of each call.
-function portalPage({ respond, now = at("2026-12-14T10:00:00Z") }) {
+function portalPage({ respond, now = at("2026-12-14T10:00:00Z"), activeTab = "inviteTab" }) {
   const replaced = [];
   const fetched = [];
   const alerts = [];
@@ -175,7 +176,14 @@ function portalPage({ respond, now = at("2026-12-14T10:00:00Z") }) {
     clearInterval: (id) => cleared.push(id),
     startLoginNetwork() {},
     stopLoginNetwork() {},
-    document: { getElementById: (id) => elements[id] ?? null },
+    TEACHER_TAB_IDS: ["inviteTab", "keyTab", "classTab", "monitorTab", "probeTab", "adminTab"],
+    PORTAL_TAB_KEY: "vcr_portal_tab",
+    document: {
+      getElementById: (id) => elements[id] ?? null,
+      // The menu button of the current tab.
+      querySelector: (selector) =>
+        String(selector).includes("tab-active") ? { dataset: { tab: activeTab } } : null,
+    },
     async fetch(url) {
       fetched.push(url);
       const { status, body } = respond(url);
@@ -241,6 +249,22 @@ test("before it leaves, the Portal deletes the Probe API Key and stops the poll 
   await settledState(page.context.api("/me/sittings"));
   assert.equal(page.sessionStorage.getItem("vcr_probe_api_key"), null);
   assert.deepEqual([...page.cleared].sort(), [11, 12, 13]);
+});
+
+test("before it leaves, the Portal saves the id of the current tab (VC-268)", async () => {
+  for (const tab of ["classTab", "monitorTab", "adminTab"]) {
+    let ended = false;
+    const page = portalPage({
+      activeTab: tab,
+      respond: (url) => (ended ? { status: 401, body: {} } : { status: 200, body: url === "/auth/me" ? ME : {} }),
+    });
+    await page.context.api("/auth/me");
+    assert.equal(page.sessionStorage.getItem("vcr_portal_tab"), null);
+    ended = true;
+    await settledState(page.context.api("/me/sittings"));
+    assert.equal(page.sessionStorage.getItem("vcr_portal_tab"), tab);
+    assert.deepEqual(page.replaced, ["/signin?expired=1"]);
+  }
 });
 
 test("a 401 when the page opens shows the signed-out screen and does not leave", async () => {

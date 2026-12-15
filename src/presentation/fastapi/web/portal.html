@@ -1304,7 +1304,8 @@
         clearInterval(portalSessionCheckTimer);
         portalSessionCheckTimer = null;
       }
-      // 3. VC-268 saves the id of the current tab in sessionStorage here.
+      // 3. Save the id of the current tab. restoreTabAfterSignIn() opens it after the sign-in.
+      try { sessionStorage.setItem(PORTAL_TAB_KEY, currentTeacherTabId()); } catch (_) {}
       // 4. The next person may sign in in this browser tab: delete the Probe API Key.
       try { sessionStorage.removeItem('vcr_probe_api_key'); } catch (_) {}
       // 5. Go to the Sign-in Page in place of this page.
@@ -1479,6 +1480,23 @@
       const active = document.querySelector('.sidebar-nav-btn.tab-active[data-tab]');
       const id = active && active.dataset ? active.dataset.tab : '';
       return TEACHER_TAB_IDS.includes(id) ? id : 'inviteTab';
+    }
+
+    // VC-268: leaveForSignIn() saves the tab id here. The URL carries no return address.
+    const PORTAL_TAB_KEY = 'vcr_portal_tab';
+
+    // VC-268: after a good /auth/me, read the saved tab id one time and delete it.
+    // It gives the id only for a known tab that the new Standing can see, else null.
+    function restoreTabAfterSignIn(standing) {
+      let saved = null;
+      try {
+        saved = sessionStorage.getItem(PORTAL_TAB_KEY);
+        sessionStorage.removeItem(PORTAL_TAB_KEY);
+      } catch (_) { return null; }
+      if (!saved || !TEACHER_TAB_IDS.includes(saved)) return null;
+      if (!standing.teacher) return null;
+      if (saved === 'adminTab' && !standing.admin) return null;
+      return saved;
     }
 
     function placeClassroomInviteCard(teacherOn) {
@@ -2007,6 +2025,7 @@
       loadMySittings();
       const standing = portalStanding(me);
       const teacherOn = standing.teacher;
+      const restoredTab = restoreTabAfterSignIn(standing);
       document.getElementById('teacher').classList.toggle('hidden', !teacherOn);
       document.getElementById('appShell').classList.toggle('has-teacher-menu', teacherOn);
       placeClassroomInviteCard(teacherOn);
@@ -2017,7 +2036,7 @@
         renderTeacherKeyMeta(me.keys || []);
         syncCourseSelect();
         syncMonitorCourseSelect();
-        showTab(currentTeacherTabId());
+        showTab(restoredTab || currentTeacherTabId());
       }
       enhancePortalWithWebMcp();
     }
