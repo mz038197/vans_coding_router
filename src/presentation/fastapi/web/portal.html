@@ -1238,11 +1238,20 @@
     let portalSignedIn = false;
     let portalLeaving = false;
     let portalSessionCheckTimer = null;
+    // VC-268: leaveForSignIn() saves the tab id here. The URL carries no return address.
+    const PORTAL_TAB_KEY = 'vcr_portal_tab';
+    // The Probe tab keeps the API Key here. leaveForSignIn() deletes it.
+    const PROBE_API_KEY_STORAGE_KEY = 'vcr_probe_api_key';
+
+    // The end time of the Portal Session in ms, or NaN when it is not known.
+    function portalSessionEndTime(expiresAt) {
+      return expiresAt ? new Date(expiresAt).getTime() : NaN;
+    }
 
     function portalSessionNotice(expiresAt, now) {
       // The expiring text below says 5 minutes. Change both together.
       const EXPIRING_WINDOW_MS = 5 * 60 * 1000;
-      const end = expiresAt ? new Date(expiresAt).getTime() : NaN;
+      const end = portalSessionEndTime(expiresAt);
       if (Number.isNaN(end)) return null;
       const remaining = end - now;
       if (remaining > 0 && remaining <= EXPIRING_WINDOW_MS) {
@@ -1252,7 +1261,7 @@
     }
 
     function portalSessionEnded(expiresAt, now) {
-      const end = expiresAt ? new Date(expiresAt).getTime() : NaN;
+      const end = portalSessionEndTime(expiresAt);
       return !Number.isNaN(end) && end <= now;
     }
 
@@ -1264,6 +1273,7 @@
         return;
       }
       box.setAttribute('data-kind', notice.kind);
+      box.setAttribute('role', 'status');
       document.getElementById('portalSessionNoticeText').textContent = notice.message;
       const action = document.getElementById('portalSessionNoticeAction');
       action.textContent = notice.action;
@@ -1307,7 +1317,7 @@
       // 3. Save the id of the current tab. restoreTabAfterSignIn() opens it after the sign-in.
       try { sessionStorage.setItem(PORTAL_TAB_KEY, currentTeacherTabId()); } catch (_) {}
       // 4. The next person may sign in in this browser tab: delete the Probe API Key.
-      try { sessionStorage.removeItem('vcr_probe_api_key'); } catch (_) {}
+      try { sessionStorage.removeItem(PROBE_API_KEY_STORAGE_KEY); } catch (_) {}
       // 5. Go to the Sign-in Page in place of this page.
       location.replace('/signin?expired=1');
     }
@@ -1481,9 +1491,6 @@
       const id = active && active.dataset ? active.dataset.tab : '';
       return TEACHER_TAB_IDS.includes(id) ? id : 'inviteTab';
     }
-
-    // VC-268: leaveForSignIn() saves the tab id here. The URL carries no return address.
-    const PORTAL_TAB_KEY = 'vcr_portal_tab';
 
     // VC-268: after a good /auth/me, read the saved tab id one time and delete it.
     // It gives the id only for a known tab that the new Standing can see, else null.
@@ -1884,11 +1891,11 @@
       if (!input) return;
       if (lastTeacherKey) {
         input.value = lastTeacherKey;
-        try { sessionStorage.setItem('vcr_probe_api_key', lastTeacherKey); } catch (_) {}
+        try { sessionStorage.setItem(PROBE_API_KEY_STORAGE_KEY, lastTeacherKey); } catch (_) {}
         return;
       }
       try {
-        const saved = sessionStorage.getItem('vcr_probe_api_key');
+        const saved = sessionStorage.getItem(PROBE_API_KEY_STORAGE_KEY);
         if (saved && !input.value) input.value = saved;
       } catch (_) {}
     }
@@ -1896,7 +1903,7 @@
     function probeApiKeyValue() {
       const value = document.getElementById('probeApiKey')?.value.trim();
       if (!value) throw new Error('請輸入 API Key（可到「個人 API Key」重設後複製）');
-      try { sessionStorage.setItem('vcr_probe_api_key', value); } catch (_) {}
+      try { sessionStorage.setItem(PROBE_API_KEY_STORAGE_KEY, value); } catch (_) {}
       return value;
     }
 

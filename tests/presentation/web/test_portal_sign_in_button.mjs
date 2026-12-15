@@ -66,23 +66,21 @@ function fakeElement() {
   return { hidden: true, textContent: "", href: "", attributes: {}, setAttribute(k, v) { this.attributes[k] = v; } };
 }
 
-for (const kind of ["expiring"]) {
-  test(`the ${kind} notice button opens the Sign-in Page, with or without Google`, () => {
-    for (const portalOauthEnabled of [true, false]) {
-      const elements = {
-        portalSessionNotice: fakeElement(),
-        portalSessionNoticeText: fakeElement(),
-        portalSessionNoticeAction: fakeElement(),
-      };
-      const context = load(["renderPortalSessionNotice"], {
-        portalOauthEnabled,
-        document: { getElementById: (id) => elements[id] ?? null },
-      });
-      context.renderPortalSessionNotice({ kind, message: "登入將在 5 分鐘後過期", action: "重新登入" });
-      assert.equal(elements.portalSessionNoticeAction.href, "/signin");
-    }
-  });
-}
+test("the expiring notice button opens the Sign-in Page, with or without Google", () => {
+  for (const portalOauthEnabled of [true, false]) {
+    const elements = {
+      portalSessionNotice: fakeElement(),
+      portalSessionNoticeText: fakeElement(),
+      portalSessionNoticeAction: fakeElement(),
+    };
+    const context = load(["renderPortalSessionNotice"], {
+      portalOauthEnabled,
+      document: { getElementById: (id) => elements[id] ?? null },
+    });
+    context.renderPortalSessionNotice({ kind: "expiring", message: "登入將在 5 分鐘後過期", action: "重新登入" });
+    assert.equal(elements.portalSessionNoticeAction.href, "/signin");
+  }
+});
 
 test("a nickname student's profile line shows the nickname and no made-up email", () => {
   const { renderProfileLine } = load(["renderProfileLine"], {
