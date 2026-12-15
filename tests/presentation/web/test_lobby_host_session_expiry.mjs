@@ -56,15 +56,39 @@ function loadApi(status, body = "") {
     },
   };
   vm.createContext(context);
-  vm.runInContext(extractNamedFunction(readPage("lobby_host.html"), "api"), context);
+  const page = readPage("lobby_host.html");
+  const leavingState = page.match(/let lobbyLeaving = false;/);
+  if (!leavingState) throw new Error("missing lobbyLeaving");
+  vm.runInContext(`${leavingState[0]}\n${extractNamedFunction(page, "api")}`, context);
   return { context, replaced, location };
+}
+
+// Resolves "pending" when the promise has not settled after the event loop runs.
+async function settledState(promise) {
+  const marker = Symbol("pending");
+  const result = await Promise.race([
+    promise.then(() => "resolved", () => "rejected"),
+    new Promise((resolve) => setTimeout(() => resolve(marker), 20)),
+  ]);
+  return result === marker ? "pending" : result;
 }
 
 test("lobby host goes to /signin?expired=1 on a 401", async () => {
   const { context, replaced, location } = loadApi(401);
-  await context.api("/lobby/admin/rooms").catch(() => {});
+  await settledState(context.api("/lobby/admin/rooms"));
   assert.deepEqual(replaced, ["/signin?expired=1"]);
   assert.equal(location.href, "http://router.test/lobby/host");
+});
+
+test("lobby host leaves one time and its calls never end after a 401", async () => {
+  const { context, replaced } = loadApi(401);
+  const states = await Promise.all([
+    settledState(context.api("/lobby/admin/rooms")),
+    settledState(context.api("/lobby/admin/rooms/1")),
+  ]);
+  assert.deepEqual(states, ["pending", "pending"]);
+  assert.equal(await settledState(context.api("/lobby/admin/rooms")), "pending");
+  assert.deepEqual(replaced, ["/signin?expired=1"]);
 });
 
 test("lobby host does not leave the page on a 403", async () => {
