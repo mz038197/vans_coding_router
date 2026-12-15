@@ -27,12 +27,27 @@ function extractNamedFunction(source, name) {
   throw new Error(`unclosed function ${name}`);
 }
 
-const VIEW_FUNCTIONS = ["courseCardViewStorageKey", "normalizeCourseCardView", "readCourseCardView", "writeCourseCardView"];
-const SORT_FUNCTIONS = ["classInProgressAt", "sessionInProgressAt", "sessionStatusAt", "courseCardStartAt", "sortCourseCardSessions"];
+// A name in CAPS is a top-level const (a shared table), else a function.
+function extractNamed(source, name) {
+  if (!/^[A-Z][A-Z0-9_]*$/.test(name)) return extractNamedFunction(source, name);
+  const at = source.indexOf(`const ${name} =`);
+  if (at < 0) throw new Error(`missing const ${name}`);
+  let depth = 0;
+  for (let i = at; i < source.length; i += 1) {
+    const ch = source[i];
+    if ("([{".includes(ch)) depth += 1;
+    else if (")]}".includes(ch)) depth -= 1;
+    else if (ch === ";" && depth === 0) return source.slice(at, i + 1);
+  }
+  throw new Error(`unclosed const ${name}`);
+}
+
+const VIEW_FUNCTIONS = ["COURSE_CARD_STATUSES", "COURSE_CARD_FILTERS", "COURSE_CARD_SORTS", "COURSE_CARD_VIEW_STORAGE_KEY", "courseCardViewStore", "normalizeCourseCardView", "readCourseCardView", "writeCourseCardView"];
+const SORT_FUNCTIONS = ["classInProgressAt", "sessionInProgressAt", "sessionStatusAt", "COURSE_CARD_STATUSES", "courseCardStartAt", "sortCourseCardSessions"];
 
 function load(names, context = {}) {
   vm.createContext(context);
-  vm.runInContext(names.map((name) => extractNamedFunction(portalHtml, name)).join("\n"), context);
+  vm.runInContext([...new Set(names)].map((name) => extractNamed(portalHtml, name)).join("\n"), context);
   return context;
 }
 
@@ -132,7 +147,7 @@ test("the 排序 select has the three choices, marks the saved one, and uses the
   const html = courseCardViewHtml(5, { sort: "newest" });
   assert.match(html, /class="course-toolbar[ "]/);
   assert.match(html, /<select[^>]*aria-label="排序"/);
-  assert.match(html, /onCourseCardSortChange\(5, this\.value\)/);
+  assert.match(html, /<select id="courseCardSort"[^>]*onchange="onCourseCardViewChange\(5, \{ sort: this\.value \}\)"/);
   const sortSelect = html.slice(html.indexOf('aria-label="排序"'), html.indexOf("</select>"));
   const options = [...sortSelect.matchAll(/<option value="([^"]+)"( selected)?>([^<]+)<\/option>/g)].map((m) => [m[1], Boolean(m[2]), m[3]]);
   assert.deepEqual(options, [
@@ -202,7 +217,7 @@ function loadRender({ storage = memoryStorage(), course = ACTIVE } = {}) {
       activity.push(classId);
     },
   };
-  load([...SORT_FUNCTIONS, "filterCourseCardSessions", "countCourseCardStatuses", ...VIEW_FUNCTIONS, "renderCourseCards", "onCourseCardSortChange"], context);
+  load([...SORT_FUNCTIONS, "COURSE_CARD_FILTERS", "filterCourseCardSessions", "countCourseCardStatuses", ...VIEW_FUNCTIONS, "renderCourseCards", "onCourseCardViewChange"], context);
   return { context, panel, storage, activity };
 }
 
@@ -228,11 +243,11 @@ test("a change of the 排序 select saves the choice and redraws the cards in th
   const { context, panel, storage, activity } = loadRender();
   context.renderCourseCards(5, SERVER_ORDER);
   assert.equal(panel.innerHTML, "[第0堂][第8堂][第7堂][第4堂]");
-  context.onCourseCardSortChange(5, "oldest");
+  context.onCourseCardViewChange(5, { sort: "oldest" });
   assert.equal(JSON.parse(storage.items[KEY]).sort, "oldest");
   assert.equal(panel.innerHTML, "[第4堂][第0堂][第7堂][第8堂]");
   assert.deepEqual(activity, [5], "the redrawn open cards load their logs again");
-  context.onCourseCardSortChange(5, "status");
+  context.onCourseCardViewChange(5, { sort: "status" });
   assert.equal(panel.innerHTML, "[第0堂][第8堂][第7堂][第4堂]");
 });
 

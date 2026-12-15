@@ -27,13 +27,28 @@ function extractNamedFunction(source, name) {
   throw new Error(`unclosed function ${name}`);
 }
 
+// A name in CAPS is a top-level const (a shared table), else a function.
+function extractNamed(source, name) {
+  if (!/^[A-Z][A-Z0-9_]*$/.test(name)) return extractNamedFunction(source, name);
+  const at = source.indexOf(`const ${name} =`);
+  if (at < 0) throw new Error(`missing const ${name}`);
+  let depth = 0;
+  for (let i = at; i < source.length; i += 1) {
+    const ch = source[i];
+    if ("([{".includes(ch)) depth += 1;
+    else if (")]}".includes(ch)) depth -= 1;
+    else if (ch === ";" && depth === 0) return source.slice(at, i + 1);
+  }
+  throw new Error(`unclosed const ${name}`);
+}
+
 const STATUS_FUNCTIONS = ["classInProgressAt", "sessionInProgressAt", "sessionStatusAt"];
-const SORT_FUNCTIONS = [...STATUS_FUNCTIONS, "courseCardStartAt", "sortCourseCardSessions"];
-const VIEW_FUNCTIONS = ["courseCardViewStorageKey", "normalizeCourseCardView", "readCourseCardView"];
+const SORT_FUNCTIONS = [...STATUS_FUNCTIONS, "COURSE_CARD_STATUSES", "courseCardStartAt", "sortCourseCardSessions"];
+const VIEW_FUNCTIONS = ["COURSE_CARD_STATUSES", "COURSE_CARD_FILTERS", "COURSE_CARD_SORTS", "COURSE_CARD_VIEW_STORAGE_KEY", "courseCardViewStore", "normalizeCourseCardView", "readCourseCardView"];
 
 function load(names, context = {}) {
   vm.createContext(context);
-  vm.runInContext(names.map((name) => extractNamedFunction(portalHtml, name)).join("\n"), context);
+  vm.runInContext([...new Set(names)].map((name) => extractNamed(portalHtml, name)).join("\n"), context);
   return context;
 }
 
@@ -213,7 +228,7 @@ function loadRender({ course = ACTIVE, now = NOW } = {}) {
     courseCardDefaultOpenIds: () => [],
     courseCardHtml: (classId, session) => `[${session.name}]`,
   };
-  load([...SORT_FUNCTIONS, "filterCourseCardSessions", "countCourseCardStatuses", ...VIEW_FUNCTIONS, "renderCourseCards"], context);
+  load([...SORT_FUNCTIONS, "COURSE_CARD_FILTERS", "filterCourseCardSessions", "countCourseCardStatuses", ...VIEW_FUNCTIONS, "renderCourseCards"], context);
   return { context, panel };
 }
 

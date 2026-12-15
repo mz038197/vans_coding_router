@@ -27,14 +27,29 @@ function extractNamedFunction(source, name) {
   throw new Error(`unclosed function ${name}`);
 }
 
+// A name in CAPS is a top-level const (a shared table), else a function.
+function extractNamed(source, name) {
+  if (!/^[A-Z][A-Z0-9_]*$/.test(name)) return extractNamedFunction(source, name);
+  const at = source.indexOf(`const ${name} =`);
+  if (at < 0) throw new Error(`missing const ${name}`);
+  let depth = 0;
+  for (let i = at; i < source.length; i += 1) {
+    const ch = source[i];
+    if ("([{".includes(ch)) depth += 1;
+    else if (")]}".includes(ch)) depth -= 1;
+    else if (ch === ";" && depth === 0) return source.slice(at, i + 1);
+  }
+  throw new Error(`unclosed const ${name}`);
+}
+
 const STATUS_FUNCTIONS = ["classInProgressAt", "sessionInProgressAt", "sessionStatusAt"];
-const SORT_FUNCTIONS = [...STATUS_FUNCTIONS, "courseCardStartAt", "sortCourseCardSessions"];
-const FILTER_FUNCTIONS = [...STATUS_FUNCTIONS, "filterCourseCardSessions", "countCourseCardStatuses"];
-const VIEW_FUNCTIONS = ["courseCardViewStorageKey", "normalizeCourseCardView", "readCourseCardView", "writeCourseCardView"];
+const SORT_FUNCTIONS = [...STATUS_FUNCTIONS, "COURSE_CARD_STATUSES", "courseCardStartAt", "sortCourseCardSessions"];
+const FILTER_FUNCTIONS = [...STATUS_FUNCTIONS, "COURSE_CARD_STATUSES", "COURSE_CARD_FILTERS", "filterCourseCardSessions", "countCourseCardStatuses"];
+const VIEW_FUNCTIONS = ["COURSE_CARD_STATUSES", "COURSE_CARD_FILTERS", "COURSE_CARD_SORTS", "COURSE_CARD_VIEW_STORAGE_KEY", "courseCardViewStore", "normalizeCourseCardView", "readCourseCardView", "writeCourseCardView"];
 
 function load(names, context = {}) {
   vm.createContext(context);
-  vm.runInContext([...new Set(names)].map((name) => extractNamedFunction(portalHtml, name)).join("\n"), context);
+  vm.runInContext([...new Set(names)].map((name) => extractNamed(portalHtml, name)).join("\n"), context);
   return context;
 }
 
@@ -181,7 +196,7 @@ test("the 狀態 select has 全部 and the three statuses with their counts, and
   const { courseCardViewHtml } = load(["escapeHtml", ...VIEW_FUNCTIONS, "courseCardViewHtml"]);
   const html = courseCardViewHtml(5, { sort: "status", filter: "ended" }, { all: 4, in_progress: 1, upcoming: 1, ended: 2 });
   assert.match(html, /<select[^>]*aria-label="狀態"/);
-  assert.match(html, /onCourseCardFilterChange\(5, this\.value\)/);
+  assert.match(html, /<select id="courseCardStatusFilter"[^>]*onchange="onCourseCardViewChange\(5, \{ filter: this\.value \}\)"/);
   assert.ok(html.indexOf('aria-label="排序"') < html.indexOf('aria-label="狀態"'), "狀態 is beside 排序, after it");
   const status = html.slice(html.indexOf('aria-label="狀態"'));
   const options = [...status.matchAll(/<option value="([^"]+)"( selected)?>([^<]+)<\/option>/g)].map((m) => [m[1], Boolean(m[2]), m[3]]);
@@ -215,7 +230,9 @@ function frozenDate(now) {
   };
 }
 
-function loadRender({ storage = memoryStorage(), course = ACTIVE } = {}) {
+// realOpen: use the real courseCardDefaultOpenIds, with `saved` as the open ids in localStorage,
+// and draw an open card as [name*].
+function loadRender({ storage = memoryStorage(), course = ACTIVE, realOpen = false, saved = [] } = {}) {
   const panel = { innerHTML: "" };
   const viewBox = { innerHTML: "" };
   const activity = [];
@@ -231,18 +248,21 @@ function loadRender({ storage = memoryStorage(), course = ACTIVE } = {}) {
     document: {
       getElementById: (id) => (id === "sessions-panel" ? panel : id === "courseCardView" ? viewBox : null),
     },
-    readSavedCourseCards: () => [],
+    readSavedCourseCards: () => saved,
     writeSavedCourseCards: () => {},
     applyCourseUsage: () => {},
     ensureCourseCardTimer: () => {},
-    courseCardDefaultOpenIds: () => [],
-    courseCardHtml: (classId, session) => `[${session.name}]`,
+    courseCardHtml: (classId, session, _course, open) => `[${session.name}${realOpen && open ? "*" : ""}]`,
     loadCourseActivity: async (classId) => {
       activity.push(classId);
     },
   };
+  if (!realOpen) context.courseCardDefaultOpenIds = () => [];
   load(
-    ["escapeHtml", ...SORT_FUNCTIONS, ...FILTER_FUNCTIONS, ...VIEW_FUNCTIONS, "courseCardViewHtml", "renderCourseCards", "onCourseCardSortChange", "onCourseCardFilterChange"],
+    [
+      "escapeHtml", ...SORT_FUNCTIONS, ...FILTER_FUNCTIONS, ...VIEW_FUNCTIONS, "courseCardViewHtml", "renderCourseCards", "onCourseCardViewChange",
+      ...(realOpen ? ["courseCardDefaultOpenIds"] : []),
+    ],
     context,
   );
   return { context, panel, viewBox, storage, activity };
@@ -286,14 +306,14 @@ test("a change of the 狀態 select saves the choice and redraws from every sitt
   const { context, panel, storage, activity } = loadRender();
   context.renderCourseCards(5, SERVER_ORDER);
   assert.equal(panel.innerHTML, "[第0堂][第8堂][第7堂][第4堂]");
-  context.onCourseCardFilterChange(5, "ended");
+  context.onCourseCardViewChange(5, { filter: "ended" });
   assert.equal(JSON.parse(storage.items[KEY]).filter, "ended");
   assert.equal(panel.innerHTML, "[第7堂][第4堂]");
-  context.onCourseCardFilterChange(5, "upcoming");
+  context.onCourseCardViewChange(5, { filter: "upcoming" });
   assert.equal(panel.innerHTML, "[第8堂]");
-  context.onCourseCardSortChange(5, "oldest");
+  context.onCourseCardViewChange(5, { sort: "oldest" });
   assert.equal(panel.innerHTML, "[第8堂]", "a sort change keeps the filter");
-  context.onCourseCardFilterChange(5, "all");
+  context.onCourseCardViewChange(5, { filter: "all" });
   assert.equal(panel.innerHTML, "[第4堂][第0堂][第7堂][第8堂]");
   assert.deepEqual(activity, [5, 5, 5, 5]);
 });
@@ -313,6 +333,46 @@ test("a new sitting that the filter hides: the filter goes back to 全部, is sa
   assert.deepEqual(JSON.parse(storage.items[KEY]), { sort: "newest", filter: "all" });
   assert.equal(panel.innerHTML, "[第9堂][第8堂][第7堂][第0堂][第4堂]");
   assert.match(viewBox.innerHTML, /<option value="all" selected>全部 \(5\)<\/option>/);
+});
+
+// ---------- Wiring: which cards open does not depend on the filter ----------
+
+test("a live card that the saved filter hides at load is open when the teacher picks 全部", () => {
+  const { context, panel } = loadRender({ realOpen: true, storage: memoryStorage({ [KEY]: JSON.stringify({ filter: "ended" }) }) });
+  context.renderCourseCards(5, SERVER_ORDER);
+  assert.equal(panel.innerHTML, "[第7堂][第4堂]", "the ended cards are closed, like with 全部");
+  context.onCourseCardViewChange(5, { filter: "all" });
+  assert.equal(panel.innerHTML, "[第0堂*][第8堂][第7堂][第4堂]");
+});
+
+test("each saved filter gives the same open cards as 全部", () => {
+  const openWith = (filter) => {
+    const { context } = loadRender({ realOpen: true, storage: memoryStorage({ [KEY]: JSON.stringify({ filter }) }) });
+    context.renderCourseCards(5, SERVER_ORDER);
+    return [...context.courseCardOpen[5]].sort();
+  };
+  for (const filter of ["in_progress", "upcoming", "ended"]) assert.deepEqual(openWith(filter), openWith("all"), filter);
+});
+
+test("the saved open ids of the cards that the filter hides are kept", () => {
+  const { context } = loadRender({ realOpen: true, saved: [109, 105], storage: memoryStorage({ [KEY]: JSON.stringify({ filter: "in_progress" }) }) });
+  context.renderCourseCards(5, SERVER_ORDER);
+  assert.deepEqual([...context.courseCardOpen[5]].sort(), [105, 109, 110]);
+});
+
+test("no sitting has started: the open card is the newest one from the server, whatever the sort and filter", () => {
+  const later = [
+    sitting(121, "第3堂", "2026-12-29T09:00:00Z"),
+    sitting(120, "第2堂", "2026-12-22T09:00:00Z"),
+    sitting(119, "第1堂", "2026-12-16T09:00:00Z"),
+  ];
+  for (const sort of ["status", "oldest", "newest"]) {
+    for (const filter of ["all", "upcoming"]) {
+      const { context } = loadRender({ realOpen: true, storage: memoryStorage({ [KEY]: JSON.stringify({ sort, filter }) }) });
+      context.renderCourseCards(5, later);
+      assert.deepEqual([...context.courseCardOpen[5]], [121], `${sort} ${filter}`);
+    }
+  }
 });
 
 // ---------- The 狀態 select in the Class detail panel ----------
