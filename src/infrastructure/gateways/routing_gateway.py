@@ -42,14 +42,15 @@ class RoutingGateway:
             providers[name] = await gateway.health()
         return {"ok": all(item.get("ok") for item in providers.values()), "providers": providers}
 
-    def pool_status(self, *, limited_only: bool = True) -> dict[str, Any]:
+    def pool_status(self) -> dict[str, Any]:
+        """Pool status of every provider that has a key pool, capped or not."""
         providers: dict[str, Any] = {}
         for name, gateway in self.gateways.items():
             status_fn = getattr(gateway, "pool_status", None)
             if not callable(status_fn):
                 continue
-            pool = status_fn(limited_only=limited_only)
-            if pool is None and limited_only:
+            pool = status_fn()
+            if pool is None:
                 continue
             providers[name] = {"pool": pool}
         return {"providers": providers}

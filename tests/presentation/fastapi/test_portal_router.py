@@ -2314,7 +2314,7 @@ class _FakePoolGateway:
         self.released: list[tuple[str, int]] = []
         self.quarantined = quarantined
 
-    def pool_status(self, *, limited_only: bool = True):
+    def pool_status(self):
         return {
             "providers": {
                 "ollama_cloud": {
@@ -2360,14 +2360,59 @@ class _ReleaseOnlyGateway:
         self.released.append((provider, index))
 
 
-def test_teacher_upstream_pools_returns_limited_providers(tmp_path):
-    client, repo, _ = _client(tmp_path, llm_gateway=_FakePoolGateway())
+def test_teacher_upstream_pools_returns_every_provider_with_keys(tmp_path, monkeypatch):
+    from src.infrastructure.config import ProviderSettings
+    from src.infrastructure.gateways.openai_compatible_gateway import OpenAICompatibleGateway
+    from src.infrastructure.gateways.routing_gateway import RoutingGateway
+
+    monkeypatch.setenv("FAKE_OLLAMA_KEY_1", "fake-ollama-key-one")
+    monkeypatch.setenv("FAKE_OLLAMA_KEY_2", "fake-ollama-key-two")
+    monkeypatch.setenv("FAKE_OPENAI_KEY_1", "fake-openai-key-one")
+    monkeypatch.setenv("FAKE_OPENAI_KEY_2", "fake-openai-key-two")
+    monkeypatch.delenv("FAKE_OPENROUTER_KEY", raising=False)
+
+    def _gateway(name, envs, cap):
+        return OpenAICompatibleGateway(
+            ProviderSettings(
+                name=name,
+                type="openai_compatible",
+                base_url="https://upstream.invalid/v1",
+                api_key_envs=envs,
+                max_concurrent_per_key=cap,
+            ),
+            timeout=30.0,
+        )
+
+    routing = RoutingGateway(
+        {
+            "ollama_cloud": _gateway("ollama_cloud", ("FAKE_OLLAMA_KEY_1", "FAKE_OLLAMA_KEY_2"), 3),
+            "openai": _gateway("openai", ("FAKE_OPENAI_KEY_1", "FAKE_OPENAI_KEY_2"), 0),
+            "openrouter": _gateway("openrouter", ("FAKE_OPENROUTER_KEY",), 0),
+        }
+    )
+    client, repo, _ = _client(tmp_path, llm_gateway=routing)
     teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")
     response = client.get("/teacher/upstream-pools", cookies=_portal_cookie(repo, teacher))
     assert response.status_code == 200
     payload = response.json()
-    assert set(payload["providers"]) == {"ollama_cloud"}
-    keys = payload["providers"]["ollama_cloud"]["pool"]["keys"]
+    assert set(payload["providers"]) == {"ollama_cloud", "openai"}
+    ollama_keys = payload["providers"]["ollama_cloud"]["pool"]["keys"]
+    assert [item["cap"] for item in ollama_keys] == [3, 3]
+    openai_pool = payload["providers"]["openai"]["pool"]
+    assert openai_pool["capacity"] is None
+    assert [item["index"] for item in openai_pool["keys"]] == [0, 1]
+    assert [item["cap"] for item in openai_pool["keys"]] == [None, None]
+    assert [item["quarantined"] for item in openai_pool["keys"]] == [False, False]
+    assert "fake-ollama-key" not in response.text
+    assert "fake-openai-key" not in response.text
+
+
+def test_teacher_upstream_pools_shows_quarantine_state(tmp_path):
+    client, repo, _ = _client(tmp_path, llm_gateway=_FakePoolGateway())
+    teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")
+    response = client.get("/teacher/upstream-pools", cookies=_portal_cookie(repo, teacher))
+    assert response.status_code == 200
+    keys = response.json()["providers"]["ollama_cloud"]["pool"]["keys"]
     assert [item["label"] for item in keys] == ["OLLAMA_CLOUD 1", "OLLAMA_CLOUD 2"]
     assert keys[0]["quarantined"] is True
     assert keys[0]["quarantine_remaining_sec"] == 1200.0

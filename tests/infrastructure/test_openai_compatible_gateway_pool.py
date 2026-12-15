@@ -34,7 +34,7 @@ def test_gateway_pool_status_labels_and_hides_secrets(monkeypatch):
         ),
         timeout=30.0,
     )
-    status = gateway.pool_status(limited_only=True)
+    status = gateway.pool_status()
     assert status is not None
     assert status["capacity"] == 6
     assert [item["label"] for item in status["keys"]] == ["OLLAMA_CLOUD 1", "OLLAMA_CLOUD 2"]
@@ -42,7 +42,7 @@ def test_gateway_pool_status_labels_and_hides_secrets(monkeypatch):
     assert "secret-b" not in str(status)
 
 
-def test_gateway_pool_status_limited_only_skips_unlimited(monkeypatch):
+def test_gateway_pool_status_reports_uncapped_pool(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "or-secret")
     gateway = OpenAICompatibleGateway(
         ProviderSettings(
@@ -54,8 +54,7 @@ def test_gateway_pool_status_limited_only_skips_unlimited(monkeypatch):
         ),
         timeout=30.0,
     )
-    assert gateway.pool_status(limited_only=True) is None
-    unlimited = gateway.pool_status(limited_only=False)
+    unlimited = gateway.pool_status()
     assert unlimited is not None
     assert unlimited["capacity"] is None
     assert unlimited["keys"][0]["label"] == "OPENROUTER 1"
