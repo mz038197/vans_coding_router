@@ -99,13 +99,24 @@
       return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
     }
 
+    // Set at the first 401: the page leaves one time only.
+    let lobbyLeaving = false;
+
     async function api(path, opts = {}) {
+      // After the page leaves, a call never ends: no error text and no alert.
+      if (lobbyLeaving) return new Promise(() => {});
       const res = await fetch(path, {
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
         ...opts,
       });
-      if (res.status === 401) { location.href = '/portal'; throw new Error('未登入'); }
+      if (lobbyLeaving) return new Promise(() => {});
+      // ADR 0111 (VC-261): the Router Sign-in ended, so go to the Sign-in Page at once.
+      if (res.status === 401) {
+        lobbyLeaving = true;
+        location.replace('/signin?expired=1');
+        return new Promise(() => {});
+      }
       if (res.status === 403) throw new Error('權限不足');
       const text = await res.text();
       let data = null;

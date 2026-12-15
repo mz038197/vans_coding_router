@@ -144,9 +144,16 @@ def create_sign_in_router(
             sources.append(GOOGLE_LOGIN_ORIGIN)
         return {**_PAGE_HEADERS, "Content-Security-Policy": f"frame-ancestors 'none'; form-action {' '.join(sources)}"}
 
-    def page(*, error: str | None = None, status_code: int = 200, invite_code: str = "", nickname: str = "") -> HTMLResponse:
+    def page(
+        *,
+        error: str | None = None,
+        status_code: int = 200,
+        invite_code: str = "",
+        nickname: str = "",
+        expired: bool = False,
+    ) -> HTMLResponse:
         content = oauth_pages.sign_in_page(
-            google=google.is_configured(), error=error, invite_code=invite_code, nickname=nickname
+            google=google.is_configured(), error=error, invite_code=invite_code, nickname=nickname, expired=expired
         )
         return HTMLResponse(content, status_code=status_code, headers=headers())
 
@@ -182,8 +189,10 @@ def create_sign_in_router(
         return response
 
     @router.get(SIGN_IN_PATH, response_class=HTMLResponse)
-    async def sign_in_page():
-        return page()
+    async def sign_in_page(expired: str | None = None):
+        # The Portal comes here with ?expired=1 after it ends (VC-261). The value is only a
+        # switch: the page shows nothing from the address, and the return place stays /portal.
+        return page(expired=expired == "1")
 
     @router.post(SIGN_IN_PATH, response_class=HTMLResponse)
     async def sign_in_submit(request: Request):

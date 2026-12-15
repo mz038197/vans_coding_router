@@ -1232,23 +1232,37 @@
     }
 
     // ADR 0111: a Portal Session stops two hours after the sign-in. The Portal warns
-    // 5 minutes before, and says 「登入已過期」 after a 401.
+    // 5 minutes before. After the end it leaves for the Sign-in Page (VC-261).
     let portalSessionExpiresAt = null;
-    let lastPortalApiStatus = null;
+    // Set at the first good /auth/me: only a page that signed in leaves at a 401.
+    let portalSignedIn = false;
+    let portalLeaving = false;
+    let portalSessionCheckTimer = null;
+    // VC-268: leaveForSignIn() saves the tab id here. The URL carries no return address.
+    const PORTAL_TAB_KEY = 'vcr_portal_tab';
+    // The Probe tab keeps the API Key here. leaveForSignIn() deletes it.
+    const PROBE_API_KEY_STORAGE_KEY = 'vcr_probe_api_key';
 
-    function portalSessionNotice(expiresAt, now, lastApiStatus) {
+    // The end time of the Portal Session in ms, or NaN when it is not known.
+    function portalSessionEndTime(expiresAt) {
+      return expiresAt ? new Date(expiresAt).getTime() : NaN;
+    }
+
+    function portalSessionNotice(expiresAt, now) {
       // The expiring text below says 5 minutes. Change both together.
       const EXPIRING_WINDOW_MS = 5 * 60 * 1000;
-      const expired = {kind: 'expired', message: '登入已過期', action: '重新登入'};
-      if (lastApiStatus === 401) return expired;
-      const end = expiresAt ? new Date(expiresAt).getTime() : NaN;
+      const end = portalSessionEndTime(expiresAt);
       if (Number.isNaN(end)) return null;
       const remaining = end - now;
-      if (remaining <= 0) return expired;
-      if (remaining <= EXPIRING_WINDOW_MS) {
+      if (remaining > 0 && remaining <= EXPIRING_WINDOW_MS) {
         return {kind: 'expiring', message: '登入將在 5 分鐘後過期', action: '重新登入'};
       }
       return null;
+    }
+
+    function portalSessionEnded(expiresAt, now) {
+      const end = portalSessionEndTime(expiresAt);
+      return !Number.isNaN(end) && end <= now;
     }
 
     function renderPortalSessionNotice(notice) {
@@ -1259,7 +1273,7 @@
         return;
       }
       box.setAttribute('data-kind', notice.kind);
-      box.setAttribute('role', notice.kind === 'expired' ? 'alert' : 'status');
+      box.setAttribute('role', 'status');
       document.getElementById('portalSessionNoticeText').textContent = notice.message;
       const action = document.getElementById('portalSessionNoticeAction');
       action.textContent = notice.action;
@@ -1271,19 +1285,54 @@
     function updatePortalSessionNotice() {
       // No expiry means no sign-in on this page yet: the login screen covers that case.
       if (!portalSessionExpiresAt) return;
-      renderPortalSessionNotice(
-        portalSessionNotice(portalSessionExpiresAt, Date.now(), lastPortalApiStatus),
-      );
+      renderPortalSessionNotice(portalSessionNotice(portalSessionExpiresAt, Date.now()));
     }
 
-    function notePortalApiStatus(status) {
-      lastPortalApiStatus = status;
+    // Each 15 seconds. After the end time the Portal asks /auth/me: api() leaves at a 401.
+    async function checkPortalSession() {
+      if (!portalSessionExpiresAt) return;
       updatePortalSessionNotice();
+      if (!portalSessionEnded(portalSessionExpiresAt, Date.now())) return;
+      try {
+        const me = await api('/auth/me');
+        portalSessionExpiresAt = (me && me.session_expires_at) || null;
+      } catch (_) { /* a 403 or a network error does not leave */ }
+    }
+
+    // ADR 0111 (VC-261): leave for the Sign-in Page. It runs one time only.
+    function leaveForSignIn() {
+      if (portalLeaving) return;
+      portalLeaving = true;
+      // 1. Hide the app: the menu, the tab content, and the name.
+      document.getElementById('appShell')?.classList.add('hidden');
+      const who = document.getElementById('navWho');
+      if (who) who.innerHTML = '';
+      // 2. Stop the poll timers.
+      stopUpstreamPoolsPoll();
+      stopCourseCardTimer();
+      if (portalSessionCheckTimer != null) {
+        clearInterval(portalSessionCheckTimer);
+        portalSessionCheckTimer = null;
+      }
+      // 3. Save the id of the current tab. restoreTabAfterSignIn() opens it after the sign-in.
+      try { sessionStorage.setItem(PORTAL_TAB_KEY, currentTeacherTabId()); } catch (_) {}
+      // 4. The next person may sign in in this browser tab: delete the Probe API Key.
+      try { sessionStorage.removeItem(PROBE_API_KEY_STORAGE_KEY); } catch (_) {}
+      // 5. Go to the Sign-in Page in place of this page.
+      location.replace('/signin?expired=1');
+    }
+
+    function notePortalApiStatus(url, status) {
+      if (url === '/auth/me' && status >= 200 && status < 300) portalSignedIn = true;
+      if (status === 401 && portalSignedIn) leaveForSignIn();
     }
 
     async function api(url, options = {}) {
+      // 6. After the Portal leaves, a call never ends: no error text and no alert.
+      if (portalLeaving) return new Promise(() => {});
       const r = await fetch(url, {headers: {'content-type': 'application/json'}, ...options});
-      notePortalApiStatus(r.status);
+      notePortalApiStatus(url, r.status);
+      if (portalLeaving) return new Promise(() => {});
       const text = await r.text();
       if (!r.ok) {
         let message = text || r.statusText;
@@ -1441,6 +1490,20 @@
       const active = document.querySelector('.sidebar-nav-btn.tab-active[data-tab]');
       const id = active && active.dataset ? active.dataset.tab : '';
       return TEACHER_TAB_IDS.includes(id) ? id : 'inviteTab';
+    }
+
+    // VC-268: after a good /auth/me, read the saved tab id one time and delete it.
+    // It gives the id only for a known tab that the new Standing can see, else null.
+    function restoreTabAfterSignIn(standing) {
+      let saved = null;
+      try {
+        saved = sessionStorage.getItem(PORTAL_TAB_KEY);
+        sessionStorage.removeItem(PORTAL_TAB_KEY);
+      } catch (_) { return null; }
+      if (!saved || !TEACHER_TAB_IDS.includes(saved)) return null;
+      if (!standing.teacher) return null;
+      if (saved === 'adminTab' && !standing.admin) return null;
+      return saved;
     }
 
     function placeClassroomInviteCard(teacherOn) {
@@ -1828,11 +1891,11 @@
       if (!input) return;
       if (lastTeacherKey) {
         input.value = lastTeacherKey;
-        try { sessionStorage.setItem('vcr_probe_api_key', lastTeacherKey); } catch (_) {}
+        try { sessionStorage.setItem(PROBE_API_KEY_STORAGE_KEY, lastTeacherKey); } catch (_) {}
         return;
       }
       try {
-        const saved = sessionStorage.getItem('vcr_probe_api_key');
+        const saved = sessionStorage.getItem(PROBE_API_KEY_STORAGE_KEY);
         if (saved && !input.value) input.value = saved;
       } catch (_) {}
     }
@@ -1840,7 +1903,7 @@
     function probeApiKeyValue() {
       const value = document.getElementById('probeApiKey')?.value.trim();
       if (!value) throw new Error('請輸入 API Key（可到「個人 API Key」重設後複製）');
-      try { sessionStorage.setItem('vcr_probe_api_key', value); } catch (_) {}
+      try { sessionStorage.setItem(PROBE_API_KEY_STORAGE_KEY, value); } catch (_) {}
       return value;
     }
 
@@ -1969,6 +2032,7 @@
       loadMySittings();
       const standing = portalStanding(me);
       const teacherOn = standing.teacher;
+      const restoredTab = restoreTabAfterSignIn(standing);
       document.getElementById('teacher').classList.toggle('hidden', !teacherOn);
       document.getElementById('appShell').classList.toggle('has-teacher-menu', teacherOn);
       placeClassroomInviteCard(teacherOn);
@@ -1979,7 +2043,7 @@
         renderTeacherKeyMeta(me.keys || []);
         syncCourseSelect();
         syncMonitorCourseSelect();
-        showTab(currentTeacherTabId());
+        showTab(restoredTab || currentTeacherTabId());
       }
       enhancePortalWithWebMcp();
     }
@@ -2973,6 +3037,13 @@
     function ensureCourseCardTimer() {
       if (courseCardTimer != null) return;
       courseCardTimer = setInterval(() => { tickCourseCards().catch(() => {}); }, COURSE_CARD_REFRESH_MS);
+    }
+
+    function stopCourseCardTimer() {
+      if (courseCardTimer != null) {
+        clearInterval(courseCardTimer);
+        courseCardTimer = null;
+      }
     }
 
     async function tickCourseCards() {
@@ -6155,7 +6226,7 @@ snippets:
       .catch(() => showLoginShell());
     refresh()
       .catch(() => showLoginShell());
-    setInterval(updatePortalSessionNotice, 15000);
+    portalSessionCheckTimer = setInterval(() => { checkPortalSession(); }, 15000);
   </script>
 </body>
 </html>
