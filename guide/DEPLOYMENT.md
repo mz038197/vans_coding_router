@@ -70,7 +70,7 @@ notepad "$HOME\.vans_coding_router\fly.secrets.env"
 | `OPENAI_API_KEY` | 選填 |
 | `TAVILY_API_KEY` | 選填（Web Search；未設定時 `POST /v1/search` 回 503 `web_search_unavailable`） |
 | `VCR_SERVICE_TOKENS` | 必要（正式環境沒設定或格式錯誤時 router 拒絕啟動）。每個 Partner Service 的 Service Credential，JSON 物件 `{"<credential 的 SHA-256 小寫 hex>": "<Partner Service 名稱>"}`，格式跟 vans-signals 的 `SIGNALS_TOKENS` 相同。產生和輪換見下方〈Service Credential〉 |
-| `VCR_OAUTH_SIGNING_KEY` | 簽 ID token 的私鑰。什麼時候必要、怎麼產生和設定，見下方〈OAuth authorization server〉第 1 步〈簽章金鑰〉 |
+| `VCR_OAUTH_SIGNING_KEY` | 條件式必要。簽 ID token 的私鑰。什麼時候必要、怎麼產生和設定，見下方〈OAuth authorization server〉的〈簽章金鑰〉 |
 | `VCR_OAUTH_AGENT_BUILDER_SECRET` | 選填。Agent Builder 這個 OAuth Client 的 client secret（`client_secret_env` 指到它時才需要） |
 | `VANS_SIGNALS_URL` / `VANS_SIGNALS_TOKEN` | 正式環境才設。把 `src` 的 ERROR 日誌送到 vans-signals。網址是服務根位址（例如 `https://vans-signals.fly.dev`），權杖是該服務發給 `vans-coding-router` 的 bearer。少一項就完全不送，本機與 staging 維持空白 |
 
@@ -225,7 +225,7 @@ fly secrets set --app vans-coding-router VCR_OAUTH_SIGNING_KEY="$(base64 -w0 oau
 shred -u oauth-signing.pem   # 金鑰只留在 Fly secret
 ```
 
-也可以用 EC P-256（`openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256`，簽 ES256）。值可以是 PEM 原文或 PEM 的 base64。寫進 `fly.secrets.env` 時，值必須是一行的 PEM base64，因為多行的 PEM 放不進那個檔案。換金鑰後，已發出的 ID token 會驗不過，教師重新登入即可（ID token 只活 5 分鐘）。
+也可以用 EC P-256（`openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256`，簽 ES256）。值可以是 PEM 原文或 PEM 的 base64。寫進 `fly.secrets.env` 時，值必須是 PEM 的 base64，而且只有一行。多行的 PEM 放不進那個檔案。換金鑰後，已發出的 ID token 會驗不過，教師重新登入即可（ID token 只活 5 分鐘）。
 
 本機（`public_url` 是 loopback 且沒有 `FLY_APP_NAME`）沒設定時，router 啟動時自己產生一把，重啟就換。非 loopback 或正式環境：登記了 OAuth Client 卻沒設定 → 拒絕啟動；沒登記 Client → 不開 OAuth 端點。
 
