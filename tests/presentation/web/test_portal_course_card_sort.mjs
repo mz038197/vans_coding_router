@@ -29,6 +29,7 @@ function extractNamedFunction(source, name) {
 
 const STATUS_FUNCTIONS = ["classInProgressAt", "sessionInProgressAt", "sessionStatusAt"];
 const SORT_FUNCTIONS = [...STATUS_FUNCTIONS, "courseCardStartAt", "sortCourseCardSessions"];
+const VIEW_FUNCTIONS = ["courseCardViewStorageKey", "normalizeCourseCardView", "readCourseCardView"];
 
 function load(names, context = {}) {
   vm.createContext(context);
@@ -211,7 +212,7 @@ function loadRender({ course = ACTIVE, now = NOW } = {}) {
     courseCardDefaultOpenIds: () => [],
     courseCardHtml: (classId, session) => `[${session.name}]`,
   };
-  load([...SORT_FUNCTIONS, "renderCourseCards"], context);
+  load([...SORT_FUNCTIONS, ...VIEW_FUNCTIONS, "renderCourseCards"], context);
   return { context, panel };
 }
 
