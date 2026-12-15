@@ -462,3 +462,43 @@ test("an uncapped OpenAI key light shows only its in-flight count and never 滿�
   assert.match(tile, /aria-label="工作中 7"/);
   assert.doesNotMatch(tile, /滿載|is-full|7\//);
 });
+
+// The Monitor tab list reads the same /teacher/upstream-pools data as the tiles.
+function renderMonitorList(data) {
+  const host = { innerHTML: "" };
+  const names = [
+    "escapeHtml",
+    "formatIncludedMonthlyUsage",
+    "formatAccountCreditRemaining",
+    "formatQuarantineRemaining",
+    "renderUpstreamPools",
+  ];
+  const context = { document: { getElementById: (id) => (id === "upstreamPoolsBody" ? host : null) } };
+  vm.createContext(context);
+  vm.runInContext(names.map((name) => extractNamedFunction(portalHtml, name)).join("\n"), context);
+  context.renderUpstreamPools(data);
+  return host.innerHTML;
+}
+
+test("the Monitor tab list shows an uncapped OpenAI provider with each key's in-flight count", () => {
+  const html = renderMonitorList({
+    providers: {
+      openai: {
+        pool: {
+          capacity: null,
+          in_flight_total: 3,
+          waiting: 0,
+          busy_total: 0,
+          keys: [openaiKey({ in_flight: 3 }), openaiKey({ index: 1, label: "OPENAI 2" })],
+        },
+      },
+    },
+  });
+
+  assert.match(html, /<div class="upstream-provider-title">openai · in-flight 3 · 排隊 0 · busy 0<\/div>/);
+  const labels = [...html.matchAll(/<span class="upstream-key-label">([^<]*)<\/span>/g)].map((m) => m[1]);
+  assert.deepEqual(labels, ["OPENAI 1", "OPENAI 2"]);
+  const counts = [...html.matchAll(/<span class="upstream-key-count">([^<]*)<\/span>/g)].map((m) => m[1]);
+  assert.deepEqual(counts, ["3", "0"]);
+  assert.doesNotMatch(html, /無 pool 資料|null|undefined|NaN/);
+});
