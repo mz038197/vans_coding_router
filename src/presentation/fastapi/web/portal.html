@@ -2114,6 +2114,7 @@
             <input type="datetime-local" id="sessionEnd" aria-label="結束時間" title="結束時間" required value="${defaultSessionEndValue(defaultDatetimeLocalValue())}" oninput="this.dataset.touched = '1'" />
             <button onclick="createSession(${course.id})">新增課堂</button>
           </div>`}
+        <div id="courseCardView">${courseCardViewHtml(course.id, readCourseCardView())}</div>
         <div id="sessions-panel"><p class="hint">載入中…</p></div>
       `;
       loadClassSessions(course.id).catch(err => showSessionError(course.id, err.message));
@@ -2666,7 +2667,8 @@
 
     const COURSE_CARD_REFRESH_MS = 10000;
     const COURSE_CARD_LOG_LIMIT = 5;
-    let courseCardSessions = {};      // classId -> sessions, newest first
+    let courseCardSessions = {};      // classId -> the shown sessions, in card order (sorted, then filtered)
+    let courseCardServerSessions = {}; // classId -> every session of the Class, as the server sent them
     let courseCardOpen = {};          // classId -> Set of open session ids (this page load)
     let courseCardFilter = {};        // sessionId -> { email, name } student filter on the latest logs
     let courseCardType = {};          // sessionId -> resource type key filter on the latest logs
@@ -2727,6 +2729,60 @@
       return list.filter((session) => open.has(session.id)).map((session) => session.id);
     }
 
+    // The card list view (VC-270): [key, label] tables for the sort, the 狀態 filter, their checks,
+    // the counts and the select options. The statuses are in the 依狀態 order.
+    const COURSE_CARD_STATUSES = [['in_progress', '進行中'], ['upcoming', '未開始'], ['ended', '已結束']];
+    const COURSE_CARD_FILTERS = [['all', '全部'], ...COURSE_CARD_STATUSES];
+    const COURSE_CARD_SORTS = [['status', '依狀態'], ['newest', '開始時間：新到舊'], ['oldest', '開始時間：舊到新']];
+
+    // A sitting's start time for the card list order: session_at, else created_at, as the server
+    // orders them. A time that does not parse sorts as the oldest.
+    function courseCardStartAt(session) {
+      const at = Date.parse(session?.session_at || session?.created_at || '');
+      return Number.isFinite(at) ? at : -Infinity;
+    }
+
+    // The card list order (VC-270). Pure: no DOM; returns a new array.
+    // sort 'status' (the default, and the fallback for an unknown value): 進行中 then 未開始, each
+    // oldest start first, then 已結束, newest start first. 'newest' / 'oldest': start time only.
+    // The status is sessionStatusAt, the one on the card's tag. Equal start times: larger id first.
+    function sortCourseCardSessions(sessions, { course, now, sort = 'status' } = {}) {
+      const rank = Object.fromEntries(COURSE_CARD_STATUSES.map(([key], index) => [key, index]));
+      const rows = (sessions || []).map((session) => ({
+        session,
+        at: courseCardStartAt(session),
+        status: sessionStatusAt(session, course, now),
+      }));
+      const byTime = (a, b, newestFirst) => {
+        if (a.at !== b.at) return (newestFirst ? b.at > a.at : a.at > b.at) ? 1 : -1;
+        return (b.session.id || 0) - (a.session.id || 0);
+      };
+      let compare;
+      if (sort === 'newest') compare = (a, b) => byTime(a, b, true);
+      else if (sort === 'oldest') compare = (a, b) => byTime(a, b, false);
+      else compare = (a, b) => (rank[a.status] - rank[b.status]) || byTime(a, b, a.status === 'ended');
+      return rows.sort(compare).map((row) => row.session);
+    }
+
+    // The 狀態 filter (VC-275). Pure: no DOM; returns a new array in the same order.
+    // filter 'all' (the default, and the fallback for an unknown value) keeps every sitting;
+    // 'in_progress' / 'upcoming' / 'ended' keep the sittings whose sessionStatusAt is that status.
+    function filterCourseCardSessions(sessions, { course, now, filter = 'all' } = {}) {
+      const list = Array.from(sessions || []);
+      if (!COURSE_CARD_STATUSES.some(([key]) => key === filter)) return list;
+      return list.filter((session) => sessionStatusAt(session, course, now) === filter);
+    }
+
+    // The count of each status for the 狀態 options; all is the total. Pure: no DOM.
+    function countCourseCardStatuses(sessions, { course, now } = {}) {
+      const counts = Object.fromEntries(COURSE_CARD_FILTERS.map(([key]) => [key, 0]));
+      for (const session of sessions || []) {
+        counts.all += 1;
+        counts[sessionStatusAt(session, course, now)] += 1;
+      }
+      return counts;
+    }
+
     // Only open, in-progress cards poll, and not while the teacher is typing in a field.
     function shouldAutoRefreshCourseCard({ open, inProgress, focusedTag }) {
       if (!open || !inProgress) return false;
@@ -2753,6 +2809,73 @@
       } catch (_) {
         /* storage may be unavailable */
       }
+    }
+
+    // The card list view the teacher picked (VC-270): one JSON object for every Class, saved in
+    // localStorage: { sort, filter }.
+    const COURSE_CARD_VIEW_STORAGE_KEY = 'vcr.courseCards.view';
+
+    // The storage for the view: the one given, else localStorage. Call it inside a try: with no
+    // localStorage it throws.
+    function courseCardViewStore(storage) {
+      return storage === undefined ? localStorage : storage;
+    }
+
+    // Pure: any value in, a valid view out. An unknown or missing choice becomes its default.
+    function normalizeCourseCardView(raw) {
+      const view = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+      const known = (table, value) => table.some(([key]) => key === value);
+      return {
+        sort: known(COURSE_CARD_SORTS, view.sort) ? view.sort : COURSE_CARD_SORTS[0][0],
+        filter: known(COURSE_CARD_FILTERS, view.filter) ? view.filter : COURSE_CARD_FILTERS[0][0],
+      };
+    }
+
+    // storage defaults to localStorage. Broken JSON, or a storage that throws, gives the defaults.
+    function readCourseCardView(storage) {
+      try {
+        return normalizeCourseCardView(JSON.parse(courseCardViewStore(storage).getItem(COURSE_CARD_VIEW_STORAGE_KEY) || 'null'));
+      } catch (_) {
+        return normalizeCourseCardView(null);
+      }
+    }
+
+    // Saves the changed choices on top of the saved ones and returns the new view.
+    // A storage that refuses the write is ignored.
+    function writeCourseCardView(storage, change) {
+      const view = normalizeCourseCardView({ ...readCourseCardView(storage), ...change });
+      try {
+        courseCardViewStore(storage).setItem(COURSE_CARD_VIEW_STORAGE_KEY, JSON.stringify(view));
+      } catch (_) {
+        /* storage may be unavailable */
+      }
+      return view;
+    }
+
+    // The 排序 and 狀態 selects above the cards, in the course toolbar look. counts (from
+    // countCourseCardStatuses) adds the count after each 狀態 option; before the load it is absent.
+    function courseCardViewHtml(classId, view, counts = null) {
+      const { sort, filter } = normalizeCourseCardView(view);
+      const optionsHtml = (choices, picked) => choices
+        .map(([value, label]) => `<option value="${value}"${value === picked ? ' selected' : ''}>${escapeHtml(label)}</option>`)
+        .join('');
+      const sortOptions = optionsHtml(COURSE_CARD_SORTS, sort);
+      const filterOptions = optionsHtml(
+        COURSE_CARD_FILTERS.map(([value, label]) => [value, counts ? `${label} (${Number(counts[value]) || 0})` : label]),
+        filter,
+      );
+      return `<div class="course-toolbar course-card-view">
+          <select id="courseCardSort" aria-label="排序" onchange="onCourseCardViewChange(${Number(classId)}, { sort: this.value })">${sortOptions}</select>
+          <select id="courseCardStatusFilter" aria-label="狀態" onchange="onCourseCardViewChange(${Number(classId)}, { filter: this.value })">${filterOptions}</select>
+        </div>`;
+    }
+
+    // A new sort or filter ({ sort } or { filter }) is a full redraw from every sitting of the
+    // Class: the cards move, and the open ones load their logs again.
+    function onCourseCardViewChange(classId, change) {
+      writeCourseCardView(undefined, change);
+      renderCourseCards(classId, courseCardServerSessions[classId] || []);
+      loadCourseActivity(classId).catch(() => {});
     }
 
     function formatTokenCount(value) {
@@ -2828,17 +2951,29 @@
       </section>`;
     }
 
-    function renderCourseCards(classId, sessions, { createdId = null } = {}) {
+    // A full redraw puts the cards in order. The timer only swaps status tags, so cards do not
+    // move under the teacher; they move on the next load, create, or edit.
+    function renderCourseCards(classId, serverSessions, { createdId = null } = {}) {
       const box = document.getElementById('sessions-panel');
       if (!box) return;
       const course = teacherClasses.find(c => c.id === classId);
+      const now = Date.now();
+      // A new sitting must show, so the filter goes back to 全部 (and is saved).
+      const view = createdId != null ? writeCourseCardView(undefined, { filter: 'all' }) : readCourseCardView();
+      courseCardServerSessions[classId] = Array.from(serverSessions || []);
+      const sorted = sortCourseCardSessions(serverSessions, { course, now, sort: view.sort });
+      const sessions = filterCourseCardSessions(sorted, { course, now, filter: view.filter });
+      const viewBox = document.getElementById('courseCardView');
+      if (viewBox) viewBox.innerHTML = courseCardViewHtml(classId, view, countCourseCardStatuses(sorted, { course, now }));
       courseCardSessions[classId] = sessions;
       window.__sessionById = window.__sessionById || {};
       sessions.forEach((s) => { window.__sessionById[s.id] = s; });
       if (!courseCardOpen[classId]) {
-        courseCardOpen[classId] = new Set(courseCardDefaultOpenIds(sessions, {
+        // From every sitting in the server order (newest start first), not the shown cards: the
+        // open cards do not depend on the filter, and saved ids of hidden cards are kept.
+        courseCardOpen[classId] = new Set(courseCardDefaultOpenIds(courseCardServerSessions[classId], {
           course,
-          now: Date.now(),
+          now,
           saved: readSavedCourseCards(classId),
           createdId,
         }));
@@ -2847,8 +2982,12 @@
       }
       if (createdId != null) writeSavedCourseCards(classId);
       const open = courseCardOpen[classId];
-      if (!sessions.length) {
+      if (!sorted.length) {
         box.innerHTML = '<p class="hint">尚無課堂，用上面的表單新增第一堂。</p>';
+        return;
+      }
+      if (!sessions.length) {
+        box.innerHTML = '<p class="hint">沒有符合的課堂</p>';
         return;
       }
       box.innerHTML = sessions.map((session) => courseCardHtml(classId, session, course, open.has(session.id))).join('');
