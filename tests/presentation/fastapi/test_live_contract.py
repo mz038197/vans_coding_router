@@ -145,7 +145,7 @@ class World:
         return await self.post(f"{START}/{call['call_id']}/close", key)
 
     async def run(self, seconds: int, *beats: tuple[str, dict]) -> None:
-        """Let time pass: a check every 5 seconds, and a report every 15 for each named call."""
+        """Let time pass: a check every 5 seconds, and a Heartbeat every 15 for each named call."""
         for step in range(5, seconds + 1, 5):
             self.clock.advance(5)
             if step % 15 == 0:
@@ -337,7 +337,7 @@ async def test_a_change_from_audio_to_video_gives_two_calls_with_their_own_rates
     }
 
 
-# Reports
+# Heartbeats
 
 
 async def test_a_call_with_reports_is_not_ended_for_its_length(world):
@@ -496,8 +496,8 @@ async def test_a_video_call_has_its_remaining_seconds_divided_and_ends_when_they
     world.openai.answer = VIDEO_ANSWER
     key = world.personal_key()
     call = await world.started(key, sdp=VIDEO_OFFER)
-    # 420 converted seconds are 300 seconds of video, and the first 15 count from the start.
-    assert call["remaining_seconds"] == 285
+    # 420 converted seconds are 300 seconds of video.
+    assert call["remaining_seconds"] == 300
     await world.run(285, (key, call))
     assert not world.row(call).ended
     world.openai.closed_seconds = 300
@@ -619,3 +619,82 @@ async def test_the_starter_has_no_live_model_and_a_new_class_copies_the_owners_t
     assert live_ids("starter@school.edu") == []
     world.personal_key("template@school.edu")
     assert live_ids("template@school.edu") == [LIVE]
+
+
+# Faults and starts at the same moment
+
+
+async def test_a_database_error_does_not_stop_the_check(world, monkeypatch):
+    call = await world.started(world.personal_key())
+    real = world.repo.list_open_live_calls
+
+    def broken():
+        raise RuntimeError("no database")
+
+    monkeypatch.setattr(world.repo, "list_open_live_calls", broken)
+    with pytest.raises(RuntimeError):
+        await world.live.sweep()
+    monkeypatch.setattr(world.repo, "list_open_live_calls", real)
+    await world.run(55)
+    assert world.row(call).ended
+
+
+async def test_a_check_during_a_start_does_not_lose_the_new_call(world, monkeypatch):
+    real = world.repo.add_live_call
+
+    def add_after_a_check(call):
+        # The check runs after the router knows of the start but before the row is there.
+        asyncio.run_coroutine_threadsafe(world.live.sweep(), loop).result(5)
+        real(call)
+
+    loop = asyncio.get_running_loop()
+    monkeypatch.setattr(world.repo, "add_live_call", add_after_a_check)
+    call = await world.started(world.personal_key())
+    await world.run(55)
+    assert world.row(call).ended
+
+
+async def test_a_call_with_exactly_15_seconds_left_gets_them(tmp_path, monkeypatch):
+    monkeypatch.setenv(LIVE_KEY_ENV, LIVE_KEY)
+    world = World(tmp_path, per_user=0.25, site=100)
+    call = await world.started(world.personal_key())
+    assert call["remaining_seconds"] == 15
+    await world.run(10)
+    assert not world.row(call).ended
+    await world.run(5)
+    assert world.row(call).reason == "user_monthly_limit"
+
+
+async def test_starts_at_the_same_moment_share_the_last_site_seconds(tmp_path, monkeypatch):
+    monkeypatch.setenv(LIVE_KEY_ENV, LIVE_KEY)
+    world = World(tmp_path, per_user=60, site=0.5)
+    keys = [world.personal_key(f"s{n}@school.edu") for n in range(6)]
+    codes = sorted(r.status_code for r in await asyncio.gather(*(world.start(key) for key in keys)))
+    assert codes == [201, 201, 429, 429, 429, 429]
+
+
+async def test_an_unsupported_first_model_does_not_end_the_running_call(world):
+    key = world.personal_key()
+    call = await world.started(key)
+    user = world.user_id("owner@school.edu")
+    world.repo.save_router_model_template(user, _document("openrouter@some/live", LIVE))
+    assert _code(await world.start(key, model="vcr-auto")) == (400, "live_not_supported")
+    assert not world.row(call).ended
+
+
+async def test_a_failing_end_still_alarms_after_a_restart(world, caplog):
+    key = world.personal_key()
+    call = await world.started(key)
+    world.repo.request_live_call_close(call["call_id"], "client_close", world.clock())
+    world.clock.advance(400)
+    world.openai.attach_status = 503
+    world.boot()
+
+    async def sleep(_: float) -> None:
+        world.openai.attach_status = None
+
+    world.live._sleep = sleep
+    with caplog.at_level(logging.ERROR, logger="src"):
+        await world.sweep()
+    assert len([r for r in caplog.records if r.levelno >= logging.ERROR]) == 1
+    assert world.row(call).ended

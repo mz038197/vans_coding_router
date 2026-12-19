@@ -703,6 +703,9 @@ def test_postgres_live_calls_count_per_user_and_month_and_keep_their_seconds_aft
     assert repo.get_live_call("a").closing
     assert [call.call_id for call in repo.list_open_live_calls()] == ["a", "b", "c", "next-month"]
 
+    # "b" runs for 30 seconds, "c" too; "a" is closing but still counts.
+    assert repo.live_seconds(*december, later) == {1: LiveSeconds(30, 30), 2: LiveSeconds(30, 0)}
+
     repo.finish_live_call("a", 100, None, estimated=False, at=later)
     repo.finish_live_call("a", 999, "expired", estimated=True, at=later)
     repo.finish_live_call("b", 50, "expired", estimated=True, at=later)
@@ -711,9 +714,9 @@ def test_postgres_live_calls_count_per_user_and_month_and_keep_their_seconds_aft
     first, second = repo.get_live_call("a"), repo.get_live_call("b")
     assert (first.seconds, first.reason, first.estimated, first.last_heartbeat_at) == (100, "client_close", False, later)
     assert (second.seconds, second.reason, second.estimated, second.video) == (50, "expired", True, True)
-    assert repo.ended_live_seconds(*december) == {1: LiveSeconds(100, 50), 2: LiveSeconds(7, 0)}
+    assert repo.live_seconds(*december, later) == {1: LiveSeconds(100, 50), 2: LiveSeconds(7, 0)}
 
     repo.delete_prompt_logs_for_users([1])
     assert repo.get_live_call("a").user_id is None
-    assert repo.ended_live_seconds(*december) == {None: LiveSeconds(100, 50), 2: LiveSeconds(7, 0)}
+    assert repo.live_seconds(*december, later) == {None: LiveSeconds(100, 50), 2: LiveSeconds(7, 0)}
     assert repo.get_live_call("missing") is None

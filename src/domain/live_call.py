@@ -30,6 +30,18 @@ REASON_NOT_RECORDED = "not_recorded"
 OPENAI_REASON_CLOSE_REQUESTED = "close_requested"
 
 
+def estimated_seconds(started_at: datetime, last_heartbeat_at: datetime) -> int:
+    """The seconds to record when OpenAI's own number cannot be read: to the last Heartbeat plus 45."""
+    until = last_heartbeat_at + timedelta(seconds=HEARTBEAT_TIMEOUT_SECONDS)
+    return max(MINIMUM_CALL_SECONDS, math.ceil((until - started_at).total_seconds()))
+
+
+def running_seconds(started_at: datetime, last_heartbeat_at: datetime, now: datetime) -> int:
+    """What a call that has not ended counts for now."""
+    running = math.ceil((now - started_at).total_seconds())
+    return max(MINIMUM_CALL_SECONDS, min(running, estimated_seconds(started_at, last_heartbeat_at)))
+
+
 @dataclass(frozen=True)
 class LiveCall:
     call_id: str
@@ -57,16 +69,7 @@ class LiveCall:
         return self.close_requested_at is not None and self.ended_at is None
 
     def estimated_seconds(self) -> int:
-        """The seconds to record when OpenAI's own number cannot be read: to the last report plus 45."""
-        until = self.last_heartbeat_at + timedelta(seconds=HEARTBEAT_TIMEOUT_SECONDS)
-        return max(MINIMUM_CALL_SECONDS, math.ceil((until - self.started_at).total_seconds()))
-
-    def seconds_so_far(self, now: datetime) -> int:
-        """What this call counts for now: the recorded seconds, or the time that it has run."""
-        if self.seconds is not None:
-            return self.seconds
-        running = math.ceil((now - self.started_at).total_seconds())
-        return max(MINIMUM_CALL_SECONDS, min(running, self.estimated_seconds()))
+        return estimated_seconds(self.started_at, self.last_heartbeat_at)
 
 
 @dataclass(frozen=True)

@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from src.domain.live_call import LiveCall, LiveSeconds
+from src.domain.live_call import LiveCall, LiveSeconds, running_seconds
 from src.infrastructure.repositories.router_repository_helpers import dt, parse_dt
 
 _COLUMNS = (
@@ -74,7 +74,7 @@ class LiveCallRepositoryMixin:
         return [_live_call(row) for row in rows]
 
     def record_live_heartbeat(self, call_id: str, at: datetime) -> bool:
-        """Store one report. False when the call is closing or has ended."""
+        """Store one Heartbeat. False when the call is closing or has ended."""
         with self._connect() as conn:
             cur = conn.execute(
                 self._sql(
@@ -109,18 +109,29 @@ class LiveCallRepositoryMixin:
                 (dt(at), seconds, reason, self._bool_storage_value(estimated), call_id),
             )
 
-    def ended_live_seconds(self, start: datetime, end: datetime) -> dict[int | None, LiveSeconds]:
-        """Seconds of ended calls that started in this range, for each user. None holds the deleted users."""
+    def live_seconds(self, start: datetime, end: datetime, now: datetime) -> dict[int | None, LiveSeconds]:
+        """Seconds of the calls that started in this range, for each user. None holds the deleted users.
+
+        One statement, so a call that ends at this moment counts once, as running or as ended.
+        """
         with self._connect() as conn:
             rows = conn.execute(
                 self._sql(
-                    "SELECT user_id, video, SUM(seconds) AS seconds FROM live_calls "
-                    "WHERE ended_at IS NOT NULL AND started_at >= ? AND started_at < ? GROUP BY user_id, video"
+                    "SELECT user_id, video, SUM(seconds) AS seconds, "
+                    "NULL AS started_at, NULL AS last_heartbeat_at FROM live_calls "
+                    "WHERE ended_at IS NOT NULL AND started_at >= ? AND started_at < ? GROUP BY user_id, video "
+                    "UNION ALL "
+                    "SELECT user_id, video, NULL, started_at, last_heartbeat_at FROM live_calls "
+                    "WHERE ended_at IS NULL AND started_at >= ? AND started_at < ?"
                 ),
-                (dt(start), dt(end)),
+                (dt(start), dt(end), dt(start), dt(end)),
             ).fetchall()
         totals: dict[int | None, LiveSeconds] = {}
         for row in rows:
+            if row["started_at"] is None:
+                seconds = int(row["seconds"] or 0)
+            else:
+                seconds = running_seconds(parse_dt(row["started_at"]), parse_dt(row["last_heartbeat_at"]), now)
             so_far = totals.get(row["user_id"], LiveSeconds())
-            totals[row["user_id"]] = so_far.plus(int(row["seconds"] or 0), video=bool(row["video"]))
+            totals[row["user_id"]] = so_far.plus(seconds, video=bool(row["video"]))
         return totals

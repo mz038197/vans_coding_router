@@ -53,6 +53,7 @@ from src.domain.live_call import (
     month_range,
     offer_has,
 )
+from src.domain.ports.live_call_repository import LiveCallRepositoryPort
 from src.domain.ports.live_gateway import (
     LiveCloseFailedError,
     LiveClosing,
@@ -91,7 +92,7 @@ class LiveUseCase:
     def __init__(
         self,
         api_use_case: ApiUseCase,
-        live_repo: Any,
+        live_repo: LiveCallRepositoryPort,
         settings: LiveSettings,
         gateway: LiveGatewayPort | None,
         *,
@@ -108,19 +109,22 @@ class LiveUseCase:
         self._sleep = sleep
         self._starts = start_limiter or PerMinuteRateLimiter(LIVE_STARTS_PER_MINUTE)
         self._close_wait_seconds = close_wait_seconds
-        # Reports could not arrive while the router was down, so the 45 seconds restart with it.
+        # Heartbeats could not arrive while the router was down, so the 45 seconds restart with it.
         self._watching_since = clock()
         # False lets an idle router leave the database asleep. Calls from before a restart may exist.
         self._open_calls_may_exist = True
         self._user_locks: dict[int, asyncio.Lock] = {}
+        # Converted seconds that starts in progress will use at least.
+        self._starting_seconds = 0.0
         self._ending: dict[str, asyncio.Task[None]] = {}
 
     async def start(self, auth: AuthContext | None, offer: LiveOffer) -> dict[str, Any]:
         user_id = self._user_id(auth)
         self._api.assert_live_allowed(auth, offer.model)
         gateway = self._ready_gateway()
-        if offer.model != VCR_AUTO_MODEL_ID:
-            _upstream_model(offer.model)
+        # Checked here, so that a refusal does not end the call that the person has now.
+        first = self._api.live_shelf_model_ids(auth)[0] if offer.model == VCR_AUTO_MODEL_ID else offer.model
+        _upstream_model(first)
         if not offer_has(offer.sdp, "audio"):
             raise InvalidLiveRequestError("sdp 必須有聲音", param="sdp")
         if not self._starts.allow(str(user_id)):
@@ -133,34 +137,18 @@ class LiveUseCase:
     ) -> dict[str, Any]:
         async with self._user_locks.setdefault(user_id, asyncio.Lock()):
             offers_video = offer_has(offer.sdp, "video")
-            await self._assert_time_left(user_id, video=offers_video)
+            needed = MINIMUM_CALL_SECONDS * (self._settings.video_minute_rate if offers_video else 1)
+            await self._assert_time_left(user_id, needed)
             for call in await asyncio.to_thread(self._repo.list_open_live_calls):
                 if call.user_id == user_id:
                     await self._end_and_wait(call, REASON_REPLACED)
-            await self._assert_time_left(user_id, video=offers_video)
-
-            model, session = await self._open(auth, offer, gateway, user_id)
-            now = self._clock()
-            call = LiveCall(
-                call_id=f"call_{secrets.token_urlsafe(18)}",
-                user_id=user_id,
-                class_id=auth.class_id,
-                session_id=auth.session_id,
-                model=model,
-                upstream_session_id=session.session_id,
-                key_env=gateway.key_env,
-                video=offers_video and answer_accepts_video(session.sdp),
-                started_at=now,
-                last_heartbeat_at=now,
-            )
-            self._open_calls_may_exist = True
+            await self._assert_time_left(user_id, needed)
+            # Held until the row is there, so that starts at the same moment see each other.
+            self._starting_seconds += needed
             try:
-                await asyncio.to_thread(self._repo.add_live_call, call)
-                if session.sdp:
-                    await asyncio.to_thread(self._repo.record_token_usage, auth, model, LIVE_SESSIONS_PATH)
-            except Exception:
-                await self._end_and_wait(call, REASON_NOT_RECORDED)
-                raise
+                call, session = await self._open_and_record(auth, user_id, offer, gateway)
+            finally:
+                self._starting_seconds -= needed
             if not session.sdp:
                 await self._end_and_wait(call, REASON_NO_ANSWER)
                 raise UpstreamServiceError(
@@ -172,8 +160,36 @@ class LiveUseCase:
                 "sdp": session.sdp,
                 "can_send_video": call.video,
                 "heartbeat_interval_seconds": HEARTBEAT_INTERVAL_SECONDS,
-                "remaining_seconds": self._remaining_seconds(call, await self._month_seconds(now)),
+                "remaining_seconds": self._remaining_seconds(call, await self._month_seconds(call.started_at)),
             }
+
+    async def _open_and_record(
+        self, auth: AuthContext, user_id: int, offer: LiveOffer, gateway: LiveGatewayPort
+    ) -> tuple[LiveCall, LiveSession]:
+        model, session = await self._open(auth, offer, gateway, user_id)
+        now = self._clock()
+        call = LiveCall(
+            call_id=f"call_{secrets.token_urlsafe(18)}",
+            user_id=user_id,
+            class_id=auth.class_id,
+            session_id=auth.session_id,
+            model=model,
+            upstream_session_id=session.session_id,
+            key_env=gateway.key_env,
+            video=answer_accepts_video(session.sdp),
+            started_at=now,
+            last_heartbeat_at=now,
+        )
+        try:
+            await asyncio.to_thread(self._repo.add_live_call, call)
+            # After the row is there: a check before that clears the flag again.
+            self._open_calls_may_exist = True
+            if session.sdp:
+                await asyncio.to_thread(self._repo.record_token_usage, auth, model, LIVE_SESSIONS_PATH)
+        except Exception:
+            await self._end_and_wait(call, REASON_NOT_RECORDED)
+            raise
+        return call, session
 
     async def _open(
         self, auth: AuthContext, offer: LiveOffer, gateway: LiveGatewayPort, user_id: int
@@ -187,7 +203,7 @@ class LiveUseCase:
         return hit.model_id, hit.value
 
     async def heartbeat(self, auth: AuthContext | None, call_id: str) -> dict[str, Any]:
-        """One report that the call is alive. The middleware has checked the key already."""
+        """One Heartbeat. The middleware has checked the key already."""
         call = await self._own_call(auth, call_id)
         if call.session_id != auth.session_id:
             raise LiveCallNotFoundError()
@@ -233,12 +249,16 @@ class LiveUseCase:
         }
 
     async def sweep(self) -> None:
-        """One round of the 5-second check: end calls with no report, and calls with no minutes left."""
+        """One round of the 5-second check: end calls with no Heartbeat, and calls with no minutes left."""
         if not self._open_calls_may_exist:
             return
         # Cleared before the query, so a call that starts during the query sets it again.
         self._open_calls_may_exist = False
-        calls = await asyncio.to_thread(self._repo.list_open_live_calls)
+        try:
+            calls = await asyncio.to_thread(self._repo.list_open_live_calls)
+        except Exception:
+            self._open_calls_may_exist = True
+            raise
         if not calls:
             return
         self._open_calls_may_exist = True
@@ -254,7 +274,7 @@ class LiveUseCase:
                 continue
             month_start = month_range(call.started_at)[0]
             if month_start not in months:
-                months[month_start] = await self._month_seconds(call.started_at, calls)
+                months[month_start] = await self._month_seconds(call.started_at)
             limit = self._limit_reached(call, months[month_start])
             if limit is not None:
                 await self._end(call, limit[0])
@@ -288,18 +308,9 @@ class LiveUseCase:
             raise LiveCallNotFoundError()
         return call
 
-    async def _month_seconds(self, moment: datetime, open_calls: list[LiveCall] | None = None) -> _MonthSeconds:
+    async def _month_seconds(self, moment: datetime) -> _MonthSeconds:
         start, end = month_range(moment)
-        # Open calls first: a call that ends between the two reads then counts twice, never zero times.
-        if open_calls is None:
-            open_calls = await asyncio.to_thread(self._repo.list_open_live_calls)
-        totals = dict(await asyncio.to_thread(self._repo.ended_live_seconds, start, end))
-        now = self._clock()
-        for call in open_calls:
-            if start <= call.started_at < end:
-                so_far = totals.get(call.user_id, LiveSeconds())
-                totals[call.user_id] = so_far.plus(call.seconds_so_far(now), video=call.video)
-        return _MonthSeconds(totals)
+        return _MonthSeconds(await asyncio.to_thread(self._repo.live_seconds, start, end, self._clock()))
 
     def _left(self, user_id: int | None, month: _MonthSeconds) -> tuple[float, float]:
         """Converted seconds left this month: for this user, and for the whole site."""
@@ -311,24 +322,31 @@ class LiveUseCase:
         user_left = site_left if user_id is None else per_user * 60 - month.of(user_id).converted(rate)
         return user_left, site_left
 
+    def _left_for(self, call: LiveCall, month: _MonthSeconds) -> tuple[float, float]:
+        """What is left for a running call. The month counts its first 15 seconds at once, but it can still use them."""
+        elapsed = (self._clock() - call.started_at).total_seconds()
+        unused = max(0.0, MINIMUM_CALL_SECONDS - elapsed) * (self._settings.video_minute_rate if call.video else 1)
+        user_left, site_left = self._left(call.user_id, month)
+        return user_left + unused, site_left + unused
+
     def _remaining_seconds(self, call: LiveCall, month: _MonthSeconds) -> int:
         rate = self._settings.video_minute_rate if call.video else 1
-        return max(0, math.floor(min(self._left(call.user_id, month)) / rate))
+        # Rounded first: 420 / 1.4 must give 300, not 299.
+        return max(0, math.floor(round(min(self._left_for(call, month)) / rate, 6)))
 
     def _limit_reached(self, call: LiveCall, month: _MonthSeconds) -> tuple[str, LiveError] | None:
-        user_left, site_left = self._left(call.user_id, month)
+        user_left, site_left = self._left_for(call, month)
         if call.user_id is not None and user_left <= 0:
             return REASON_USER_LIMIT, LiveUserLimitError()
         if site_left <= 0:
             return REASON_SITE_LIMIT, LiveSiteLimitError()
         return None
 
-    async def _assert_time_left(self, user_id: int, *, video: bool) -> None:
+    async def _assert_time_left(self, user_id: int, needed: float) -> None:
         user_left, site_left = self._left(user_id, await self._month_seconds(self._clock()))
-        needed = MINIMUM_CALL_SECONDS * (self._settings.video_minute_rate if video else 1)
         if user_left < needed:
             raise LiveUserLimitError()
-        if site_left < needed:
+        if site_left - self._starting_seconds < needed:
             raise LiveSiteLimitError()
 
     async def _end(self, call: LiveCall, reason: str) -> asyncio.Task[None]:
@@ -360,7 +378,8 @@ class LiveUseCase:
         return task
 
     async def _end_until_confirmed(self, call: LiveCall) -> None:
-        failing_since = self._clock()
+        # From the row when it has one, so that a restart does not start the 5 minutes again.
+        failing_since = call.close_requested_at or self._clock()
         alarmed = False
         delay = 1.0
         closing: LiveClosing | None = None
@@ -393,7 +412,7 @@ class LiveUseCase:
             return LiveClosing(seconds=None, reason=None)
 
     async def _record_end(self, call: LiveCall, closing: LiveClosing) -> None:
-        # Read again: the last report can be newer than the row that started this end.
+        # Read again: the last Heartbeat can be newer than the row that started this end.
         latest = await asyncio.to_thread(self._repo.get_live_call, call.call_id) or call
         estimated = closing.seconds is None
         await asyncio.to_thread(

@@ -9,6 +9,7 @@ from src.domain.live_call import (
     month_name,
     month_range,
     offer_has,
+    running_seconds,
 )
 
 AUDIO = "v=0\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=sendrecv\r\n"
@@ -65,11 +66,11 @@ def test_an_estimate_runs_to_the_last_report_plus_45_seconds():
 
 
 def test_a_running_call_counts_from_its_start_and_at_least_15_seconds():
-    call = _call(last_heartbeat_at=START + timedelta(seconds=90))
-    assert call.seconds_so_far(START + timedelta(seconds=3)) == 15
-    assert call.seconds_so_far(START + timedelta(seconds=100)) == 100
+    heartbeat = START + timedelta(seconds=90)
+    assert running_seconds(START, heartbeat, START + timedelta(seconds=3)) == 15
+    assert running_seconds(START, heartbeat, START + timedelta(seconds=100)) == 100
     # The router was away for an hour: only the time that the caller reported counts.
-    assert call.seconds_so_far(START + timedelta(hours=1)) == 135
+    assert running_seconds(START, heartbeat, START + timedelta(hours=1)) == 135
 
 
 def test_the_month_follows_taiwan_time():
