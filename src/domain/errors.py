@@ -384,6 +384,78 @@ class SpeechTranscriptionDisabledError(AppError):
         )
 
 
+class LiveError(AppError):
+    """A refusal of a Live Call request. `error_type` is the OpenAI error type of the reply."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int,
+        code: str,
+        error_type: str = "invalid_request_error",
+        param: str | None = None,
+    ):
+        super().__init__(message=message, status_code=status_code, code=code)
+        self.error_type = error_type
+        self.param = param
+
+
+class LiveDisabledError(LiveError):
+    def __init__(self, message: str = "此課堂未開放即時對話（Live）"):
+        super().__init__(message, status_code=403, code="live_disabled")
+
+
+class LiveNotSupportedError(LiveError):
+    def __init__(self, message: str = "此 provider 不支援即時對話（Live）"):
+        super().__init__(message, status_code=400, code="live_not_supported", param="model")
+
+
+class LiveUserRequiredError(LiveError):
+    def __init__(self, message: str = "這把金鑰沒有持有人，不能記帳，所以不能開始通話"):
+        super().__init__(message, status_code=403, code="live_user_required")
+
+
+class LiveUnavailableError(LiveError):
+    def __init__(self, message: str = "即時對話（Live）目前無法使用"):
+        super().__init__(message, status_code=503, code="live_unavailable", error_type="server_error")
+
+
+class LiveRateLimitedError(LiveError):
+    def __init__(self, message: str = "開始通話太頻繁，請稍後再試"):
+        super().__init__(message, status_code=429, code="live_rate_limited", error_type="rate_limit_error")
+
+
+class LiveUserLimitError(LiveError):
+    def __init__(self, message: str = "你本月的即時對話分鐘數已經用完"):
+        super().__init__(message, status_code=429, code="live_user_monthly_limit", error_type="rate_limit_error")
+
+
+class LiveSiteLimitError(LiveError):
+    def __init__(self, message: str = "全站本月的即時對話分鐘數已經用完"):
+        super().__init__(message, status_code=429, code="live_site_monthly_limit", error_type="rate_limit_error")
+
+
+class LiveCallNotFoundError(LiveError):
+    def __init__(self, message: str = "找不到這個通話"):
+        super().__init__(message, status_code=404, code="live_call_not_found")
+
+
+class LiveCallEndedError(LiveError):
+    def __init__(self, message: str = "這個通話已經結束"):
+        super().__init__(message, status_code=409, code="live_call_ended")
+
+
+class InvalidLiveRequestError(LiveError):
+    def __init__(self, message: str, *, param: str | None = None):
+        super().__init__(message, status_code=400, code="invalid_live_request", param=param)
+
+
+class LiveRequestTooLargeError(LiveError):
+    def __init__(self, message: str = "請求內容太大"):
+        super().__init__(message, status_code=413, code="live_request_too_large")
+
+
 class DecisionDisabledError(AppError):
     def __init__(self, message: str = "此課堂未開放決策"):
         super().__init__(

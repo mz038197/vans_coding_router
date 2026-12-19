@@ -19,6 +19,7 @@ AUDIO_TRANSCRIPTIONS_PATH = "/v1/audio/transcriptions"
 DECISIONS_PATH = "/v1/decisions"
 WEB_SEARCH_PATH = "/v1/search"
 WEB_FETCH_PATH = "/v1/fetch"
+LIVE_PATH_PREFIX = "/v1/live/"
 OPENAI_COMPAT_PATHS = frozenset({
     CHAT_COMPLETIONS_PATH,
     RESPONSES_PATH,
@@ -43,7 +44,7 @@ def is_responses_path(path: str) -> bool:
 
 
 def is_openai_compatible_path(path: str) -> bool:
-    return path in OPENAI_COMPAT_PATHS
+    return path in OPENAI_COMPAT_PATHS or path.startswith(LIVE_PATH_PREFIX)
 
 
 def make_openai_error_body(

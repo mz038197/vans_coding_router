@@ -224,6 +224,29 @@ class PostgresRouterRepository(RouterRepositoryBase):
             conn.execute("CREATE INDEX IF NOT EXISTS token_usage_user ON token_usage(user_id)")
             conn.execute(
                 """
+                CREATE TABLE IF NOT EXISTS live_calls (
+                    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                    call_id TEXT NOT NULL UNIQUE,
+                    user_id INTEGER,
+                    class_id INTEGER,
+                    session_id INTEGER,
+                    model TEXT NOT NULL,
+                    upstream_session_id TEXT NOT NULL,
+                    key_env TEXT NOT NULL,
+                    video BOOLEAN NOT NULL,
+                    started_at TEXT NOT NULL,
+                    last_heartbeat_at TEXT NOT NULL,
+                    close_requested_at TEXT,
+                    ended_at TEXT,
+                    seconds INTEGER,
+                    reason TEXT,
+                    estimated BOOLEAN NOT NULL DEFAULT FALSE
+                )
+                """
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS live_calls_started_at ON live_calls(started_at)")
+            conn.execute(
+                """
                 CREATE TABLE IF NOT EXISTS portal_sessions (
                     id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
                     user_id INTEGER NOT NULL REFERENCES users(id),

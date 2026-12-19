@@ -23,6 +23,7 @@ from src.domain.errors import (
     ImageGenerationNotSupportedError,
     InvalidJsonBodyError,
     InvalidModelIdError,
+    LiveError,
     ModelNotAllowedError,
     ServiceUnavailableError,
     StatefulResponsesNotSupportedError,
@@ -405,6 +406,16 @@ def register_error_handlers(app: FastAPI) -> None:
                 code=exc.code,
             )
         return JSONResponse(status_code=exc.status_code, content={"detail": exc.message})
+
+    @app.exception_handler(LiveError)
+    async def handle_live_error(_: Request, exc: LiveError):
+        return openai_error_response(
+            exc.status_code,
+            exc.message,
+            error_type=exc.error_type,
+            code=exc.code,
+            param=exc.param,
+        )
 
     @app.exception_handler(ImageGenerationDisabledError)
     async def handle_image_generation_disabled(request: Request, exc: ImageGenerationDisabledError):

@@ -10,11 +10,13 @@ from src.presentation.fastapi.error_handlers import register_error_handlers
 from src.presentation.fastapi.middleware.api_key_middleware import ApiKeyMiddleware
 from src.presentation.fastapi.routers.api_router import create_api_router
 from src.presentation.fastapi.routers.key_check_router import create_key_check_router
+from src.presentation.fastapi.routers.live_router import create_live_router
 from src.presentation.fastapi.routers.lobby_router import create_lobby_router
 from src.presentation.fastapi.routers.logout_router import create_logout_router
 from src.presentation.fastapi.routers.oauth_router import create_oauth_router
 from src.presentation.fastapi.routers.portal_router import create_portal_router
 from src.presentation.fastapi.routers.sign_in_router import create_sign_in_router
+from src.infrastructure.jobs.live_call_job import run_live_call_watch
 from src.infrastructure.jobs.log_archive_job import run_daily_archive_job
 from src.infrastructure.jobs.upstream_model_catalog_job import (
     fill_catalog_round,
@@ -39,6 +41,8 @@ async def application_lifespan(app_container):
     catalog_stop_event = asyncio.Event()
     archive_task = None
     catalog_task = None
+    live_task = None
+    live_use_case = getattr(app_container, "live_use_case", None)
     try:
         if app_container.archive_repo is not None:
             archive_task = asyncio.create_task(
@@ -56,6 +60,8 @@ async def application_lifespan(app_container):
                     catalog_stop_event,
                 )
             )
+        if live_use_case is not None:
+            live_task = asyncio.create_task(run_live_call_watch(live_use_case))
         try:
             yield
         finally:
@@ -65,6 +71,9 @@ async def application_lifespan(app_container):
                 archive_task.cancel()
             if catalog_task is not None:
                 catalog_task.cancel()
+            if live_task is not None:
+                live_task.cancel()
+                await live_use_case.shutdown()
             await app_container.llm_gateway.shutdown()
     finally:
         if forwarder is not None:
@@ -88,6 +97,8 @@ app.add_middleware(ApiKeyMiddleware, auth_use_case=container.auth_use_case)
 
 # Routers
 app.include_router(create_api_router(container.api_use_case))
+if container.live_use_case is not None:
+    app.include_router(create_live_router(container.live_use_case, container.api_use_case))
 if container.key_check_use_case is not None and container.key_check_rate_limiter is not None:
     app.include_router(
         create_key_check_router(

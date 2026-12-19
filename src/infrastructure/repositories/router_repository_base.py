@@ -35,6 +35,7 @@ from src.domain.session_model_allowlist import (
     parse_session_chat_language_models_json,
 )
 from src.infrastructure.config import RouterSettings
+from src.infrastructure.repositories.live_call_repository import LiveCallRepositoryMixin
 from src.infrastructure.repositories.router_repository_helpers import dt, parse_dt, prompt_log_messages, utc_now
 
 _ARCHIVE_BATCH_SIZE = 20
@@ -91,7 +92,7 @@ def _check_session_window(start: datetime, end: datetime) -> None:
         raise ValueError("結束時間必須晚於開始時間")
 
 
-class RouterRepositoryBase(ABC):
+class RouterRepositoryBase(LiveCallRepositoryMixin, ABC):
     # Live recording writes into token_usage with this column list, in this order.
     TOKEN_USAGE_INSERT = (
         "INSERT INTO token_usage("
@@ -2212,6 +2213,11 @@ class RouterRepositoryBase(ABC):
                 tuple(ids),
             )
             deleted_token_usage = int(cur.rowcount or 0)
+            # The seconds stay, so the site's monthly Live limit stays right (ADR 0115).
+            conn.execute(
+                self._sql(f"UPDATE live_calls SET user_id = NULL WHERE user_id IN ({placeholders})"),
+                tuple(ids),
+            )
         deleted_archive = self._delete_archived_for_users(ids)
         if deleted_live > 0:
             self._after_user_prompt_delete(deleted_live)
