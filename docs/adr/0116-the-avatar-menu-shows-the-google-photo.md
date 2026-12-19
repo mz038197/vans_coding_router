@@ -26,7 +26,7 @@ The top bar of the Portal showed the name, the email, the role tags, the Theme t
 
 - The router adds the column by itself at the next start, on Postgres and on SQLite. Existing rows get `NULL`.
 - A person who is signed in during the deployment sees the letter until the next Google login, which is at most two hours later.
-- An older version of the router works with the new column: it names its columns when it writes to `users`, and it ignores the extra one when it reads. A rollback leaves the column in place.
+- An older version of the router works with the new column: it names its columns when it writes to `users`. But it reads every column, so its answer to an admin's change of a user also holds the address. A rollback leaves the column in place.
 - A person who changes the Google photo can see the old one, or the letter, until the next Google login.
 - The address of a person who never signs in again stays in `users`, next to the name and the email.
 - Glossary: no new term. `GLOSSARY.md` (Router Sign-in) changes because of ADR 0111.
