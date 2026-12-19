@@ -13,9 +13,6 @@ from google.oauth2 import id_token
 
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
-# The Google sign-out after a router Sign-out on a shared browser (ADR 0111). The Portal's
-# /auth/logout is a fetch POST, so the page goes there itself; GET /oauth/logout redirects there.
-GOOGLE_LOGOUT_URL = "https://accounts.google.com/Logout"
 STATE_MAX_AGE_SECONDS = 600
 
 

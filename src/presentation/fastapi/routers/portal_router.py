@@ -14,7 +14,7 @@ from src.domain.entities.auth import SIGN_IN_NICKNAME
 from src.domain.errors import ApiKeyExpiredError, ApiKeyNotStartedError, MissingTargetError, QuarantineReleaseCooldownError
 from src.domain.log_resource_type import public_log_resource_types
 from src.infrastructure.auth.client_api_key import normalize_api_key
-from src.infrastructure.auth.google_oauth import GOOGLE_LOGOUT_URL, GoogleOAuthService
+from src.infrastructure.auth.google_oauth import GoogleOAuthService
 from src.infrastructure.config import RouterSettings
 from src.domain.decision_model import DECISION_MODEL_UNCHANGED
 from src.domain.classroom_model_choice import CLASSROOM_MODEL_CHOICE_UNCHANGED
@@ -352,9 +352,6 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         )
         response.delete_cookie("session_user_id", path="/")
         forget_old_classroom_sign_in(response, settings.public_url)
-        if oauth.is_configured():
-            # ADR 0111: also sign the shared browser out of Google.
-            return {"success": True, "google_logout_url": GOOGLE_LOGOUT_URL}
         return {"success": True}
 
     @router.get("/auth/sessions")

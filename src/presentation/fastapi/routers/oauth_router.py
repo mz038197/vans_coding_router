@@ -11,8 +11,8 @@ is then deleted, so it is used once.
 A Router Sign-in that existed before the request always meets the confirmation page, for
 every OAuth Client. A student request offers one 「以 … 繼續」 for each student Standing,
 「用其他邀請碼」 and 「不是我」; a teacher request offers 「以 王老師 繼續」 and 「不是我」 when the
-user has a teacher or admin Standing. 「不是我」 is a Sign-out (ADR 0114) with no Google
-sign-out, then the Sign-in Page for the same request. The old Classroom Sign-in cookie is
+user has a teacher or admin Standing. 「不是我」 is a Sign-out (ADR 0114),
+then the Sign-in Page for the same request. The old Classroom Sign-in cookie is
 never read; each answer deletes it.
 """
 
@@ -199,7 +199,7 @@ def create_oauth_router(oauth: OAuthUseCase, settings: RouterSettings) -> APIRou
         return _to_callback(url, status_code=303)
 
     def not_me(http_request: Request, request: AuthorizationRequest) -> Response:
-        """「不是我」: a Sign-out with no Google sign-out, then the Sign-in Page for the same request (ADR 0113)."""
+        """「不是我」: a Sign-out, then the Sign-in Page for the same request (ADR 0113)."""
         token = http_request.cookies.get(portal_cookie, "")
         if token:
             oauth.portal.revoke_current_router_sign_in(token, reason="not_me")

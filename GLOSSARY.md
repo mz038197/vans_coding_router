@@ -197,8 +197,8 @@ The one router page that signs a person in, and the one sign-in screen of every 
 _Avoid_: the Portal's signed-out screen, a sign-in form on the Portal, a second Google button that only signs in, a merged page with the Login Network beside the form, a second sign-in form on the Authorization Page, the Portal as an OAuth Client of its own router, a return address from outside the router, consent screen, a second confirmation right after it
 
 **Sign-out** (Portal: 登出):
-The end of one Router Sign-in by its person: 登出 on the Portal, 登出 on any Partner Service, or "not me" on the Authorization Page. Every Partner Service that the Router Sign-in signed a person in to ends its own sign-in within a minute, so the next sign-in anywhere asks who the person is again. A Sign-out from the Portal or a Partner Service also signs the browser out of Google; "not me" does not. It ends no program's key.
-_Avoid_: logout of one website only, single logout as the name, forget me, a sign-out that revokes refresh tokens
+The end of one Router Sign-in by its person: 登出 on the Portal, 登出 on any Partner Service, or "not me" on the Authorization Page. Every Partner Service that the Router Sign-in signed a person in to ends its own sign-in within a minute, so the next sign-in anywhere asks who the person is again. It never signs the browser out of Google: the Google accounts there stay signed in, and the next Google login asks which account to use. It ends no program's key.
+_Avoid_: Google sign-out, logout of one website only, single logout as the name, forget me, a sign-out that revokes refresh tokens
 
 **Invite Code**:
 A teacher-issued class-session code redeemed for a Classroom API Key (`vcr_sk_…`). An app such as VansPod or the Vans VS Code extension never asks for it: the student types it on the Sign-in Page, then picks Nickname Redeem or Google. A person who holds a Router Sign-in may also type it on the Portal student page: a Google user for a sitting of any Class, a nickname student only for a sitting of that student's own Class. The hint under that code on Portal stays「若遺失 API Key，可再次輸入同一邀請碼取回（課堂未過期前）」.
