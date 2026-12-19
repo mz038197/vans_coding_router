@@ -31,7 +31,7 @@ function extractNamedFunction(source, name) {
   throw new Error(`unclosed function ${name}`);
 }
 
-function loadLogout(page, logoutResponse) {
+function loadLogout(page, logoutResponse = { success: true }) {
   const calls = { api: [], reloads: 0 };
   const location = {
     href: "http://router.test/current",
@@ -51,39 +51,28 @@ function loadLogout(page, logoutResponse) {
   return { context, calls, location };
 }
 
-const GOOGLE_LOGOUT = "https://accounts.google.com/Logout";
-
-test("Portal logout goes to the Google logout URL when the router gives one", async () => {
-  const { context, calls, location } = loadLogout("portal.html", {
-    success: true,
-    google_logout_url: GOOGLE_LOGOUT,
-  });
-  await context.logout();
-  assert.deepEqual(calls.api, [["/auth/logout", "POST"]]);
-  assert.equal(location.href, GOOGLE_LOGOUT);
-  assert.equal(calls.reloads, 0);
-});
-
-test("Portal logout reloads the page when the router gives no Google logout URL", async () => {
-  const { context, calls, location } = loadLogout("portal.html", { success: true });
+test("Portal logout reloads the Portal, which then shows its signed-out screen", async () => {
+  const { context, calls, location } = loadLogout("portal.html");
   await context.logout();
   assert.deepEqual(calls.api, [["/auth/logout", "POST"]]);
   assert.equal(calls.reloads, 1);
   assert.equal(location.href, "http://router.test/current");
 });
 
-test("lobby host logout goes to the Google logout URL when the router gives one", async () => {
-  const { context, calls, location } = loadLogout("lobby_host.html", {
-    success: true,
-    google_logout_url: GOOGLE_LOGOUT,
-  });
+test("lobby host logout goes to /portal", async () => {
+  const { context, calls, location } = loadLogout("lobby_host.html");
   await context.logout();
   assert.deepEqual(calls.api, [["/auth/logout", "POST"]]);
-  assert.equal(location.href, GOOGLE_LOGOUT);
-});
-
-test("lobby host logout goes back to /portal when the router gives no Google logout URL", async () => {
-  const { context, location } = loadLogout("lobby_host.html", { success: true });
-  await context.logout();
   assert.equal(location.href, "/portal");
 });
+
+for (const page of ["portal.html", "lobby_host.html"]) {
+  test(`${page} logout never goes to Google (VC-325)`, async () => {
+    const { context, location } = loadLogout(page, {
+      success: true,
+      google_logout_url: "https://accounts.google.com/Logout",
+    });
+    await context.logout();
+    assert.doesNotMatch(location.href, /google/);
+  });
+}

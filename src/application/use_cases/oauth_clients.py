@@ -215,6 +215,23 @@ def _check_includes(metadata: dict[str, Any], field: str, required: str) -> None
         )
 
 
+def website_home_page(settings: OAuthSettings, client_id: str, address: str) -> str | None:
+    """The address when it is the home page of the website that the client names, or None (ADR 0114).
+
+    A home page is the origin of one of the client's `http` or `https` redirect URIs, plus
+    `/`. Only a Configured Client has one: a Registered Client registers itself, so it must
+    not choose where the router sends a browser.
+    """
+    client = settings.clients.get(client_id)
+    if client is None:
+        return None
+    for uri in client.redirect_uris:
+        parts = urlsplit(uri)
+        if parts.scheme in ("http", "https") and address == f"{parts.scheme}://{parts.netloc}/":
+            return address
+    return None
+
+
 def is_loopback_redirect_uri(uri: str) -> bool:
     """An `http` URI on 127.0.0.1 or localhost, with no user info and no fragment (RFC 8252 §7.3).
 

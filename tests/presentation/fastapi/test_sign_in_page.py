@@ -487,15 +487,15 @@ def test_a_google_student_uses_the_invite_card_for_any_class(tmp_path):
     assert redeemed.status_code == 200
 
 
-# The Portal's sign-out does not change
+# The Portal's sign-out
 
 
-def test_the_portal_sign_out_revokes_the_router_sign_in_and_names_the_google_sign_out(tmp_path):
+def test_the_portal_sign_out_revokes_the_router_sign_in_and_keeps_google_signed_in(tmp_path):
     b = Browser(tmp_path)
     b.google(TEACHER)
     token = b.client.cookies.get(COOKIE)
 
     signed_out = b.client.post("/auth/logout")
 
-    assert signed_out.json()["google_logout_url"] == "https://accounts.google.com/Logout"
+    assert signed_out.json() == {"success": True}
     assert b.repo.authenticate_router_sign_in(token) is None

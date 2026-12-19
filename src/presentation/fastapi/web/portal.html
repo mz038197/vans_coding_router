@@ -1448,10 +1448,9 @@
     }
 
     async function logout() {
-      const result = await api('/auth/logout', {method:'POST'});
-      // ADR 0111: also sign the browser out of Google when the router says so.
-      if (result && result.google_logout_url) location.href = result.google_logout_url;
-      else location.reload();
+      await api('/auth/logout', {method:'POST'});
+      // ADR 0111 (VC-325): the Google accounts stay signed in. /portal shows its signed-out screen.
+      location.reload();
     }
 
     async function toggleDeviceSessions() {

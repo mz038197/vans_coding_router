@@ -841,7 +841,7 @@ def test_logout_revokes_current_portal_session(tmp_path):
     assert client.get("/auth/me").status_code == 401
 
 
-def test_logout_gives_the_google_logout_url_when_google_login_is_configured(tmp_path):
+def test_logout_names_no_google_logout_url_when_google_login_is_configured(tmp_path):
     client, repo, _ = _client(tmp_path, google_client_id="cid", google_client_secret="csecret")
     user = repo.upsert_google_user("student@example.com", "Student")
     token, _ = repo.create_router_sign_in(user["id"], "Test browser")
@@ -850,20 +850,9 @@ def test_logout_gives_the_google_logout_url_when_google_login_is_configured(tmp_
     response = client.post("/auth/logout")
 
     assert response.status_code == 200
-    assert response.json()["google_logout_url"] == "https://accounts.google.com/Logout"
+    assert response.json() == {"success": True}
     assert repo.authenticate_router_sign_in(token) is None
     assert client.get("/auth/me").status_code == 401
-
-
-def test_logout_gives_no_google_logout_url_when_google_login_is_not_configured(tmp_path):
-    client, repo, _ = _client(tmp_path)
-    user = repo.upsert_google_user("student@example.com", "Student")
-    client.cookies.set("vcr_portal_session", repo.create_router_sign_in(user["id"], "Test browser")[0])
-
-    response = client.post("/auth/logout")
-
-    assert response.status_code == 200
-    assert "google_logout_url" not in response.json()
 
 
 def test_user_can_list_and_revoke_another_signed_in_device(tmp_path):
