@@ -306,8 +306,9 @@ async def test_a_sixth_start_within_a_minute_is_refused(world):
         (VIDEO_OFFER, VIDEO_ANSWER, True),
         (VIDEO_OFFER, AUDIO_ANSWER + VIDEO_SECTION.replace("video 9", "video 0"), False),
         (VIDEO_OFFER, "unreadable", True),
+        (AUDIO_OFFER, "unreadable", False),
     ],
-    ids=["audio", "video", "video-refused", "unreadable"],
+    ids=["audio", "video", "video-refused", "unreadable", "audio-unreadable"],
 )
 async def test_a_student_may_offer_video_and_the_answer_decides(world, offer, answer, video):
     world.openai.answer = answer
@@ -340,7 +341,7 @@ async def test_a_change_from_audio_to_video_gives_two_calls_with_their_own_rates
 # Heartbeats
 
 
-async def test_a_call_with_reports_is_not_ended_for_its_length(world):
+async def test_a_call_with_heartbeats_is_not_ended_for_its_length(world):
     key = world.personal_key()
     call = await world.started(key)
     await world.run(1800, (key, call))

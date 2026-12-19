@@ -60,7 +60,7 @@ def test_ten_minutes_count_as_ten_or_fourteen_converted_minutes():
     assert LiveSeconds().plus(600, video=True).converted(1.4) / 60 == pytest.approx(14)
 
 
-def test_an_estimate_runs_to_the_last_report_plus_45_seconds():
+def test_an_estimate_runs_to_the_last_heartbeat_plus_45_seconds():
     assert _call(last_heartbeat_at=START + timedelta(seconds=60)).estimated_seconds() == 105
     assert _call().estimated_seconds() == 45
 

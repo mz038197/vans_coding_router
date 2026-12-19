@@ -176,7 +176,8 @@ class LiveUseCase:
             model=model,
             upstream_session_id=session.session_id,
             key_env=gateway.key_env,
-            video=answer_accepts_video(session.sdp),
+            # An answer cannot add video that the offer does not have.
+            video=offer_has(offer.sdp, "video") and answer_accepts_video(session.sdp),
             started_at=now,
             last_heartbeat_at=now,
         )
