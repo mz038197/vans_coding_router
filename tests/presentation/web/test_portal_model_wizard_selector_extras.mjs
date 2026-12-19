@@ -164,6 +164,7 @@ test("step 5 loads the decisions list for the decision shelf; step 4 loads it fo
     vm.runInNewContext(`${code.join("\n")}\nthis.load = loadModelWizardStepCatalog;`, box);
     await box.load(step);
     assert.ok(fetched.includes("decisions"), `step ${step} fetched ${fetched}`);
+    assert.ok(!fetched.includes("live"), "no provider splits out a Live list");
     assert.deepEqual(plain(box.modelWizardDecisionCatalog), [{ id: "decisions-m" }]);
   }
 });
@@ -229,14 +230,16 @@ test("step 5 shows one card per kind with its models, or 未開啟 when it has n
   const cards = plain(box.modelWizardExtrasView(draft));
   assert.deepEqual(cards.map((card) => [card.shelf, card.label]), [
     ["image", "生圖"], ["embeddings", "嵌入"], ["speech", "文字轉語音（TTS）"], ["speech_transcription", "語音轉文字（STT）"],
+    ["live", "即時對話（Live）"],
   ]);
   assert.deepEqual(cards.map((card) => card.models.map((m) => [m.id, m.name, m.provider])), [
     [["openrouter@google/imagen-5", "Imagen 5 顯示名", "openrouter"]],
     [],
     [["ollama_cloud@kokoro:cloud", "Kokoro", "ollama_cloud"]],
     [],
+    [],
   ]);
-  assert.deepEqual(cards.map((card) => card.status), ["已開啟 1 個", "未開啟", "已開啟 1 個", "未開啟"]);
+  assert.deepEqual(cards.map((card) => card.status), ["已開啟 1 個", "未開啟", "已開啟 1 個", "未開啟", "未開啟"]);
 });
 
 test("removing an extra-feature model takes it off only that shelf", () => {
@@ -267,6 +270,7 @@ test("the add list switches kinds, and each kind lists its own catalog", () => {
   assert.equal(image.title, "加入生圖模型");
   assert.deepEqual(image.kinds.map((k) => [k.shelf, k.label, k.active]), [
     ["image", "生圖", true], ["embeddings", "嵌入", false], ["speech", "文字轉語音（TTS）", false], ["speech_transcription", "語音轉文字（STT）", false],
+    ["live", "即時對話（Live）", false],
   ]);
   assert.deepEqual(image.rows.map((r) => r.id), EXTRA_CATALOGS.image.map((m) => m.id));
   const embeddings = picker(box, { shelf: "embeddings" });
@@ -322,6 +326,26 @@ test("adding from the list puts the model on that kind's card; a model on anothe
   assert.deepEqual([minimax.checked, minimax.takenBy], [false, "文字"]);
 });
 
+test("Live takes its models from the All Models providers and says what video means", () => {
+  const box = sandbox();
+  const live = "openai@gpt-live-1.2";
+  const catalogs = { ...EXTRA_CATALOGS, all: [{ id: live, name: "GPT-Live 1.2", provider: "openai" }] };
+  const draft = { models: [], removed: {} };
+  assert.deepEqual(picker(box, { shelf: "live", catalogs }, draft).rows.map((r) => r.id), [live]);
+
+  box.checkDraftShelfModel(draft, live, true, "GPT-Live 1.2", "speech");
+  box.checkDraftShelfModel(draft, live, true, "GPT-Live 1.2", "live");
+  assert.equal(draft.models.length, 1);
+  assert.equal(draft.models[0].liveShelf, true);
+  assert.equal(draft.models[0].speechShelf, undefined);
+
+  const card = plain(box.modelWizardExtrasView(draft)).find((item) => item.shelf === "live");
+  assert.deepEqual(card.models.map((m) => m.id), [live]);
+  assert.equal(card.hint, "語音和視訊即時對話。學生也能開視訊，聲音和影像會送到 OpenAI。");
+  box.applyShelf(draft.models[0], "text");
+  assert.equal(draft.models[0].liveShelf, undefined);
+});
+
 test("reordering the selector shelf counts as an unsaved change", () => {
   const box = sandbox();
   const before = box.draftAutoSnapshot({ models: [], selectorShelf: [JEV, LUNA] });
@@ -336,7 +360,7 @@ test("step 4 HTML: 往前 only on backups; step 5 HTML: 未開啟 and a remove b
   assert.match(html, /data-selector-earlier="openrouter@microsoft\/microsoft-decision-1"/);
   assert.match(html, /優先/);
   const cards = box.modelWizardExtrasHtml(box.modelWizardExtrasView({ models: [{ id: "openai@gpt-image-2", name: "GPT Image 2", imageShelf: true }] }));
-  assert.equal((cards.match(/>未開啟</g) || []).length, 3);
+  assert.equal((cards.match(/>未開啟</g) || []).length, 4);
   assert.match(cards, /aria-label="移除 GPT Image 2"/);
   assert.match(cards, /＋ 加入語音轉文字（STT）模型/);
 });

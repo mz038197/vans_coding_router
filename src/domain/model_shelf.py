@@ -14,12 +14,14 @@ IMAGE_SHELF_KEY = "imageShelf"
 EMBEDDINGS_SHELF_KEY = "embeddingsShelf"
 SPEECH_SHELF_KEY = "speechShelf"
 SPEECH_TRANSCRIPTION_SHELF_KEY = "speechTranscriptionShelf"
+LIVE_SHELF_KEY = "liveShelf"
 SHELF_KEYS = (
     "decisionShelf",
     IMAGE_SHELF_KEY,
     EMBEDDINGS_SHELF_KEY,
     SPEECH_SHELF_KEY,
     SPEECH_TRANSCRIPTION_SHELF_KEY,
+    LIVE_SHELF_KEY,
 )
 
 
@@ -48,6 +50,10 @@ def is_speech_transcription_shelf_model(model: Any) -> bool:
     return _is_flagged_model(model, SPEECH_TRANSCRIPTION_SHELF_KEY)
 
 
+def is_live_shelf_model(model: Any) -> bool:
+    return _is_flagged_model(model, LIVE_SHELF_KEY)
+
+
 def is_non_text_shelf_model(model: Any) -> bool:
     return (
         is_decision_shelf_model(model)
@@ -55,6 +61,7 @@ def is_non_text_shelf_model(model: Any) -> bool:
         or is_embeddings_shelf_model(model)
         or is_speech_shelf_model(model)
         or is_speech_transcription_shelf_model(model)
+        or is_live_shelf_model(model)
     )
 
 
@@ -89,6 +96,7 @@ def shelf_model_ids(document: list[Any] | None, shelf_key: str) -> list[str]:
         EMBEDDINGS_SHELF_KEY: is_embeddings_shelf_model,
         SPEECH_SHELF_KEY: is_speech_shelf_model,
         SPEECH_TRANSCRIPTION_SHELF_KEY: is_speech_transcription_shelf_model,
+        LIVE_SHELF_KEY: is_live_shelf_model,
     }.get(shelf_key)
     if predicate is None:
         return []
