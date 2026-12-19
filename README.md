@@ -105,6 +105,36 @@ Supported endpoints:
 - `POST /v1/audio/speech` (TTS; classroom keys must name a speech-shelf Model ID, e.g. `openai@gpt-4o-mini-tts`)
 - `POST /v1/audio/transcriptions` (file STT; classroom keys must name a speech-transcription-shelf Model ID, e.g. `openai@gpt-transcribe`; supports `stream=true`)
 - `WS /v1/realtime?model=openai@gpt-live-transcribe` (Realtime transcription proxy; same speech-transcription shelf as file transcription)
+- `GET /v1/live/models`
+- `POST /v1/live/sessions` (start a GPT-Live call over WebRTC; needs a live-shelf Model ID, e.g. `openai@gpt-live-1.2`, or `vcr-auto`; see [Live Calls](#live-calls))
+- `POST /v1/live/sessions/{call_id}/heartbeat` (every 15 seconds)
+- `POST /v1/live/sessions/{call_id}/close`
+- `GET /v1/live/usage` (your minutes this month)
+
+### Live Calls
+
+1. Send `POST /v1/live/sessions` with `model` and `sdp` (a WebRTC offer). The offer must have audio and may have video. The optional fields are `instructions`, `voice` and `input`. `input` holds only earlier text messages, in the OpenAI `message` format. The router refuses every other field.
+2. Use the `sdp` of the reply as the WebRTC answer. The reply also has `call_id`, `model`, `can_send_video`, `heartbeat_interval_seconds` and `remaining_seconds`.
+3. Send the heartbeat every 15 seconds. The router ends a call after 45 seconds without one.
+4. Send `POST /v1/live/sessions/{call_id}/close` to end the call. Use this and not only the `session.close` event, so that the router can read the official seconds.
+
+A person has one call at a time: a new call ends the old one. A person can start 5 calls a minute. A month (Taiwan time) has a limit for each person and one for the whole site, in converted minutes. A minute of a call that can send video counts as 1.4 converted minutes.
+
+| Code | Status | Meaning |
+|------|--------|---------|
+| `live_disabled` | 403 | No Live model is checked for this key |
+| `live_user_required` | 403 | The key has no holder |
+| `live_not_supported` | 400 | The model is not an OpenAI model |
+| `invalid_live_request` | 400 | A field is wrong, too long or not accepted, or the offer has no audio |
+| `live_request_too_large` | 413 | The request is larger than 512 KB |
+| `live_call_not_found` | 404 | The call is not yours or does not exist |
+| `live_call_ended` | 409 | The call has ended |
+| `live_rate_limited` | 429 | Too many starts in one minute |
+| `live_user_monthly_limit` | 429 | Your monthly minutes are used |
+| `live_site_monthly_limit` | 429 | The monthly minutes of the site are used |
+| `live_unavailable` | 503 | The Live key or a monthly limit is not set |
+
+The audio and video go straight from the caller to OpenAI, not through the router. The router does not store audio, video, transcripts, `instructions`, `input` or SDP. By default, OpenAI keeps abuse-monitoring logs for up to 30 days.
 
 `/v1/responses` is stateless in this router. Requests with `previous_response_id` are rejected.
 
