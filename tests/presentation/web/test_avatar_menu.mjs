@@ -128,9 +128,9 @@ test("a press outside closes the menu, and a press inside does not", () => {
   const p = page();
   p.menu.show(ADMIN);
   p.avatar().fire("click");
-  p.panel().fire("click");
+  p.panel().fire("pointerdown");
   assert.equal(p.panel().hidden, false);
-  p.outside.fire("click");
+  p.outside.fire("pointerdown");
   assert.equal(p.panel().hidden, true);
   assert.equal(p.avatar().getAttribute("aria-expanded"), "false");
 });
@@ -191,7 +191,7 @@ test("a second show replaces the first, and clear removes the person from the pa
   assert.doesNotMatch(p.host.textContent, /alex Chen/);
   p.menu.clear();
   assert.equal(p.host.textContent, "");
-  p.outside.fire("click");
+  p.outside.fire("pointerdown");
   p.root.fire("keydown", { key: "Escape" });
 });
 

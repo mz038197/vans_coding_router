@@ -103,7 +103,8 @@
       host.replaceChildren();
     }
 
-    document.addEventListener('click', (event) => {
+    // Not `click`: iOS Safari sends none for a tap on plain page content.
+    document.addEventListener('pointerdown', (event) => {
       if (!host.contains(event.target)) setOpen(false);
     });
     document.addEventListener('keydown', (event) => {
