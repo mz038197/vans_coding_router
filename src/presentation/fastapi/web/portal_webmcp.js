@@ -256,7 +256,7 @@
     }, {
       name: "update_session_capabilities",
       title: "Update Session Capabilities",
-      description: "Update Prompt logging for an explicit Class Session or the current Portal Class Session. Speech, Image Generation, and Speech Transcription follow the checked model shelves, not this tool.",
+      description: "Update Prompt logging for an explicit Class Session or the current Portal Class Session. Speech, Image Generation, Speech Transcription, and Live follow the checked model shelves, not this tool.",
       inputSchema: {
         type: "object",
         properties: {

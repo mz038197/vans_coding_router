@@ -6,6 +6,7 @@ import pytest
 from src.domain.auto_tier import TierSelection, without_auto_tiers
 from src.domain.session_model_allowlist import template_model_ids
 from src.domain.vcr_auto import SELECTOR_USAGE_ENDPOINT
+from src.domain.live_call import LiveCall, LiveSeconds
 from src.infrastructure.config import AuthSettings, DatabaseSettings, PromptLogSettings, RouterSettings
 from src.infrastructure.repositories.sqlite_router_repository import SqliteRouterRepository
 from src.infrastructure.vscode.merge_chat_language_models import load_vans_template
@@ -1174,3 +1175,48 @@ def test_a_nickname_student_redeems_only_a_sitting_of_the_own_class(tmp_path):
     with pytest.raises(ValueError, match="暱稱"):
         repo.redeem_invite(other["invite_code"], student_id, own_class_only=True)
     assert set(repo.seat_session_ids(student_id)) == {first["id"], second["id"]}
+
+
+def test_live_calls_count_per_user_and_month_and_keep_their_seconds_after_a_delete(tmp_path):
+    repo = SqliteRouterRepository(str(tmp_path / "router.db"), _settings(tmp_path))
+    start = datetime(2026, 12, 19, 4, 0, tzinfo=UTC)
+    december = (datetime(2026, 11, 30, 16, tzinfo=UTC), datetime(2026, 12, 31, 16, tzinfo=UTC))
+
+    def add(call_id: str, user_id: int, *, video: bool = False, started_at: datetime = start) -> None:
+        repo.add_live_call(
+            LiveCall(
+                call_id=call_id, user_id=user_id, class_id=3, session_id=4, model="openai@gpt-live-1.2",
+                upstream_session_id=f"live_{call_id}", key_env="OPENAI_LIVE_API_KEY", video=video,
+                started_at=started_at, last_heartbeat_at=started_at,
+            )
+        )
+
+    add("a", 1)
+    add("b", 1, video=True)
+    add("c", 2)
+    add("next-month", 1, started_at=december[1])
+    later = start + timedelta(seconds=30)
+    assert repo.record_live_heartbeat("a", later) is True
+    repo.request_live_call_close("a", "client_close", later)
+    repo.request_live_call_close("a", "heartbeat_timeout", later)
+    assert repo.record_live_heartbeat("a", later) is False
+    assert repo.get_live_call("a").closing
+    assert [call.call_id for call in repo.list_open_live_calls()] == ["a", "b", "c", "next-month"]
+
+    # "b" runs for 30 seconds, "c" too; "a" is closing but still counts.
+    assert repo.live_seconds(*december, later) == {1: LiveSeconds(30, 30), 2: LiveSeconds(30, 0)}
+
+    repo.finish_live_call("a", 100, None, estimated=False, at=later)
+    repo.finish_live_call("a", 999, "expired", estimated=True, at=later)
+    repo.finish_live_call("b", 50, "expired", estimated=True, at=later)
+    repo.finish_live_call("c", 7, None, estimated=False, at=later)
+    repo.finish_live_call("next-month", 1000, None, estimated=False, at=later)
+    first, second = repo.get_live_call("a"), repo.get_live_call("b")
+    assert (first.seconds, first.reason, first.estimated, first.last_heartbeat_at) == (100, "client_close", False, later)
+    assert (second.seconds, second.reason, second.estimated, second.video) == (50, "expired", True, True)
+    assert repo.live_seconds(*december, later) == {1: LiveSeconds(100, 50), 2: LiveSeconds(7, 0)}
+
+    repo.delete_prompt_logs_for_users([1])
+    assert repo.get_live_call("a").user_id is None
+    assert repo.live_seconds(*december, later) == {None: LiveSeconds(100, 50), 2: LiveSeconds(7, 0)}
+    assert repo.get_live_call("missing") is None

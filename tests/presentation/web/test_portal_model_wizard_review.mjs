@@ -155,7 +155,7 @@ test("no stored mode explains the mixed behavior", () => {
 test("the review also sums up extra features and the decision shelf", () => {
   const box = sandbox();
   const said = text(summary(box, { draft: readyDraft(), mode: "automatic", target: "session" }));
-  assert.match(said, /其他功能：生圖、語音 已開啟/);
+  assert.match(said, /其他功能：生圖、文字轉語音（TTS） 已開啟/);
   assert.match(said, /學生自己呼叫決策模型：決策一號/);
   const bare = readyDraft();
   bare.models = bare.models.filter((model) => !model.imageShelf && !model.speechShelf && !model.decisionShelf);

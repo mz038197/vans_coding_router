@@ -42,8 +42,8 @@ def test_resource_types_are_listed_in_order_with_their_glossary_labels():
         ("text", "文字對話"),
         ("decision", "決策"),
         ("image", "生圖"),
-        ("transcript", "語音轉寫"),
-        ("speech", "語音"),
+        ("transcript", "語音轉文字（STT）"),
+        ("speech", "文字轉語音（TTS）"),
         ("embedding", "嵌入"),
         ("web", "網路搜尋與讀取"),
     ]

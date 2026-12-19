@@ -121,8 +121,9 @@
   function chips(session) {
     const items = [
       ['生圖', hasShelf(session, 'imageShelf')],
-      ['語音', hasShelf(session, 'speechShelf')],
-      ['語音轉寫', hasShelf(session, 'speechTranscriptionShelf')],
+      ['文字轉語音（TTS）', hasShelf(session, 'speechShelf')],
+      ['語音轉文字（STT）', hasShelf(session, 'speechTranscriptionShelf')],
+      ['即時對話（Live）', hasShelf(session, 'liveShelf')],
       ['決策', hasShelf(session, 'decisionShelf')],
       ['Prompt', promptOn(session)],
     ];
@@ -174,7 +175,7 @@
     return `<div class="slp-inline">${iconButton('fas fa-file-code', '編輯安裝清單', 'catalog', session.id)}<span>${label}</span></div>`;
   }
 
-  const SHELF_FLAGS = ['decisionShelf', 'imageShelf', 'speechShelf', 'speechTranscriptionShelf'];
+  const SHELF_FLAGS = ['decisionShelf', 'imageShelf', 'speechShelf', 'speechTranscriptionShelf', 'liveShelf'];
 
   function checkedModels(session) {
     const rows = [];

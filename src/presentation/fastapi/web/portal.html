@@ -961,7 +961,7 @@
     }
 
     function sessionTextModels(session) {
-      const shelfFlags = ['decisionShelf', 'imageShelf', 'embeddingsShelf', 'speechShelf', 'speechTranscriptionShelf'];
+      const shelfFlags = ['decisionShelf', 'imageShelf', 'embeddingsShelf', 'speechShelf', 'speechTranscriptionShelf', 'liveShelf'];
       return sessionModels(session).filter((model) => !shelfFlags.some((flag) => model[flag] === true));
     }
 
@@ -1087,6 +1087,7 @@
       const embeddingsOn = sessionHasShelf(session, 'embeddingsShelf');
       const ttsOn = sessionHasShelf(session, 'speechShelf');
       const speechOn = sessionHasShelf(session, 'speechTranscriptionShelf');
+      const liveOn = sessionHasShelf(session, 'liveShelf');
       const promptOn = sessionPromptLoggingEnabled(session);
       const decisionOn = sessionHasShelf(session, 'decisionShelf');
       const chip = (name, on, title) => `<span class="capability-chip ${on ? 'is-on' : 'is-off'}"${title ? ` title="${escapeHtml(title)}"` : ''}>${escapeHtml(name)} ${on ? '開' : '關'}</span>`;
@@ -1098,7 +1099,7 @@
         ? capabilityToggleHtml('session-web-search-toggle', '開啟後，這堂課的 Coding Agent 可以搜尋公開網路，並讀取指定的公開網頁', searchOn, `toggleSessionWebSearch(${classId}, ${session.id}, this.checked, this)`, `網路搜尋與讀取 ${searchOn ? '開' : '關'}`)
         : chip('網路搜尋與讀取', searchOn, '');
       return `<div class="session-capabilities${allowOwnerActions ? '' : ' session-capabilities-readonly'}">
-        ${chip('生圖', imageOn, '')}${chip('嵌入', embeddingsOn, '')}${chip('語音', ttsOn, '')}${chip('語音轉寫', speechOn, '上傳音檔／即時語音轉寫')}${chip('決策', decisionOn, '決策模型')}${prompt}${search}
+        ${chip('生圖', imageOn, '')}${chip('嵌入', embeddingsOn, '')}${chip('文字轉語音（TTS）', ttsOn, '')}${chip('語音轉文字（STT）', speechOn, '上傳音檔／即時語音轉文字（STT）')}${chip('即時對話（Live）', liveOn, '語音和視訊即時對話')}${chip('決策', decisionOn, '決策模型')}${prompt}${search}
       </div>`;
     }
 
@@ -4125,8 +4126,9 @@ snippets:
       { id: 'decisions', label: '決策' },
       { id: 'image', label: '生圖' },
       { id: 'embeddings', label: '嵌入' },
-      { id: 'speech', label: '語音' },
-      { id: 'speech_transcription', label: '語音轉寫' },
+      { id: 'speech', label: '文字轉語音（TTS）' },
+      { id: 'speech_transcription', label: '語音轉文字（STT）' },
+      { id: 'live', label: '即時對話（Live）' },
     ];
     let routerModelTemplate = null;
 
@@ -4384,12 +4386,14 @@ snippets:
     }
 
     // Step 5: the other-feature shelves, one card each. `allModels` marks the shelves an
-    // All Models provider's whole list can fill.
+    // All Models provider's whole list can fill; `ownList: false` marks a shelf that no
+    // provider splits out, so there is no list to ask for.
     const MODEL_WIZARD_EXTRA_KINDS = [
       { shelf: 'image', label: '生圖', hint: '學生可以請 AI 產生圖片', allModels: false },
       { shelf: 'embeddings', label: '嵌入', hint: '把文字轉成向量，用來做搜尋或比對', allModels: false },
-      { shelf: 'speech', label: '語音', hint: '把文字念出來', allModels: true },
-      { shelf: 'speech_transcription', label: '語音轉寫', hint: '把錄音轉成文字', allModels: true },
+      { shelf: 'speech', label: '文字轉語音（TTS）', hint: '把文字念出來', allModels: true },
+      { shelf: 'speech_transcription', label: '語音轉文字（STT）', hint: '把錄音轉成文字', allModels: true },
+      { shelf: 'live', label: '即時對話（Live）', hint: '語音和視訊即時對話。學生也能開視訊，聲音和影像會送到 OpenAI。', allModels: true, ownList: false },
     ];
 
     function modelWizardExtrasView(draft) {
@@ -5072,6 +5076,7 @@ snippets:
       delete model.embeddingsShelf;
       delete model.speechShelf;
       delete model.speechTranscriptionShelf;
+      delete model.liveShelf;
     }
 
     function applyShelf(model, shelf) {
@@ -5081,6 +5086,7 @@ snippets:
       else if (shelf === 'embeddings') model.embeddingsShelf = true;
       else if (shelf === 'speech') model.speechShelf = true;
       else if (shelf === 'speech_transcription') model.speechTranscriptionShelf = true;
+      else if (shelf === 'live') model.liveShelf = true;
     }
 
     function modelShelf(model) {
@@ -5090,6 +5096,7 @@ snippets:
       if (model.embeddingsShelf === true) return 'embeddings';
       if (model.speechShelf === true) return 'speech';
       if (model.speechTranscriptionShelf === true) return 'speech_transcription';
+      if (model.liveShelf === true) return 'live';
       return 'text';
     }
 
@@ -5301,7 +5308,7 @@ snippets:
         setModelWizardCatalogMsg(decisions.failed);
       }
       if (step === 5 && !modelWizardExtraCatalogs) {
-        const shelves = [...MODEL_WIZARD_EXTRA_KINDS.map((kind) => kind.shelf), 'all'];
+        const shelves = [...MODEL_WIZARD_EXTRA_KINDS.filter((kind) => kind.ownList !== false).map((kind) => kind.shelf), 'all'];
         const results = await Promise.all(shelves.map(fetchModelWizardCatalog));
         if (context !== sessionChatModelsContext) return;
         modelWizardExtraCatalogs = Object.fromEntries(shelves.map((shelf, i) => [shelf, results[i].models]));

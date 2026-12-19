@@ -4,6 +4,7 @@ from src.application.per_minute_rate_limit import PerMinuteRateLimiter
 from src.application.use_cases.api_use_case import ApiUseCase
 from src.application.use_cases.auth_use_case import AuthUseCase
 from src.application.use_cases.key_check_use_case import KeyCheckUseCase
+from src.application.use_cases.live_use_case import LiveUseCase
 from src.application.use_cases.lobby_use_case import LobbyHostUseCase
 from src.application.use_cases.oauth_use_case import OAuthUseCase
 from src.application.use_cases.portal_use_case import PortalUseCase
@@ -21,6 +22,7 @@ from src.infrastructure.config import (
 from src.infrastructure.auth.service_credentials import SERVICE_TOKENS_ENV, service_tokens_from_environment
 from src.infrastructure.gateways.anthropic_gateway import AnthropicGateway
 from src.infrastructure.gateways.openai_compatible_gateway import OpenAICompatibleGateway
+from src.infrastructure.gateways.openai_live import OpenAILiveGateway
 from src.infrastructure.gateways.routing_gateway import RoutingGateway
 from src.infrastructure.lobby.paths import resolve_lobby_workspace
 from src.infrastructure.lobby.registry import ConnectionHub, RoomRegistry
@@ -74,6 +76,13 @@ def build_container(
         web_search_backend=web_search_backend,
         web_fetch_backend=web_fetch_backend,
     )
+    openai_provider = settings.providers.get("openai")
+    live_gateway = (
+        OpenAILiveGateway(openai_provider, identifier_secret=settings.auth.session_secret)
+        if openai_provider is not None and openai_provider.enabled and openai_provider.base_url
+        else None
+    )
+    live_use_case = LiveUseCase(api_use_case, api_key_repo, effective_settings.live, live_gateway)
     portal_use_case = PortalUseCase(api_key_repo, settings, llm_gateway=llm_gateway)
     oauth_use_case = (
         OAuthUseCase(api_key_repo, portal_use_case, effective_settings, oauth_signing_key)
@@ -103,4 +112,5 @@ def build_container(
         service_tokens=service_tokens,
         key_check_rate_limiter=PerMinuteRateLimiter(settings.key_check.calls_per_minute_per_service),
         oauth_use_case=oauth_use_case,
+        live_use_case=live_use_case,
     )

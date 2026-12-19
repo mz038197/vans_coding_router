@@ -350,6 +350,15 @@ test("prompt logging toggle does not start personal API Key", () => {
   assert.doesNotMatch(source, /\breloadSessionViews\s*\(/);
 });
 
+test("the sitting's capability chips name Live and the two speech shelves", () => {
+  const cell = extractNamedFunction(portalHtml, "sessionCapabilitiesCell");
+  assert.match(cell, /chip\('即時對話（Live）', liveOn/);
+  assert.match(cell, /sessionHasShelf\(session, 'liveShelf'\)/);
+  assert.match(cell, /chip\('文字轉語音（TTS）', ttsOn/);
+  assert.match(cell, /chip\('語音轉文字（STT）', speechOn/);
+  assert.match(extractNamedFunction(portalHtml, "sessionTextModels"), /'liveShelf'/);
+});
+
 test("課堂設定 has a 網路搜尋與讀取 switch that patches web_search_enabled", () => {
   const cell = extractNamedFunction(portalHtml, "sessionCapabilitiesCell");
   assert.match(cell, /網路搜尋與讀取 \$\{searchOn/);

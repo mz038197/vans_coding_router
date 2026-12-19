@@ -41,6 +41,7 @@ from src.domain.decision_model import DECISION_SHELF_KEY
 from src.domain.model_shelf import (
     EMBEDDINGS_SHELF_KEY,
     IMAGE_SHELF_KEY,
+    LIVE_SHELF_KEY,
     SPEECH_SHELF_KEY,
     SPEECH_TRANSCRIPTION_SHELF_KEY,
     student_side_document,
@@ -55,6 +56,7 @@ from src.domain.errors import (
     DecisionDisabledError,
     EmbeddingsDisabledError,
     ImageGenerationDisabledError,
+    LiveDisabledError,
     ModelNotAllowedError,
     SpeechTranscriptionDisabledError,
     SpeechTranscriptionNotSupportedError,
@@ -410,6 +412,18 @@ class ApiUseCase:
         auth_context: AuthContext | None = None,
     ) -> dict[str, Any]:
         return self._shelf_student_list(auth_context, SPEECH_TRANSCRIPTION_SHELF_KEY)
+
+    async def live_models(
+        self,
+        auth_context: AuthContext | None = None,
+    ) -> dict[str, Any]:
+        return self._shelf_student_list(auth_context, LIVE_SHELF_KEY)
+
+    def assert_live_allowed(self, auth_context: AuthContext | None, model_id: Any) -> None:
+        self._assert_shelf_allowed(auth_context, LIVE_SHELF_KEY, model_id, LiveDisabledError)
+
+    def live_shelf_model_ids(self, auth_context: AuthContext | None) -> list[str]:
+        return self._shelf_model_ids(auth_context, LIVE_SHELF_KEY)
 
     async def decision_models(
         self,

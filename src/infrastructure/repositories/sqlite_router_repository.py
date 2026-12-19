@@ -156,6 +156,25 @@ class SqliteRouterRepository(RouterRepositoryBase):
                 CREATE INDEX IF NOT EXISTS token_usage_class_user ON token_usage(class_id, user_id);
                 CREATE INDEX IF NOT EXISTS token_usage_session_user ON token_usage(session_id, user_id);
                 CREATE INDEX IF NOT EXISTS token_usage_user ON token_usage(user_id);
+                CREATE TABLE IF NOT EXISTS live_calls (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    call_id TEXT NOT NULL UNIQUE,
+                    user_id INTEGER,
+                    class_id INTEGER,
+                    session_id INTEGER,
+                    model TEXT NOT NULL,
+                    upstream_session_id TEXT NOT NULL,
+                    key_env TEXT NOT NULL,
+                    video INTEGER NOT NULL,
+                    started_at TEXT NOT NULL,
+                    last_heartbeat_at TEXT NOT NULL,
+                    close_requested_at TEXT,
+                    ended_at TEXT,
+                    seconds INTEGER,
+                    reason TEXT,
+                    estimated INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE INDEX IF NOT EXISTS live_calls_started_at ON live_calls(started_at);
                 CREATE TABLE IF NOT EXISTS runtime_settings (
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL,

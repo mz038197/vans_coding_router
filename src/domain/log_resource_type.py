@@ -23,8 +23,8 @@ LOG_RESOURCE_TYPES: tuple[LogResourceType, ...] = (
     LogResourceType("text", "文字對話", ("/v1/chat/completions", "/v1/responses")),
     LogResourceType("decision", "決策", ("/v1/decisions",)),
     LogResourceType("image", "生圖", ("/v1/images",)),
-    LogResourceType("transcript", "語音轉寫", ("/v1/audio/transcriptions", "/v1/realtime")),
-    LogResourceType("speech", "語音", ("/v1/audio/speech",)),
+    LogResourceType("transcript", "語音轉文字（STT）", ("/v1/audio/transcriptions", "/v1/realtime")),
+    LogResourceType("speech", "文字轉語音（TTS）", ("/v1/audio/speech",)),
     LogResourceType("embedding", "嵌入", ("/v1/embeddings",)),
     LogResourceType("web", "網路搜尋與讀取", ("/v1/search", "/v1/fetch")),
 )

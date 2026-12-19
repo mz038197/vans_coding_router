@@ -68,6 +68,8 @@ notepad "$HOME\.vans_coding_router\fly.secrets.env"
 | `OPENROUTER_API_KEY` | 選填（OpenRouter 帳號 A） |
 | `OPENROUTER_API_KEY_2` | 選填（帳號 B；與 A 為不同帳號時可內部分流） |
 | `OPENAI_API_KEY` | 選填 |
+| `OPENAI_LIVE_API_KEY` | 選填。只給即時對話（Live）用的 OpenAI 金鑰，不進金鑰池。見下方〈即時對話（Live）〉 |
+| `LIVE_MONTHLY_MINUTES_PER_USER` / `LIVE_MONTHLY_MINUTES_SITE` | 選填。即時對話的每人和全站每月上限，單位是換算分鐘。程式沒有預設值 |
 | `TAVILY_API_KEY` | 選填（Web Search；未設定時 `POST /v1/search` 回 503 `web_search_unavailable`） |
 | `VCR_SERVICE_TOKENS` | 必要（正式環境沒設定或格式錯誤時 router 拒絕啟動）。每個 Partner Service 的 Service Credential，JSON 物件 `{"<credential 的 SHA-256 小寫 hex>": "<Partner Service 名稱>"}`，格式跟 vans-signals 的 `SIGNALS_TOKENS` 相同。產生和輪換見下方〈Service Credential〉 |
 | `VCR_OAUTH_SIGNING_KEY` | 條件式必要。簽 ID token 的私鑰。什麼時候必要、怎麼產生和設定，見下方〈OAuth authorization server〉的〈簽章金鑰〉 |
@@ -85,6 +87,17 @@ notepad "$HOME\.vans_coding_router\fly.secrets.env"
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\deploy-fly.ps1 -SecretsOnly
 ```
+
+### 即時對話（Live）
+
+學生和老師用 `/v1/live/sessions` 開始 OpenAI GPT-Live 通話（ADR 0115）。`OPENAI_LIVE_API_KEY`、`LIVE_MONTHLY_MINUTES_PER_USER` 和 `LIVE_MONTHLY_MINUTES_SITE` 三個都設定時，功能才開啟。少一個，開始通話就回 503 `live_unavailable`。
+
+- **金鑰**：在 OpenAI 另外建立一把，只給即時對話用。在 OpenAI 設定它的每月硬上限。硬上限用完時，其他功能不受影響。
+- **換金鑰**：先等進行中的通話結束。router 用開始通話的同一個變數結束通話，新金鑰要屬於同一個 OpenAI project。
+- **每月上限**：月份用台灣時間。只有聲音的通話，1 分鐘算 1 換算分鐘。可以傳視訊的通話，1 分鐘算 1.4 換算分鐘。這個比例是 `router.yaml` 的 `live.video_minute_rate`。
+- **隱私**：聲音和視訊從使用者的電腦直接送到 OpenAI，不經過 router。router 不儲存聲音、影像或逐字稿。OpenAI 預設會把濫用監控紀錄留最多 30 天，裡面可能有學生的聲音和影像。
+- **關閉功能**：拿掉其中一個上限。新的通話不能開始；已經開始的通話，在沒有上限時會在 5 秒內結束。
+- **錯誤通知**：router 連續 5 分鐘不能結束一個通話時，送出一次錯誤通知，並繼續重試。這時到 OpenAI 看這把金鑰的用量。
 
 ### Service Credential（Key Check）
 

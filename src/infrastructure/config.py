@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field, replace
+import math
 import os
 import re
 from pathlib import Path
@@ -44,6 +45,57 @@ def resolve_web_search_api_key(web_search: WebSearchSettings) -> str:
     if not web_search.api_key_env:
         return ""
     return os.getenv(web_search.api_key_env) or ""
+
+
+# One minute of a call that can send video counts as this many: US$0.07 ÷ US$0.05 a minute (ADR 0115).
+LIVE_VIDEO_MINUTE_RATE = 1.4
+
+
+@dataclass(frozen=True)
+class LiveSettings:
+    """The monthly limits of Live Calls, in converted minutes. Live is off while either limit is not set."""
+
+    monthly_minutes_per_user: float | None = None
+    monthly_minutes_site: float | None = None
+    video_minute_rate: float = LIVE_VIDEO_MINUTE_RATE
+
+
+def _live_number(name: str, value: Any, *, minimum: float = 0) -> float:
+    try:
+        number = float("nan") if isinstance(value, bool) else float(value)
+    except (TypeError, ValueError):
+        number = float("nan")
+    if not math.isfinite(number) or number < minimum:
+        raise ValueError(f"{name} must be a number that is not below {minimum:g}")
+    return number
+
+
+def _parse_live_settings(raw: dict[str, Any] | None) -> LiveSettings:
+    data = raw or {}
+
+    def limit(key: str) -> float | None:
+        value = data.get(key)
+        return None if value is None else _live_number(f"live.{key}", value)
+
+    return LiveSettings(
+        monthly_minutes_per_user=limit("monthly_minutes_per_user"),
+        monthly_minutes_site=limit("monthly_minutes_site"),
+        video_minute_rate=_live_number(
+            "live.video_minute_rate", data.get("video_minute_rate", LIVE_VIDEO_MINUTE_RATE), minimum=1
+        ),
+    )
+
+
+def _live_env_overrides(live: LiveSettings) -> LiveSettings:
+    def limit(name: str, current: float | None) -> float | None:
+        value = (os.getenv(name) or "").strip()
+        return _live_number(name, value) if value else current
+
+    return replace(
+        live,
+        monthly_minutes_per_user=limit("LIVE_MONTHLY_MINUTES_PER_USER", live.monthly_minutes_per_user),
+        monthly_minutes_site=limit("LIVE_MONTHLY_MINUTES_SITE", live.monthly_minutes_site),
+    )
 
 
 KEY_CHECK_CALLS_PER_MINUTE_PER_SERVICE = 600
@@ -166,6 +218,8 @@ class ProviderSettings:
     api_key: str = ""
     api_key_env: str = ""
     api_key_envs: tuple[str, ...] = ()
+    # Live Calls use their own key, outside the key pool (ADR 0115). The config names its env var.
+    live_api_key_env: str = ""
     max_concurrent_per_key: int = 0
     queue_timeout_sec: float = 120.0
     acquire_delay_ms: int = 0
@@ -252,6 +306,7 @@ class RouterSettings:
     routing: RoutingSettings = field(default_factory=RoutingSettings)
     web_search: WebSearchSettings = field(default_factory=WebSearchSettings)
     key_check: KeyCheckSettings = field(default_factory=KeyCheckSettings)
+    live: LiveSettings = field(default_factory=LiveSettings)
     oauth: OAuthSettings = field(default_factory=OAuthSettings)
 
 
@@ -333,6 +388,7 @@ def load_router_settings(path: str | None = None) -> RouterSettings:
             api_key_env=str(web_search.get("api_key_env", "")),
         ),
         key_check=_parse_key_check_settings(data.get("key_check")),
+        live=_parse_live_settings(data.get("live")),
         oauth=_parse_oauth_settings(data.get("oauth")),
     ))
 
@@ -353,6 +409,7 @@ def _load_providers(raw: dict[str, Any]) -> dict[str, ProviderSettings]:
             api_key=str(item.get("api_key", "")),
             api_key_env=str(item.get("api_key_env", "")),
             api_key_envs=api_key_envs,
+            live_api_key_env=str(item.get("live_api_key_env") or ""),
             max_concurrent_per_key=int(item.get("max_concurrent_per_key", 0)),
             queue_timeout_sec=float(item.get("queue_timeout_sec", 120)),
             acquire_delay_ms=int(item.get("acquire_delay_ms", 0)),
@@ -400,6 +457,7 @@ def _apply_env_overrides(settings: RouterSettings) -> RouterSettings:
         routing=settings.routing,
         web_search=settings.web_search,
         key_check=settings.key_check,
+        live=_live_env_overrides(settings.live),
         oauth=settings.oauth,
     )
 
@@ -432,6 +490,7 @@ def apply_runtime_settings(base: RouterSettings, overrides: dict[str, str]) -> R
         routing=base.routing,
         web_search=base.web_search,
         key_check=base.key_check,
+        live=base.live,
         oauth=base.oauth,
     )
 
