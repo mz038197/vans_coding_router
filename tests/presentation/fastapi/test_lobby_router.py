@@ -67,7 +67,7 @@ def test_lobby_page_requires_teacher(tmp_path):
     assert "<img" not in response.text
     assert '<link rel="icon" href="/portal/static/brand-icon.svg"' in response.text
     assert "fa-route" not in response.text
-    assert 'class="nav-theme-toggle"' in response.text
+    assert 'id="avatarMenuHost"' in response.text
     assert "portal-theme" in response.text
 
 

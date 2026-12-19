@@ -81,14 +81,3 @@ test("the expiring notice button opens the Sign-in Page, with or without Google"
     assert.equal(elements.portalSessionNoticeAction.href, "/signin");
   }
 });
-
-test("a nickname student's profile line shows the nickname and no made-up email", () => {
-  const { renderProfileLine } = load(["renderProfileLine"], {
-    escapeHtml: (value) => String(value ?? ""),
-    renderRoleTags: () => "",
-  });
-  const line = renderProfileLine({ name: "小明", email: "nn.3.abc@nickname.invalid", roles: ["student"] });
-  assert.match(line, /小明/);
-  assert.doesNotMatch(line, /nickname\.invalid/);
-  assert.match(renderProfileLine({ name: "王小明", email: "ming@gmail.com", roles: [] }), /ming@gmail\.com/);
-});

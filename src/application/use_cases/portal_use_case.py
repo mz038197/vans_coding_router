@@ -93,11 +93,22 @@ class PortalUseCase:
         self.settings = apply_runtime_settings(self._base_settings, self.repo.get_runtime_settings())
         self.repo.settings = self.settings
 
-    def google_login(self, email: str, name: str, google_sub: str | None = None) -> dict[str, Any]:
+    def google_login(
+        self, email: str, name: str, google_sub: str | None = None, picture_url: str | None = None
+    ) -> dict[str, Any]:
         existing = self.repo.get_user_by_email(email)
         if not existing and not self.settings.auth.open_registration:
             raise ValueError("尚未開放註冊")
-        return self.repo.upsert_google_user(email=email, name=name, google_sub=google_sub)
+        # ADR 0116: only an https address is kept; without one, the saved address stays.
+        if not (picture_url or "").startswith("https://"):
+            picture_url = None
+        return self.repo.upsert_google_user(
+            email=email, name=name, google_sub=google_sub, picture_url=picture_url
+        )
+
+    def own_picture_url(self, user_id: int) -> str | None:
+        """The Google photo address, for the person's own /auth/me only (ADR 0116)."""
+        return self.repo.own_picture_url(user_id)
 
     def authenticate_router_sign_in(
         self,
@@ -137,32 +148,6 @@ class PortalUseCase:
             context.user_id,
             context.sign_in_id,
             reason,
-        )
-
-    def router_sign_ins(
-        self,
-        user_id: int,
-        current_session_id: int,
-    ) -> list[dict[str, Any]]:
-        sessions = self.repo.list_router_sign_ins(user_id)
-        return [
-            {**session, "current": int(session["id"]) == current_session_id}
-            for session in sessions
-        ]
-
-    def revoke_router_sign_in(self, user_id: int, session_id: int) -> None:
-        if not self.repo.revoke_router_sign_in(
-            user_id,
-            session_id,
-            "user_device_revoke",
-        ):
-            raise ValueError("找不到登入裝置")
-
-    def revoke_other_router_sign_ins(self, user_id: int, current_session_id: int) -> int:
-        return self.repo.revoke_other_router_sign_ins(
-            user_id,
-            current_session_id,
-            "user_revoke_others",
         )
 
     def my_sittings(self, user_id: int) -> list[dict[str, Any]]:

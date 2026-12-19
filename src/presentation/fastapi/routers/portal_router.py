@@ -40,6 +40,7 @@ WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 PORTAL_HTML_PATH = WEB_DIR / "portal.html"
 PORTAL_CSS_PATH = WEB_DIR / "portal.css"
 PORTAL_WEBMCP_PATH = WEB_DIR / "portal_webmcp.js"
+PORTAL_AVATAR_MENU_PATH = WEB_DIR / "avatar_menu.js"
 PORTAL_SESSION_LAYOUT_PROTOTYPE_JS = WEB_DIR / "session_layout_prototype.js"
 PORTAL_SESSION_LAYOUT_PROTOTYPE_HTML = WEB_DIR / "session_layout_prototype.html"
 PORTAL_BRAND_ICON_PATH = WEB_DIR / "brand-icon.svg"
@@ -215,7 +216,6 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         protected = (
             path == "/auth/google"
             or path == "/auth/logout"
-            or path.startswith("/auth/sessions")
             or path.startswith("/portal/teacher")
             or path.startswith("/teacher/")
             or path == "/sessions/redeem"
@@ -264,6 +264,13 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
             raise HTTPException(status_code=404, detail="portal_webmcp.js not found")
         return Response(
             content=PORTAL_WEBMCP_PATH.read_text(encoding="utf-8"),
+            media_type="text/javascript",
+        )
+
+    @router.get("/portal/static/avatar_menu.js")
+    async def portal_avatar_menu():
+        return Response(
+            content=PORTAL_AVATAR_MENU_PATH.read_text(encoding="utf-8"),
             media_type="text/javascript",
         )
 
@@ -336,6 +343,8 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
             raise HTTPException(status_code=404, detail="找不到使用者")
         # ADR 0111: the Portal shows a notice before the Portal Session stops.
         user["session_expires_at"] = _iso_utc(context.absolute_expires_at)
+        # ADR 0116: no other answer holds the photo address.
+        user["picture_url"] = portal_use_case.own_picture_url(context.user_id)
         return user
 
     @router.post("/auth/logout")
@@ -353,35 +362,6 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         response.delete_cookie("session_user_id", path="/")
         forget_old_classroom_sign_in(response, settings.public_url)
         return {"success": True}
-
-    @router.get("/auth/sessions")
-    async def list_router_sign_ins(request: Request):
-        context = router_sign_in_context(request)
-        return {
-            "items": portal_use_case.router_sign_ins(
-                context.user_id,
-                context.sign_in_id,
-            )
-        }
-
-    @router.post("/auth/sessions/revoke-others")
-    async def revoke_other_router_sign_ins(request: Request):
-        context = router_sign_in_context(request)
-        revoked = portal_use_case.revoke_other_router_sign_ins(
-            context.user_id,
-            context.sign_in_id,
-        )
-        return {"revoked": revoked}
-
-    @router.delete("/auth/sessions/{session_id}")
-    async def revoke_router_sign_in(session_id: int, request: Request):
-        context = router_sign_in_context(request)
-        return portal_call(
-            lambda: (
-                portal_use_case.revoke_router_sign_in(context.user_id, session_id)
-                or {"success": True}
-            )
-        )
 
     @router.post("/portal/teacher/api-key")
     async def teacher_key(session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie)):

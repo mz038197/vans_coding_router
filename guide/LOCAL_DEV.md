@@ -68,7 +68,7 @@ powershell -ExecutionPolicy Bypass -File scripts\run-local.ps1
   └─ hero 置中 glass-card（Google / dev 登入）
 
 #appShell（已登入，.hidden 切換）
-  └─ 頂部 nav（品牌 + #navWho 姓名/角色 + 登出）
+  └─ 頂部 nav（品牌 + #avatarMenuHost 頭像選單，見 avatar_menu.js）
   └─ main.page-main
        ├─ details.api-config（BYOK snippet，#profileConfig）
        ├─ #student（學生：邀請碼、VS Code、有效 Key）

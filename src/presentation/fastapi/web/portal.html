@@ -21,7 +21,8 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/js-yaml/4.1.1/js-yaml.min.js"></script>
   <script src="/portal/static/portal_webmcp.js"></script>
-  <link rel="stylesheet" href="/portal/static/portal.css?v=session-notice-1" />
+  <script src="/portal/static/avatar_menu.js?v=avatar-menu-1"></script>
+  <link rel="stylesheet" href="/portal/static/portal.css?v=avatar-menu-1" />
 </head>
 <body>
   <div id="loginShell">
@@ -83,13 +84,7 @@
         <span class="nav-title"><span class="nav-wordmark"><span class="sr-only">V</span><svg class="nav-brand-v" viewBox="0 0 12 14" shape-rendering="crispEdges" aria-hidden="true"><rect x="0" y="0" width="3" height="3" fill="currentColor"/><rect x="9" y="0" width="3" height="3" fill="currentColor"/><rect x="0" y="4" width="3" height="1" fill="currentColor"/><rect x="9" y="4" width="3" height="1" fill="currentColor"/><rect x="1" y="5" width="3" height="1" fill="currentColor"/><rect x="8" y="5" width="3" height="1" fill="currentColor"/><rect x="1" y="6" width="3" height="1" fill="currentColor"/><rect x="8" y="6" width="3" height="1" fill="currentColor"/><rect x="2" y="7" width="3" height="1" fill="currentColor"/><rect x="7" y="7" width="3" height="1" fill="currentColor"/><rect x="2" y="8" width="3" height="1" fill="currentColor"/><rect x="7" y="8" width="3" height="1" fill="currentColor"/><rect x="3" y="9" width="3" height="1" fill="currentColor"/><rect x="6" y="9" width="3" height="1" fill="currentColor"/><path d="M4 10h4v4h-4zM5 11v2h2v-2z" fill="#ff3d9a" fill-rule="evenodd"/></svg>CRouter</span></span>
       </div>
       <div class="nav-user">
-        <span id="navWho"></span>
-        <button class="nav-logout" onclick="toggleDeviceSessions()">登入裝置</button>
-        <button type="button" class="nav-theme-toggle" data-theme-toggle aria-label="切換 Theme" title="切換 Theme">
-          <i class="fas fa-moon theme-icon-light" aria-hidden="true"></i>
-          <i class="fas fa-sun theme-icon-dark" aria-hidden="true"></i>
-        </button>
-        <button class="nav-logout" onclick="logout()">登出</button>
+        <div id="avatarMenuHost" class="avatar-menu"></div>
       </div>
     </header>
     <main class="page-main neural-grid">
@@ -97,14 +92,6 @@
         <span id="portalSessionNoticeText"></span>
         <a id="portalSessionNoticeAction" class="btn-secondary" href="/signin"></a>
       </div>
-      <section id="deviceSessions" class="glass-card hidden">
-        <div class="cell-with-action">
-          <h2>登入裝置</h2>
-          <button class="btn-secondary" onclick="revokeOtherDeviceSessions()">登出其他裝置</button>
-        </div>
-        <p class="hint">只顯示瀏覽器類型與最近活動時間，不儲存完整 IP。</p>
-        <div id="deviceSessionList" class="table-wrap"><p class="hint">載入中…</p></div>
-      </section>
       <section id="teacher" class="glass-card hidden">
         <div class="teacher-layout glass-panel">
           <nav class="app-sidebar" id="teacherMenu" aria-label="老師功能">
@@ -774,19 +761,6 @@
       return `<span class="tag tag-${cls}">${label}</span>`;
     }
 
-    function renderRoleTags(roles) {
-      const order = [
-        ['admin', '管理員', 'tag-role-admin'],
-        ['teacher', '老師', 'tag-role-teacher'],
-        ['student', '學生', 'tag-role-student'],
-      ];
-      const set = new Set(roles || []);
-      return order
-        .filter(([role]) => set.has(role))
-        .map(([, label, cls]) => `<span class="tag ${cls}">${label}</span>`)
-        .join('');
-    }
-
     function isSessionExpired(expiresAt) {
       if (!expiresAt) return false;
       const date = new Date(expiresAt);
@@ -1222,16 +1196,6 @@
       box.innerHTML = renderActiveKeysTable(longLived);
     }
 
-    function renderProfileLine(me) {
-      const roles = me.roles || [me.role];
-      // A nickname student's email is made up by the router; show only the Classroom Nickname.
-      const email = me.email && !String(me.email).endsWith('@nickname.invalid') ? ` (${escapeHtml(me.email)})` : '';
-      return `<span class="profile-line">
-        <span>${escapeHtml(me.name)}${email}</span>
-        <span class="tag-row">${renderRoleTags(roles)}</span>
-      </span>`;
-    }
-
     // ADR 0111: a Portal Session stops two hours after the sign-in. The Portal warns
     // 5 minutes before. After the end it leaves for the Sign-in Page (VC-261).
     let portalSessionExpiresAt = null;
@@ -1306,8 +1270,7 @@
       portalLeaving = true;
       // 1. Hide the app: the menu, the tab content, and the name.
       document.getElementById('appShell')?.classList.add('hidden');
-      const who = document.getElementById('navWho');
-      if (who) who.innerHTML = '';
+      avatarMenu.clear();
       // 2. Stop the poll timers.
       stopUpstreamPoolsPoll();
       stopCourseCardTimer();
@@ -1454,35 +1417,6 @@
       location.reload();
     }
 
-    async function toggleDeviceSessions() {
-      const panel = document.getElementById('deviceSessions');
-      panel.classList.toggle('hidden');
-      syncClassroomInviteCard();
-      if (!panel.classList.contains('hidden')) await loadDeviceSessions();
-    }
-
-    async function loadDeviceSessions() {
-      const payload = await api('/auth/sessions');
-      const items = payload.items || [];
-      document.getElementById('deviceSessionList').innerHTML = items.length ? `<table>
-        <thead><tr><th>裝置</th><th>最近活動</th><th></th></tr></thead>
-        <tbody>${items.map(item => `<tr>
-          <td>${escapeHtml(item.browser_description)}${item.current ? '（目前裝置）' : ''}</td>
-          <td>${escapeHtml(formatLocalDateTime(item.last_seen_at))}</td>
-          <td>${item.current ? '' : `<button class="btn-danger btn-sm" onclick="revokeDeviceSession(${item.id})">登出</button>`}</td>
-        </tr>`).join('')}</tbody></table>` : '<p class="hint">沒有其他登入裝置。</p>';
-    }
-
-    async function revokeDeviceSession(sessionId) {
-      await api(`/auth/sessions/${sessionId}`, {method:'DELETE'});
-      await loadDeviceSessions();
-    }
-
-    async function revokeOtherDeviceSessions() {
-      await api('/auth/sessions/revoke-others', {method:'POST'});
-      await loadDeviceSessions();
-    }
-
     let upstreamPoolsTimer = null;
     const TEACHER_TAB_IDS = ['inviteTab', 'keyTab', 'classTab', 'monitorTab', 'probeTab', 'adminTab'];
 
@@ -1520,16 +1454,11 @@
     function syncClassroomInviteCard() {
       const card = document.getElementById('student');
       const teacherOn = document.getElementById('appShell').classList.contains('has-teacher-menu');
-      const panel = document.getElementById('deviceSessions');
-      const devicesOpen = Boolean(panel) && !panel.classList.contains('hidden');
-      if (teacherOn) {
-        card.classList.remove('hidden');
-        const showInvite = currentTeacherTabId() === 'inviteTab' && !devicesOpen;
-        document.getElementById('inviteTab').classList.toggle('hidden', !showInvite);
-        return;
-      }
       // ADR 0113: every Router Sign-in sees the student page; the role table's student gives nothing.
-      card.classList.toggle('hidden', devicesOpen);
+      card.classList.remove('hidden');
+      if (teacherOn) {
+        document.getElementById('inviteTab').classList.toggle('hidden', currentTeacherTabId() !== 'inviteTab');
+      }
     }
 
     function setTeacherMenuOpen(open) {
@@ -2028,7 +1957,7 @@
       portalSessionExpiresAt = me.session_expires_at || null;
       updatePortalSessionNotice();
       showAppShell();
-      document.getElementById('navWho').innerHTML = renderProfileLine(me);
+      avatarMenu.show(me);
       renderActiveKeysSection(me.keys || []);
       loadMySittings();
       const standing = portalStanding(me);
@@ -6365,6 +6294,12 @@ snippets:
       if (event.key === 'Escape') setTeacherMenuOpen(false);
     });
     window.matchMedia('(max-width: 900px)').addEventListener('change', () => setTeacherMenuOpen(false));
+    const avatarMenu = VansAvatarMenu.mount(document.getElementById('avatarMenuHost'), {
+      onLogout: logout,
+      onOpen: () => setTeacherMenuOpen(false),
+      getTheme: getPortalTheme,
+      applyTheme: applyPortalTheme,
+    });
     bindPortalThemeToggles();
     loginNetwork.init();
     renderVscodeInstallDownloads();

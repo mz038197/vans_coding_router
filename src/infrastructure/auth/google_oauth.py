@@ -21,6 +21,7 @@ class GoogleUserClaims:
     email: str
     name: str
     google_sub: str
+    picture_url: str | None = None
 
 
 class GoogleOAuthService:
@@ -144,4 +145,5 @@ class GoogleOAuthService:
             email=email,
             name=str(claims.get("name") or email.split("@", 1)[0]),
             google_sub=str(claims["sub"]),
+            picture_url=claims.get("picture"),
         )

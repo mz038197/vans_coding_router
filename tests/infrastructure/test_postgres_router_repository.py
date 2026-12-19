@@ -658,6 +658,32 @@ def test_postgres_portal_session_from_before_the_sign_in_method_becomes_a_google
     assert context.sign_in_method == "google"
 
 
+def test_postgres_database_from_before_the_photo_address_gets_the_column(postgres_repo):
+    user = postgres_repo.upsert_google_user("student@example.com", "Student")
+    with postgres_repo._connect() as conn:
+        conn.execute("ALTER TABLE users DROP COLUMN picture_url")
+
+    reopened = build_router_repository(_settings())
+    assert reopened.get_user(user["id"])["name"] == "Student"
+    assert reopened.own_picture_url(user["id"]) is None
+    reopened.upsert_google_user("student@example.com", "Student", picture_url="https://photos.example.com/a.png")
+
+    # The startup migration runs on every start; the next start must keep the address.
+    again = build_router_repository(_settings())
+    assert again.own_picture_url(user["id"]) == "https://photos.example.com/a.png"
+
+
+def test_postgres_a_google_login_keeps_the_photo_address_and_no_user_row_shows_it(postgres_repo):
+    address = "https://photos.example.com/a.png"
+    user = postgres_repo.upsert_google_user("student@example.com", "Student", picture_url=address)
+    postgres_repo.upsert_google_user("student@example.com", "Student")
+
+    assert postgres_repo.own_picture_url(user["id"]) == address
+    rows = [user, postgres_repo.get_user(user["id"]), postgres_repo.get_user_by_email("student@example.com")]
+    rows += [postgres_repo.update_user(user["id"], status="active"), *postgres_repo.list_users()]
+    assert all("picture_url" not in row for row in rows)
+
+
 def test_postgres_a_nickname_student_redeems_only_a_sitting_of_the_own_class(postgres_repo):
     repo = postgres_repo
     teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")

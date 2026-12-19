@@ -264,7 +264,9 @@ def create_sign_in_router(
             return failed("Google 登入狀態驗證失敗")
         try:
             claims = await google.exchange_code(code)
-            user = portal_use_case.google_login(claims.email, claims.name, claims.google_sub)
+            user = portal_use_case.google_login(
+                claims.email, claims.name, claims.google_sub, claims.picture_url
+            )
         except ValueError as exc:
             return failed(str(exc))
         except Exception:

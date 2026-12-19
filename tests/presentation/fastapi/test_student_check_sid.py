@@ -121,7 +121,7 @@ def test_a_router_sign_in_older_than_two_hours_is_refused_as_signed_out(router):
 def test_signed_out_has_the_same_format_as_the_other_refusals(router):
     client, repo = router
     student_id, session, sid, _ = _signed_in_student(repo)
-    repo.revoke_router_sign_in(student_id, sid, "user_device_revoke")
+    repo.revoke_router_sign_in(student_id, sid, "roles_changed")
 
     signed_out = _student_check(client, {"student_id": student_id, "class_session_id": session["id"], "sid": sid})
 

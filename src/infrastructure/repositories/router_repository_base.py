@@ -419,34 +419,6 @@ class RouterRepositoryBase(LiveCallRepositoryMixin, ABC):
                 )
             return bool(cur.rowcount)
 
-    def revoke_other_router_sign_ins(
-        self,
-        user_id: int,
-        current_session_id: int,
-        reason: str,
-        now: datetime | None = None,
-    ) -> int:
-        current = now or utc_now()
-        with self._connect() as conn:
-            rows = conn.execute(
-                self._sql(
-                    "SELECT id FROM portal_sessions WHERE user_id = ? AND id != ? AND revoked_at IS NULL"
-                ),
-                (user_id, current_session_id),
-            ).fetchall()
-            cur = conn.execute(
-                self._sql(
-                    "UPDATE portal_sessions SET revoked_at = ?, revoked_by = ?, revocation_reason = ? "
-                    "WHERE user_id = ? AND id != ? AND revoked_at IS NULL"
-                ),
-                (dt(current), user_id, reason, user_id, current_session_id),
-            )
-            for row in rows:
-                self._record_router_sign_in_event(
-                    conn, user_id, int(row["id"]), f"session_revoked_{reason}", current, user_id
-                )
-            return int(cur.rowcount or 0)
-
     def revoke_all_router_sign_ins(
         self,
         user_id: int,
@@ -662,6 +634,8 @@ class RouterRepositoryBase(LiveCallRepositoryMixin, ABC):
         return self._roles_for_legacy_role(row["role"]) if row else ()
 
     def _with_roles(self, conn: Any, user: dict[str, Any]) -> dict[str, Any]:
+        # ADR 0116: only own_picture_url() gives the photo address, so no other answer can show it.
+        user.pop("picture_url", None)
         roles = self._roles_for_user(conn, int(user["id"]))
         user["roles"] = list(roles)
         user["role"] = self._primary_role(roles)
@@ -684,7 +658,9 @@ class RouterRepositoryBase(LiveCallRepositoryMixin, ABC):
         )
         self._ensure_router_model_template(conn, user_id, valid_roles)
 
-    def upsert_google_user(self, email: str, name: str, google_sub: str | None = None) -> dict[str, Any]:
+    def upsert_google_user(
+        self, email: str, name: str, google_sub: str | None = None, picture_url: str | None = None
+    ) -> dict[str, Any]:
         roles = self._roles_for_email(email)
         role = self._primary_role(roles)
         now = dt(utc_now())
@@ -696,18 +672,19 @@ class RouterRepositoryBase(LiveCallRepositoryMixin, ABC):
             if existing:
                 conn.execute(
                     self._sql(
-                        "UPDATE users SET name = ?, google_sub = COALESCE(?, google_sub), updated_at = ? WHERE id = ?"
+                        "UPDATE users SET name = ?, google_sub = COALESCE(?, google_sub), "
+                        "picture_url = COALESCE(?, picture_url), updated_at = ? WHERE id = ?"
                     ),
-                    (name, google_sub, now, existing["id"]),
+                    (name, google_sub, picture_url, now, existing["id"]),
                 )
                 if email.lower() in self.settings.auth.admin_emails:
                     self._set_roles(conn, int(existing["id"]), roles)
             else:
                 user_id = self._insert_returning_id(
                     conn,
-                    "INSERT INTO users(email, name, role, status, google_sub, created_at, updated_at) "
-                    "VALUES (?, ?, ?, 'active', ?, ?, ?)",
-                    (email.lower(), name, role, google_sub, now, now),
+                    "INSERT INTO users(email, name, role, status, google_sub, picture_url, created_at, updated_at) "
+                    "VALUES (?, ?, ?, 'active', ?, ?, ?, ?)",
+                    (email.lower(), name, role, google_sub, picture_url, now, now),
                 )
                 self._set_roles(conn, user_id, roles)
             row = conn.execute(
@@ -720,6 +697,11 @@ class RouterRepositoryBase(LiveCallRepositoryMixin, ABC):
         with self._connect() as conn:
             row = conn.execute(self._sql("SELECT * FROM users WHERE id = ?"), (user_id,)).fetchone()
             return self._with_roles(conn, dict(row)) if row else None
+
+    def own_picture_url(self, user_id: int) -> str | None:
+        with self._connect() as conn:
+            row = conn.execute(self._sql("SELECT picture_url FROM users WHERE id = ?"), (user_id,)).fetchone()
+            return row["picture_url"] if row else None
 
     def get_user_by_email(self, email: str) -> dict[str, Any] | None:
         with self._connect() as conn:

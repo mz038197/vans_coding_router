@@ -227,8 +227,7 @@ def test_a_nickname_sign_in_makes_a_router_sign_in_and_a_seat_and_returns_to_the
     assert "HttpOnly" in cookie and "max-age" not in cookie.lower()
     sittings = b.client.get("/me/sittings").json()["items"]
     assert [(s["class_session_id"], s["display_name"]) for s in sittings] == [(session["id"], "小明")]
-    devices = b.client.get("/auth/sessions").json()["items"]
-    assert len(devices) == 1 and devices[0]["current"]
+    assert len(b.repo.list_router_sign_ins(b.signed_in_user_id())) == 1
 
 
 def test_a_refused_nickname_sign_in_shows_the_page_again_with_the_notice(tmp_path):
@@ -412,7 +411,6 @@ def _student_page(b: Browser) -> dict:
     sittings = b.client.get("/me/sittings").json()["items"]
     key = b.client.post(f"/me/sittings/{sittings[0]['class_session_id']}/api-key")
     logs = b.client.get("/me/prompt-logs")
-    devices = b.client.get("/auth/sessions").json()["items"]
     teacher = b.client.get("/teacher/classes")
     return {
         "me_keys": sorted(me),
@@ -422,7 +420,6 @@ def _student_page(b: Browser) -> dict:
         "key_fields": sorted(key.json()),
         "logs_status": logs.status_code,
         "logs_keys": sorted(logs.json()),
-        "devices": [sorted(d) for d in devices],
         "teacher_status": teacher.status_code,
     }
 

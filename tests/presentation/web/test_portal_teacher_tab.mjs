@@ -71,7 +71,6 @@ function loadTeacherTabFns() {
     "portalStanding",
     "refresh",
     "reloadSessionViews",
-    "toggleDeviceSessions",
     "restoreTabAfterSignIn",
   ];
   const code = [
@@ -104,7 +103,6 @@ function makeSandbox({ activeTab = "keyTab", selectedCourseId = "7", savedTab = 
     dataset: { tab: id },
     classList: makeClassList(id === activeTab ? ["tab-active"] : []),
   }));
-  byId.navWho = { innerHTML: "" };
   byId.student = { classList: makeClassList(["hidden"]), parentNode: byId.inviteTab };
   byId.teacher = { classList: makeClassList(["hidden"]), parentNode: pageMain };
   byId.adminBtn = { classList: makeClassList(["hidden"]) };
@@ -116,7 +114,6 @@ function makeSandbox({ activeTab = "keyTab", selectedCourseId = "7", savedTab = 
     },
   };
   byId.teacherMenu = { inert: false };
-  byId.deviceSessions = { classList: makeClassList(["hidden"]) };
   byId["sessions-panel"] = { classList: makeClassList([]) };
   byId.courseSelect = { value: selectedCourseId, innerHTML: "" };
   byId.courseStatusFilter = { value: "active" };
@@ -171,9 +168,7 @@ function makeSandbox({ activeTab = "keyTab", selectedCourseId = "7", savedTab = 
         return { matches: false };
       },
     },
-    renderProfileLine() {
-      return "";
-    },
+    avatarMenu: { show() {} },
     renderActiveKeysSection() {},
     renderTeacherKeyMeta() {},
     renderCourseDetailPanel() {},
@@ -183,7 +178,6 @@ function makeSandbox({ activeTab = "keyTab", selectedCourseId = "7", savedTab = 
     startUpstreamPoolsPoll() {},
     stopUpstreamPoolsPoll() {},
     enhancePortalWithWebMcp() {},
-    async loadDeviceSessions() {},
     async loadClassSessions() {},
     async loadAdminClassSessions() {},
   };
@@ -229,22 +223,6 @@ test("a student without the teacher rail still gets the centered invite card", a
   assert.equal(byId.student.classList.contains("hidden"), false);
   assert.equal(byId.student.parentNode, byId.teacher.parentNode);
   assert.notEqual(byId.student.parentNode, byId.inviteTab);
-  await sandbox.toggleDeviceSessions();
-  assert.equal(byId.student.classList.contains("hidden"), true);
-  await sandbox.toggleDeviceSessions();
-  assert.equal(byId.student.classList.contains("hidden"), false);
-});
-
-test("登入裝置 hides the invite card until it closes", async () => {
-  const { sandbox, byId } = makeSandbox({ activeTab: "inviteTab" });
-  await sandbox.refresh();
-  await sandbox.toggleDeviceSessions();
-  assert.equal(byId.deviceSessions.classList.contains("hidden"), false);
-  assert.equal(byId.inviteTab.classList.contains("hidden"), true);
-  await sandbox.toggleDeviceSessions();
-  assert.equal(byId.deviceSessions.classList.contains("hidden"), true);
-  assert.equal(byId.inviteTab.classList.contains("hidden"), false);
-  assert.equal(byId.student.parentNode, byId.inviteTab);
 });
 
 test("teacher refresh keeps 個人 API Key when it is current", async () => {

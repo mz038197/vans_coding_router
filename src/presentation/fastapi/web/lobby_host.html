@@ -19,7 +19,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
-  <link rel="stylesheet" href="/portal/static/portal.css?v=session-notice-1" />
+  <link rel="stylesheet" href="/portal/static/portal.css?v=avatar-menu-1" />
+  <script src="/portal/static/avatar_menu.js?v=avatar-menu-1"></script>
 </head>
 <body class="neural-grid">
   <header class="site-nav">
@@ -27,13 +28,8 @@
       <span class="nav-title"><span class="nav-wordmark"><span class="sr-only">V</span><svg class="nav-brand-v" viewBox="0 0 12 14" shape-rendering="crispEdges" aria-hidden="true"><rect x="0" y="0" width="3" height="3" fill="currentColor"/><rect x="9" y="0" width="3" height="3" fill="currentColor"/><rect x="0" y="4" width="3" height="1" fill="currentColor"/><rect x="9" y="4" width="3" height="1" fill="currentColor"/><rect x="1" y="5" width="3" height="1" fill="currentColor"/><rect x="8" y="5" width="3" height="1" fill="currentColor"/><rect x="1" y="6" width="3" height="1" fill="currentColor"/><rect x="8" y="6" width="3" height="1" fill="currentColor"/><rect x="2" y="7" width="3" height="1" fill="currentColor"/><rect x="7" y="7" width="3" height="1" fill="currentColor"/><rect x="2" y="8" width="3" height="1" fill="currentColor"/><rect x="7" y="8" width="3" height="1" fill="currentColor"/><rect x="3" y="9" width="3" height="1" fill="currentColor"/><rect x="6" y="9" width="3" height="1" fill="currentColor"/><path d="M4 10h4v4h-4zM5 11v2h2v-2z" fill="#ff3d9a" fill-rule="evenodd"/></svg>CRouter</span><span class="nav-page-name">Agent Lobby</span></span>
     </a>
     <div class="nav-user">
-      <span id="navWho"></span>
-      <button type="button" class="nav-theme-toggle" data-theme-toggle aria-label="切換 Theme" title="切換 Theme">
-        <i class="fas fa-moon theme-icon-light" aria-hidden="true"></i>
-        <i class="fas fa-sun theme-icon-dark" aria-hidden="true"></i>
-      </button>
       <a class="btn-ghost" href="/portal"><i class="fas fa-chevron-left"></i>回 Portal</a>
-      <button class="nav-logout" onclick="logout()">登出</button>
+      <div id="avatarMenuHost" class="avatar-menu"></div>
     </div>
   </header>
 
@@ -78,21 +74,6 @@
       const next = theme === 'dark' ? 'dark' : 'light';
       document.documentElement.setAttribute('data-theme', next);
       try { localStorage.setItem(PORTAL_THEME_KEY, next); } catch (e) {}
-      document.querySelectorAll('[data-theme-toggle]').forEach((btn) => {
-        btn.setAttribute('aria-label', next === 'dark' ? '切換為 Light Theme' : '切換為 Dark Theme');
-        btn.title = next === 'dark' ? '切換為 Light Theme' : '切換為 Dark Theme';
-      });
-    }
-
-    function togglePortalTheme() {
-      applyPortalTheme(getPortalTheme() === 'dark' ? 'light' : 'dark');
-    }
-
-    function bindPortalThemeToggles() {
-      document.querySelectorAll('[data-theme-toggle]').forEach((btn) => {
-        btn.addEventListener('click', togglePortalTheme);
-      });
-      applyPortalTheme(getPortalTheme());
     }
 
     function escapeHtml(s) {
@@ -500,7 +481,7 @@
     async function init() {
       try {
         currentUser = await api('/auth/me');
-        document.getElementById('navWho').textContent = currentUser.name || currentUser.email || '';
+        avatarMenu.show(currentUser);
         lobbyConfig = await api('/lobby/api/config');
         await loadRooms();
       } catch (err) {
@@ -508,7 +489,11 @@
       }
     }
 
-    bindPortalThemeToggles();
+    const avatarMenu = VansAvatarMenu.mount(document.getElementById('avatarMenuHost'), {
+      onLogout: logout,
+      getTheme: getPortalTheme,
+      applyTheme: applyPortalTheme,
+    });
     init();
   </script>
 </body>

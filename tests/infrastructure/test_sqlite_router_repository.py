@@ -1157,6 +1157,23 @@ def test_a_portal_session_from_before_the_sign_in_method_becomes_a_google_router
     assert context.sign_in_method == "google"
 
 
+def test_a_database_from_before_the_photo_address_gets_the_column(tmp_path):
+    settings = _settings(tmp_path)
+    repo = SqliteRouterRepository(settings.database.path, settings)
+    user = repo.upsert_google_user("student@example.com", "Student")
+    with sqlite3.connect(settings.database.path) as conn:
+        conn.execute("ALTER TABLE users DROP COLUMN picture_url")
+
+    reopened = SqliteRouterRepository(settings.database.path, settings)
+    assert reopened.get_user(user["id"])["name"] == "Student"
+    assert reopened.own_picture_url(user["id"]) is None
+    reopened.upsert_google_user("student@example.com", "Student", picture_url="https://photos.example.com/a.png")
+
+    # The startup migration runs on every start; the next start must keep the address.
+    again = SqliteRouterRepository(settings.database.path, settings)
+    assert again.own_picture_url(user["id"]) == "https://photos.example.com/a.png"
+
+
 def test_a_nickname_student_redeems_only_a_sitting_of_the_own_class(tmp_path):
     settings = _settings(tmp_path)
     repo = SqliteRouterRepository(settings.database.path, settings)
