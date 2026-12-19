@@ -121,8 +121,8 @@
   function chips(session) {
     const items = [
       ['生圖', hasShelf(session, 'imageShelf')],
-      ['語音', hasShelf(session, 'speechShelf')],
-      ['語音轉寫', hasShelf(session, 'speechTranscriptionShelf')],
+      ['文字轉語音（TTS）', hasShelf(session, 'speechShelf')],
+      ['語音轉文字（STT）', hasShelf(session, 'speechTranscriptionShelf')],
       ['決策', hasShelf(session, 'decisionShelf')],
       ['Prompt', promptOn(session)],
     ];

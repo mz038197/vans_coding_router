@@ -349,7 +349,7 @@ class TtsNotSupportedError(AppError):
 
 
 class TtsDisabledError(AppError):
-    def __init__(self, message: str = "此課堂未開放語音"):
+    def __init__(self, message: str = "此課堂未開放文字轉語音（TTS）"):
         super().__init__(
             message=message,
             status_code=403,
@@ -376,7 +376,7 @@ class SpeechTranscriptionNotSupportedError(AppError):
 
 
 class SpeechTranscriptionDisabledError(AppError):
-    def __init__(self, message: str = "此課堂未開放語音轉寫"):
+    def __init__(self, message: str = "此課堂未開放語音轉文字（STT）"):
         super().__init__(
             message=message,
             status_code=403,

@@ -228,7 +228,7 @@ test("step 5 shows one card per kind with its models, or 未開啟 when it has n
   };
   const cards = plain(box.modelWizardExtrasView(draft));
   assert.deepEqual(cards.map((card) => [card.shelf, card.label]), [
-    ["image", "生圖"], ["embeddings", "嵌入"], ["speech", "語音"], ["speech_transcription", "語音轉寫"],
+    ["image", "生圖"], ["embeddings", "嵌入"], ["speech", "文字轉語音（TTS）"], ["speech_transcription", "語音轉文字（STT）"],
   ]);
   assert.deepEqual(cards.map((card) => card.models.map((m) => [m.id, m.name, m.provider])), [
     [["openrouter@google/imagen-5", "Imagen 5 顯示名", "openrouter"]],
@@ -266,7 +266,7 @@ test("the add list switches kinds, and each kind lists its own catalog", () => {
   const image = picker(box, { shelf: "image" });
   assert.equal(image.title, "加入生圖模型");
   assert.deepEqual(image.kinds.map((k) => [k.shelf, k.label, k.active]), [
-    ["image", "生圖", true], ["embeddings", "嵌入", false], ["speech", "語音", false], ["speech_transcription", "語音轉寫", false],
+    ["image", "生圖", true], ["embeddings", "嵌入", false], ["speech", "文字轉語音（TTS）", false], ["speech_transcription", "語音轉文字（STT）", false],
   ]);
   assert.deepEqual(image.rows.map((r) => r.id), EXTRA_CATALOGS.image.map((m) => m.id));
   const embeddings = picker(box, { shelf: "embeddings" });
@@ -317,7 +317,7 @@ test("adding from the list puts the model on that kind's card; a model on anothe
   assert.equal(image.rows.find((r) => r.id === "openai@gpt-image-2").checked, false);
   const transcription = picker(box, { shelf: "speech_transcription" }, draft);
   const kokoro = transcription.rows.find((r) => r.id === "ollama_cloud@kokoro:cloud");
-  assert.deepEqual([kokoro.checked, kokoro.takenBy], [false, "語音"]);
+  assert.deepEqual([kokoro.checked, kokoro.takenBy], [false, "文字轉語音（TTS）"]);
   const minimax = transcription.rows.find((r) => r.id === "ollama_cloud@minimax-m3:cloud");
   assert.deepEqual([minimax.checked, minimax.takenBy], [false, "文字"]);
 });
@@ -338,5 +338,5 @@ test("step 4 HTML: 往前 only on backups; step 5 HTML: 未開啟 and a remove b
   const cards = box.modelWizardExtrasHtml(box.modelWizardExtrasView({ models: [{ id: "openai@gpt-image-2", name: "GPT Image 2", imageShelf: true }] }));
   assert.equal((cards.match(/>未開啟</g) || []).length, 3);
   assert.match(cards, /aria-label="移除 GPT Image 2"/);
-  assert.match(cards, /＋ 加入語音轉寫模型/);
+  assert.match(cards, /＋ 加入語音轉文字（STT）模型/);
 });

@@ -116,12 +116,12 @@ test("the log table cell shows the tag, then the Auto Tier name and confidence",
 test("the resource type filter lists every type the router sent, with 全部類型 first", () => {
   const { logResourceTypeOptionsHtml } = load();
   const html = logResourceTypeOptionsHtml(
-    [{ key: "text", label: "文字對話" }, { key: "transcript", label: "語音轉寫" }],
+    [{ key: "text", label: "文字對話" }, { key: "transcript", label: "語音轉文字（STT）" }],
     "transcript",
   );
   assert.equal(
     html,
-    '<option value="">全部類型</option><option value="text">文字對話</option><option value="transcript" selected>語音轉寫</option>',
+    '<option value="">全部類型</option><option value="text">文字對話</option><option value="transcript" selected>語音轉文字（STT）</option>',
   );
 });
 

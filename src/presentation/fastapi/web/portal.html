@@ -1098,7 +1098,7 @@
         ? capabilityToggleHtml('session-web-search-toggle', '開啟後，這堂課的 Coding Agent 可以搜尋公開網路，並讀取指定的公開網頁', searchOn, `toggleSessionWebSearch(${classId}, ${session.id}, this.checked, this)`, `網路搜尋與讀取 ${searchOn ? '開' : '關'}`)
         : chip('網路搜尋與讀取', searchOn, '');
       return `<div class="session-capabilities${allowOwnerActions ? '' : ' session-capabilities-readonly'}">
-        ${chip('生圖', imageOn, '')}${chip('嵌入', embeddingsOn, '')}${chip('語音', ttsOn, '')}${chip('語音轉寫', speechOn, '上傳音檔／即時語音轉寫')}${chip('決策', decisionOn, '決策模型')}${prompt}${search}
+        ${chip('生圖', imageOn, '')}${chip('嵌入', embeddingsOn, '')}${chip('文字轉語音（TTS）', ttsOn, '')}${chip('語音轉文字（STT）', speechOn, '上傳音檔／即時語音轉文字（STT）')}${chip('決策', decisionOn, '決策模型')}${prompt}${search}
       </div>`;
     }
 
@@ -4125,8 +4125,8 @@ snippets:
       { id: 'decisions', label: '決策' },
       { id: 'image', label: '生圖' },
       { id: 'embeddings', label: '嵌入' },
-      { id: 'speech', label: '語音' },
-      { id: 'speech_transcription', label: '語音轉寫' },
+      { id: 'speech', label: '文字轉語音（TTS）' },
+      { id: 'speech_transcription', label: '語音轉文字（STT）' },
     ];
     let routerModelTemplate = null;
 
@@ -4388,8 +4388,8 @@ snippets:
     const MODEL_WIZARD_EXTRA_KINDS = [
       { shelf: 'image', label: '生圖', hint: '學生可以請 AI 產生圖片', allModels: false },
       { shelf: 'embeddings', label: '嵌入', hint: '把文字轉成向量，用來做搜尋或比對', allModels: false },
-      { shelf: 'speech', label: '語音', hint: '把文字念出來', allModels: true },
-      { shelf: 'speech_transcription', label: '語音轉寫', hint: '把錄音轉成文字', allModels: true },
+      { shelf: 'speech', label: '文字轉語音（TTS）', hint: '把文字念出來', allModels: true },
+      { shelf: 'speech_transcription', label: '語音轉文字（STT）', hint: '把錄音轉成文字', allModels: true },
     ];
 
     function modelWizardExtrasView(draft) {
