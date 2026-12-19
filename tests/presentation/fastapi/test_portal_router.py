@@ -166,11 +166,19 @@ def test_portal_page_has_theme_toggle_and_bootstrap(tmp_path):
     client, _, _ = _client(tmp_path)
     html = client.get("/portal").text
     toggle = r"<button[^>]*data-theme-toggle"
-    # One toggle on the login shell, one on the app shell.
+    # The login shell has the only toggle; after the sign-in the Theme choice is in the avatar menu.
     assert len(re.findall(toggle, _login_shell(html))) == 1
-    assert len(re.findall(toggle, html)) == 2
+    assert len(re.findall(toggle, html)) == 1
     assert "portal-theme" in html
     assert 'data-theme' in html
+
+
+def test_portal_serves_the_avatar_menu_script(tmp_path):
+    client, _, _ = _client(tmp_path)
+    script = client.get("/portal/static/avatar_menu.js")
+    assert script.status_code == 200
+    assert "javascript" in script.headers.get("content-type", "")
+    assert "VansAvatarMenu" in script.text
 
 
 def test_portal_serves_and_bootstraps_webmcp_progressive_enhancement(tmp_path):
@@ -256,19 +264,16 @@ def _media_css(css: str, max_width: int) -> str:
     return "\n".join(blocks)
 
 
-def test_portal_nav_takes_two_rows_when_narrow_and_the_page_starts_below_it(tmp_path):
-    # VC-151: below 900px the bar wrapped inside its fixed 64px, so the role tags went under
-    # the browser's address bar and 登出 floated over the usage tiles.
+def test_portal_nav_keeps_one_row_when_narrow_and_the_page_starts_below_it(tmp_path):
+    # VC-279: the name and the role tags are in the avatar menu, so a narrow bar needs no second row.
     client, _, _ = _client(tmp_path)
     css = client.get("/portal/static/portal.css").text
     narrow = _media_css(css, 900)
     page_main = css[css.index(".page-main {"):].split("}", 1)[0]
     assert "padding: calc(var(--nav-height) + 24px) 16px 32px;" in page_main
-    assert "--nav-height: 96px;" in narrow
-    assert ".site-nav { flex-wrap: wrap;" in narrow
+    assert "--nav-height: 64px;" in css and "--nav-height:" not in narrow
+    assert ".nav-user { flex-wrap: nowrap;" in narrow
     assert ".site-nav button { margin: 0; }" in narrow
-    assert ".nav-user { display: contents; }" in narrow
-    assert "#navWho { order: 1; flex: 1 0 100%;" in narrow
     assert "max-width: 60%" not in css
     # The Lobby shares the bar, so it starts below it too.
     lobby_shell = css[css.index(".lobby-shell {"):].split("}", 1)[0]
@@ -276,15 +281,13 @@ def test_portal_nav_takes_two_rows_when_narrow_and_the_page_starts_below_it(tmp_
     assert "100vh - 64px" not in css
 
 
-def test_portal_nav_row_one_fits_a_small_phone(tmp_path):
-    # VC-151: at 320px the menu, wordmark and buttons need a smaller wordmark and tighter buttons,
-    # and the Lobby drops its page name from 640px down.
+def test_portal_nav_fits_a_small_phone(tmp_path):
+    # VC-151: at 320px the bar needs a smaller wordmark, and the Lobby drops its page name from 640px down.
     client, _, _ = _client(tmp_path)
     css = client.get("/portal/static/portal.css").text
     assert ".nav-page-name { display: none; }" in _media_css(css, 640)
     small = _media_css(css, 359)
     assert ".nav-wordmark { font-size: 16px; }" in small
-    assert ".nav-logout { padding: 8px; }" in small
 
 
 def test_portal_upstream_tiles_wrap_on_a_phone(tmp_path):
@@ -448,14 +451,6 @@ def test_portal_page_has_collapsible_active_keys_section(tmp_path):
     css = client.get("/portal/static/portal.css").text
     assert "max-height: 240px" in css
     assert ".active-keys-section.is-collapsed" in css or ".is-collapsed" in css
-
-
-def test_portal_page_has_device_session_management(tmp_path):
-    client, _, _ = _client(tmp_path)
-    html = client.get("/portal").text
-    assert 'id="deviceSessions"' in html
-    assert "/auth/sessions/revoke-others" in html
-    assert "revokeDeviceSession" in html
 
 
 def test_portal_oauth_btn_matches_primary_in_light_keeps_white_in_dark(tmp_path):
@@ -855,44 +850,16 @@ def test_logout_names_no_google_logout_url_when_google_login_is_configured(tmp_p
     assert client.get("/auth/me").status_code == 401
 
 
-def test_user_can_list_and_revoke_another_signed_in_device(tmp_path):
+@pytest.mark.parametrize(("method", "path"), [
+    ("GET", "/auth/sessions"), ("POST", "/auth/sessions/revoke-others"), ("DELETE", "/auth/sessions/1"),
+])
+def test_the_router_has_no_sign_in_list_api(tmp_path, method, path):
+    # ADR 0111 (VC-279): a person ends only the Router Sign-in of the current browser, with 登出.
     client, repo, _ = _client(tmp_path)
     user = repo.upsert_google_user("student@example.com", "Student")
-    current_token, current = repo.create_router_sign_in(user["id"], "Current browser")
-    other_token, other = repo.create_router_sign_in(user["id"], "Other browser")
-    client.cookies.set("vcr_portal_session", current_token)
-
-    listing = client.get("/auth/sessions")
-    assert listing.status_code == 200
-    assert {item["id"] for item in listing.json()["items"]} == {
-        current.sign_in_id,
-        other.sign_in_id,
-    }
-    assert next(item for item in listing.json()["items"] if item["current"])["id"] == current.sign_in_id
-
-    revoked = client.delete(f"/auth/sessions/{other.sign_in_id}")
-    assert revoked.status_code == 200
-    assert repo.authenticate_router_sign_in(other_token) is None
-    assert repo.authenticate_router_sign_in(current_token) is not None
-
-
-def test_user_can_revoke_every_other_signed_in_device(tmp_path):
-    client, repo, _ = _client(tmp_path)
-    user = repo.upsert_google_user("student@example.com", "Student")
-    current_token, current = repo.create_router_sign_in(user["id"], "Current browser")
-    other_tokens = [
-        repo.create_router_sign_in(user["id"], f"Other browser {index}")[0]
-        for index in range(2)
-    ]
-    client.cookies.set("vcr_portal_session", current_token)
-
-    response = client.post("/auth/sessions/revoke-others")
-
-    assert response.status_code == 200
-    assert response.json() == {"revoked": 2}
-    assert repo.authenticate_router_sign_in(current_token) is not None
-    assert all(repo.authenticate_router_sign_in(token) is None for token in other_tokens)
-    assert [item["id"] for item in repo.list_router_sign_ins(user["id"])] == [current.sign_in_id]
+    client.cookies.update(_portal_cookie(repo, user))
+    assert client.request(method, path).status_code == 404
+    assert client.get("/auth/me").status_code == 200
 
 
 def test_admin_endpoint_rejects_forged_legacy_admin_cookie(tmp_path):
@@ -3082,7 +3049,6 @@ def test_a_teacher_with_no_student_role_can_use_the_student_page(tmp_path):
     assert client.post("/sessions/redeem", json={"invite_code": sitting["invite_code"]}).status_code == 200
     assert [row["class_session_id"] for row in client.get("/me/sittings").json()["items"]] == [sitting["id"]]
     assert client.get("/me/prompt-logs").status_code == 200
-    assert client.get("/auth/sessions").status_code == 200
 
 
 @pytest.mark.parametrize("end", ["session_ended", "class_ended"])

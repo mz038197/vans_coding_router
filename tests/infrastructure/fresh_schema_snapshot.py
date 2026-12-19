@@ -179,6 +179,7 @@ SHARED_TABLE_COLUMNS: dict[str, frozenset[str]] = {
         "google_sub",
         "id",
         "name",
+        "picture_url",
         "role",
         "status",
         "updated_at",

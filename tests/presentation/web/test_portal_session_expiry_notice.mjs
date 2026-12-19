@@ -152,12 +152,11 @@ function portalPage({ respond, now = at("2026-12-14T10:00:00Z"), activeTab = "in
   const elements = {
     appShell: fakeShell(false),
     loginShell: fakeShell(true),
-    navWho: fakeElement(),
     portalSessionNotice: fakeElement(),
     portalSessionNoticeText: fakeElement(),
     portalSessionNoticeAction: fakeElement(),
   };
-  elements.navWho.innerHTML = "王老師";
+  const avatar = { name: "王老師", clear() { this.name = ""; } };
   class FakeDate extends Date {
     static now() {
       return now;
@@ -166,6 +165,7 @@ function portalPage({ respond, now = at("2026-12-14T10:00:00Z"), activeTab = "in
   const sessionStorage = fakeSessionStorage({ vcr_probe_api_key: "probe-key-placeholder" });
   const context = load(LEAVE_FUNCTIONS, {
     Date: FakeDate,
+    avatarMenu: avatar,
     portalSignedIn: false,
     portalLeaving: false,
     portalSessionExpiresAt: null,
@@ -194,7 +194,7 @@ function portalPage({ respond, now = at("2026-12-14T10:00:00Z"), activeTab = "in
       return { ok: status >= 200 && status < 300, status, statusText: String(status), async text() { return text; } };
     },
   });
-  return { context, replaced, fetched, alerts, cleared, elements, sessionStorage };
+  return { context, replaced, fetched, alerts, cleared, elements, sessionStorage, avatar };
 }
 
 const ME = { id: 1, roles: ["teacher"], session_expires_at: EXPIRES_AT };
@@ -224,7 +224,7 @@ test("after the sign-in, a 401 replaces the page with /signin?expired=1 one time
   const page = signedInThenEnds();
   await page.context.api("/auth/me");
   page.end();
-  const calls = [page.context.api("/me/sittings"), page.context.api("/auth/sessions"), page.context.api("/me/logs")];
+  const calls = [page.context.api("/me/sittings"), page.context.api("/teacher/classes"), page.context.api("/me/logs")];
   await Promise.all(calls.map(settledState));
   assert.deepEqual(page.replaced, ["/signin?expired=1"]);
 });
@@ -236,7 +236,7 @@ test("the Portal hides the app, and the callers get no error and no alert", asyn
   const state = await settledState(page.context.api("/me/sittings"));
   assert.equal(state, "pending");
   assert.equal(page.elements.appShell.classList.contains("hidden"), true);
-  assert.equal(page.elements.navWho.innerHTML, "");
+  assert.equal(page.avatar.name, "");
   assert.equal(page.elements.loginShell.classList.contains("hidden"), true);
   assert.deepEqual(page.alerts, []);
   // A call after the Portal left does not go to the server.
@@ -275,16 +275,16 @@ test("a 401 when the page opens shows the signed-out screen and does not leave",
   const refresh = async () => {
     await page.context.api("/auth/me");
     page.context.showAppShell();
-    page.elements.navWho.innerHTML = "王老師";
+    page.avatar.name = "王老師";
   };
   page.elements.appShell.classList.add("hidden");
-  page.elements.navWho.innerHTML = "";
+  page.avatar.name = "";
   // The page starts as `refresh().catch(() => showLoginShell())`.
   await refresh().catch(() => page.context.showLoginShell());
   assert.deepEqual(page.replaced, []);
   assert.equal(page.elements.loginShell.classList.contains("hidden"), false);
   assert.equal(page.elements.appShell.classList.contains("hidden"), true);
-  assert.equal(page.elements.navWho.innerHTML, "");
+  assert.equal(page.avatar.name, "");
 });
 
 test("a 403 after the sign-in does not leave, and the caller gets the error", async () => {

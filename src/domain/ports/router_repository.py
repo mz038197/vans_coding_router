@@ -36,7 +36,14 @@ class RouterRepositoryPort(Protocol):
         """A user's roles from the role table only, with no `users.role` fallback (ADR 0078)."""
         ...
 
-    def upsert_google_user(self, email: str, name: str, google_sub: str | None = None) -> dict[str, Any]:
+    def upsert_google_user(
+        self, email: str, name: str, google_sub: str | None = None, picture_url: str | None = None
+    ) -> dict[str, Any]:
+        """Make or update the user of a Google login. `None` keeps the saved `google_sub` and address."""
+        ...
+
+    def own_picture_url(self, user_id: int) -> str | None:
+        """The Google photo address. No user row of this port holds it (ADR 0116)."""
         ...
 
     def get_user(self, user_id: int) -> dict[str, Any] | None:
@@ -77,15 +84,6 @@ class RouterRepositoryPort(Protocol):
         actor_user_id: int | None = None,
         now: datetime | None = None,
     ) -> bool:
-        ...
-
-    def revoke_other_router_sign_ins(
-        self,
-        user_id: int,
-        current_session_id: int,
-        reason: str,
-        now: datetime | None = None,
-    ) -> int:
         ...
 
     def revoke_all_router_sign_ins(

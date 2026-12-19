@@ -328,6 +328,8 @@ class PostgresRouterRepository(RouterRepositoryBase):
             conn.execute(
                 "ALTER TABLE portal_sessions ADD COLUMN IF NOT EXISTS sign_in_method TEXT NOT NULL DEFAULT 'google'"
             )
+            # VC-279 (ADR 0116): the Google photo address. Delete after production and the owner's SQLite have both run it.
+            conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS picture_url TEXT")
 
     def _archive_prompt_log_batch(self, cutoff: str, archived_at: datetime, limit: int) -> int:
         with self._connect() as conn:
