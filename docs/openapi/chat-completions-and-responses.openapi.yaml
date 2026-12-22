@@ -72,10 +72,10 @@ tags:
       Model Template. `vcr-auto` walks the speech shelf.
   - name: Speech Transcription
     description: |
-      This file covers File Transcription only: text from a complete recording. A Classroom API Key may call this
-      when the sitting has at least one Speech Transcription Model checked. A
-      Personal API Key uses its holder's Router Model Template. `vcr-auto` walks
-      the speech-transcription shelf.
+      This file covers File Transcription only: text from a complete recording.
+      A Classroom API Key may call this when the sitting has at least one
+      Speech Transcription Model checked. A Personal API Key uses its holder's
+      Router Model Template. `vcr-auto` walks the speech-transcription shelf.
   - name: Web
     description: |
       Web Fetch. A Classroom API Key may call this while the sitting's Web
