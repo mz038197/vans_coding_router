@@ -1,9 +1,10 @@
 openapi: 3.1.0
 info:
-  title: Vans Coding Router — Chat Completions, Responses, Image Generation, Decisions, and Web Fetch
-  version: "1.2.0"
+  title: Vans Coding Router — Chat Completions, Responses, Image Generation, Speech, Speech Transcription, Decisions, and Web Fetch
+  version: "1.3.0"
   description: |
-    OpenAI-compatible subset for third-party clients, plus Image Generation and Decision.
+    OpenAI-compatible subset for third-party clients, plus Image Generation, Speech,
+    Speech Transcription, and Decision.
 
     Authenticate with `Authorization: Bearer <api_key>` or `X-API-Key`.
     `model` is a Model ID of the form `provider@upstream_model`
@@ -28,12 +29,13 @@ info:
     Non-streaming failures use the OpenAI error object and an HTTP error status.
     Streaming failures stay HTTP 200 and put the readable message in the stream
     (chat: assistant `delta.content`; responses: `output_text` on a completed response).
-    They are not a bare `{"error": ...}` SSE event. Image Generation streams are
-    the exception: see `/v1/images`.
+    They are not a bare `{"error": ...}` SSE event. Image Generation, Speech, and
+    streamed Speech Transcription are the exceptions: see `/v1/images`,
+    `/v1/audio/speech`, and `/v1/audio/transcriptions`.
 
     A body that fails the router's own shape checks is HTTP 400 in the OpenAI
-    error shape, never FastAPI's 422 (ADR-0098). On chat and Image Generation
-    the error has `type: invalid_request_error`, `code: invalid_request_body`,
+    error shape, never FastAPI's 422 (ADR-0098). On chat, Image Generation,
+    and Speech the error has `type: invalid_request_error`, `code: invalid_request_body`,
     `param` naming the first failing field below the body (for example `prompt`,
     `messages`, or `messages[0]`; `null` when the body is not valid JSON), and
     `message` as one short Traditional Chinese sentence. Only the first failing
@@ -61,6 +63,17 @@ tags:
       Image Generation. A Classroom API Key may call this when the sitting has
       at least one Image Generation Model checked. A Personal API Key uses its
       holder's Router Model Template. `vcr-auto` walks the image shelf.
+  - name: Speech
+    description: |
+      Text to speech. A Classroom API Key may call this when the sitting has at
+      least one Speech Model checked. A Personal API Key uses its holder's Router
+      Model Template. `vcr-auto` walks the speech shelf.
+  - name: Speech Transcription
+    description: |
+      Speech to text over a complete recording. A Classroom API Key may call this
+      when the sitting has at least one Speech Transcription Model checked. A
+      Personal API Key uses its holder's Router Model Template. `vcr-auto` walks
+      the speech-transcription shelf.
   - name: Web
     description: |
       Web Fetch. A Classroom API Key may call this while the sitting's Web
@@ -669,6 +682,457 @@ paths:
                 off:
                   $ref: "#/components/examples/ImageGenerationDisabled"
 
+  /v1/audio/speech:
+    post:
+      tags: [Speech]
+      operationId: createSpeech
+      summary: Turn text into speech
+      description: |
+        One Speech call. The router checks the body and `model`, then forwards the
+        body to the provider's `/audio/speech` endpoint with `model` rewritten to
+        the upstream model name. Fields not listed in the schema are forwarded as
+        sent. A field that is `null` is dropped.
+
+        `model` is a Speech Model ID (`provider@upstream_model`) or `vcr-auto`.
+        Which ids a Classroom API Key may name follows that sitting's Classroom
+        Model Choice (Portal: 模型選擇): Picked Models (學生自選) names a checked
+        Speech Model, and `vcr-auto` is refused; Automatic Models (自動) names only
+        `vcr-auto`; when no choice is stored, either is accepted. A Personal API
+        Key may name `vcr-auto` or a Speech Model on its holder's template.
+        `vcr-auto` walks the speech shelf from the top.
+
+        Voice names and sound formats differ between models. The router does not
+        translate `voice` or `response_format`, and does not convert the sound.
+        This is also true for `vcr-auto`: each model on the walk receives the same
+        values. Send values that fit the models the teacher checked.
+
+        The reply is the sound itself, sent as it arrives from the upstream. There
+        is no JSON envelope and it does not name the model.
+
+        **HTTP 200 does not prove that the body is sound.** The router sends the
+        200 and the `Content-Type` before it knows the upstream result. When the
+        upstream then fails, the body holds the text `data: {"error": {...}}`
+        in the OpenAI error shape, with `type: server_error` and `code: null`. This
+        text can be the whole body, or can follow a part of the sound. Check the
+        body before you play it: for example, a WAV file starts with `RIFF`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SpeechRequest"
+            examples:
+              picked:
+                summary: Name a Speech Model
+                value:
+                  model: openrouter@google/gemini-3.8-flash-tts
+                  input: 歡迎來到我們的景點
+                  voice: Kore
+                  response_format: wav
+              auto:
+                summary: Walk the speech shelf, with a tone
+                value:
+                  model: vcr-auto
+                  input: 歡迎來到我們的景點
+                  voice: Kore
+                  response_format: wav
+                  instructions: 用開心的語氣說
+      responses:
+        "200":
+          description: |
+            The sound, or an upstream failure as text (see the description above).
+            `Content-Type` follows the `response_format` of the request, not the
+            bytes: `wav` is `audio/wav`, `mp3` is `audio/mpeg`, `pcm` is
+            `audio/pcm`, `opus` is `audio/opus`, `aac` is `audio/aac`, and `flac` is
+            `audio/flac`. Any other value, or no `response_format`, is
+            `application/octet-stream`. A failure keeps that same `Content-Type`.
+          content:
+            audio/wav:
+              schema:
+                $ref: "#/components/schemas/SpeechAudio"
+              examples:
+                upstreamFailure:
+                  summary: The upstream refused the voice, still under HTTP 200
+                  value: |
+                    data: {"error": {"message": "voice is not supported", "type": "server_error", "param": null, "code": null}}
+                providerNotSupported:
+                  summary: The provider has no speech endpoint, still under HTTP 200
+                  value: |
+                    data: {"error": {"message": "此 provider 不支援 /v1/audio/speech", "type": "server_error", "param": null, "code": null}}
+            audio/mpeg:
+              schema:
+                $ref: "#/components/schemas/SpeechAudio"
+            audio/pcm:
+              schema:
+                $ref: "#/components/schemas/SpeechAudio"
+            audio/opus:
+              schema:
+                $ref: "#/components/schemas/SpeechAudio"
+            audio/aac:
+              schema:
+                $ref: "#/components/schemas/SpeechAudio"
+            audio/flac:
+              schema:
+                $ref: "#/components/schemas/SpeechAudio"
+            application/octet-stream:
+              schema:
+                $ref: "#/components/schemas/SpeechAudio"
+        "400":
+          description: |
+            A malformed body (see `MalformedRequestError`), or an invalid Model ID.
+            There is no 422 on this path. An upstream refusal is not here: it is
+            in the body of the 200.
+
+            A Classroom API Key, or a Personal API Key with a holder, normally
+            gets 403 `model_not_allowed` for a bad Model ID, because the shelf is
+            checked first.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: "#/components/schemas/MalformedRequestError"
+                  - $ref: "#/components/schemas/OpenAIError"
+              examples:
+                blankInput:
+                  $ref: "#/components/examples/MalformedBlankInput"
+                missingVoice:
+                  $ref: "#/components/examples/MalformedMissingVoice"
+                wrongVoice:
+                  $ref: "#/components/examples/MalformedVoice"
+                notJson:
+                  $ref: "#/components/examples/MalformedNotJson"
+                invalidModel:
+                  $ref: "#/components/examples/InvalidModelId"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: |
+            Speech is off for this key, the Model ID is not one this key may name,
+            or the class session has not started. Checked before any upstream call.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenAIError"
+              examples:
+                off:
+                  summary: No Speech Model is checked
+                  value:
+                    error:
+                      message: 此課堂未開放文字轉語音（TTS）
+                      type: invalid_request_error
+                      param: null
+                      code: tts_disabled
+                notAllowed:
+                  summary: Not a Speech Model this key may name, or `vcr-auto` under Picked Models
+                  value:
+                    error:
+                      message: 此課堂未開放此模型
+                      type: invalid_request_error
+                      param: model
+                      code: model_not_allowed
+                notStarted:
+                  $ref: "#/components/examples/ApiKeyNotStarted"
+
+  /v1/audio/speech/models:
+    get:
+      tags: [Speech]
+      operationId: listSpeechModels
+      summary: List speech models
+      description: |
+        Student speech list. It is not the chat model list. It does not list the
+        voices or the sound formats of a model.
+
+        A Classroom API Key under Picked Models receives the sitting's Speech
+        Model IDs in document order. Under Automatic Models, and when no choice
+        is stored, the list names only `vcr-auto`. That read still succeeds when
+        the speech shelf is empty. An empty shelf does not turn this read into
+        an error; the Speech call itself stays off until a Speech Model is checked.
+
+        A Personal API Key receives `vcr-auto` first, then the Speech Model IDs
+        on that holder's template, when the shelf has at least one. An empty
+        template shelf returns an empty list.
+      responses:
+        "200":
+          description: OpenAI model list of ids for the Speech call of this key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelList"
+              examples:
+                picked:
+                  summary: Picked Models
+                  value:
+                    object: list
+                    data:
+                      - id: openrouter@google/gemini-3.8-flash-tts
+                        object: model
+                automatic:
+                  summary: Automatic Models, or no choice stored
+                  value:
+                    object: list
+                    data:
+                      - id: vcr-auto
+                        object: model
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/NotStarted"
+
+  /v1/audio/transcriptions:
+    post:
+      tags: [Speech Transcription]
+      operationId: createTranscription
+      summary: Turn a recording into text
+      description: |
+        One File Transcription call: the caller uploads a complete recording as
+        `multipart/form-data`. The router checks `file` and `model`, then forwards
+        the form to the provider's `/audio/transcriptions` endpoint with `model`
+        rewritten to the upstream model name. The file name, the file content
+        type, and the text fields not listed in the schema are forwarded as sent.
+
+        `model` is a Speech Transcription Model ID (`provider@upstream_model`) or
+        `vcr-auto`. Which ids a Classroom API Key may name follows that sitting's
+        Classroom Model Choice (Portal: 模型選擇): Picked Models (學生自選) names a
+        checked Speech Transcription Model, and `vcr-auto` is refused; Automatic
+        Models (自動) names only `vcr-auto`; when no choice is stored, either is
+        accepted. A Personal API Key may name `vcr-auto` or a Speech Transcription
+        Model on its holder's template. `vcr-auto` walks the speech-transcription
+        shelf from the top.
+
+        The accepted recording formats differ between models. The router does not
+        check or convert the recording, and does not translate `response_format`.
+        This is also true for `vcr-auto`: each model on the walk receives the same
+        file and fields.
+
+        Without `stream`, the reply is the upstream JSON body, and an upstream
+        failure has an HTTP error status. With `stream`, the reply is
+        `text/event-stream`, passed through from the upstream as it arrives. A
+        failure of the upstream is then one SSE event `data: {"error": {...}}` in
+        the OpenAI error shape with `type: server_error` and `code: null`, still
+        under HTTP 200.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/TranscriptionRequest"
+            examples:
+              picked:
+                summary: Name a Speech Transcription Model
+                value:
+                  model: openai@gpt-transcribe
+                  file: "(the bytes of speech.wav)"
+              auto:
+                summary: Walk the speech-transcription shelf, streaming
+                value:
+                  model: vcr-auto
+                  file: "(the bytes of speech.wav)"
+                  stream: "true"
+      responses:
+        "200":
+          description: Upstream transcription body, or the upstream SSE stream.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TranscriptionResponse"
+              example:
+                text: 我要兩份蛋餅
+            text/event-stream:
+              schema:
+                type: string
+                description: |
+                  Server-sent events of the form `data: {json}\n\n`, as the upstream
+                  sent them. The router does not add a last event.
+              examples:
+                stream:
+                  summary: Transcript text
+                  value: |
+                    data: {"type":"transcript.text.delta","delta":"我要"}
+
+                    data: {"type":"transcript.text.delta","delta":"兩份蛋餅"}
+
+                    data: {"type":"transcript.text.done","text":"我要兩份蛋餅"}
+                streamError:
+                  summary: Upstream failure, still under HTTP 200
+                  value: |
+                    data: {"error": {"message": "upstream failed", "type": "server_error", "param": null, "code": null}}
+        "400":
+          description: |
+            No `file` part, an invalid Model ID, a provider that has no
+            transcription endpoint, or an upstream refusal of the request. A
+            provider refusal keeps the provider message.
+
+            `file` must be a file part with a file name. A text field named `file`,
+            or a JSON body, is also `Missing file`. A multipart body that cannot be
+            read, for example without a boundary, is 400 with `{"detail": "..."}`
+            and not the OpenAI error shape.
+
+            A Classroom API Key, or a Personal API Key with a holder, normally
+            gets 403 `model_not_allowed` for a missing or bad `model`, because the
+            shelf is checked first.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: "#/components/schemas/OpenAIError"
+                  - $ref: "#/components/schemas/UnreadableFormError"
+              examples:
+                missingFile:
+                  summary: No file part
+                  value:
+                    error:
+                      message: Missing file
+                      type: invalid_request_error
+                      param: file
+                      code: invalid_request_error
+                invalidModel:
+                  $ref: "#/components/examples/InvalidModelId"
+                notSupported:
+                  summary: The provider has no transcription endpoint (without `stream`)
+                  value:
+                    error:
+                      message: 此 provider 不支援 /v1/audio/transcriptions
+                      type: invalid_request_error
+                      param: null
+                      code: speech_transcription_not_supported
+                refusal:
+                  summary: Provider refused the recording (without `stream`)
+                  value:
+                    error:
+                      message: audio file is not supported
+                      type: invalid_request_error
+                      param: null
+                      code: null
+                unreadableForm:
+                  summary: The multipart body cannot be read
+                  value:
+                    detail: Missing boundary in multipart.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "402":
+          description: Upstream entitlement refusal (for example Extra Usage exhausted). Message is the provider text. Only without `stream`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenAIError"
+              example:
+                error:
+                  message: this model uses extra usage only and your extra usage balance is empty
+                  type: server_error
+                  param: null
+                  code: null
+        "403":
+          description: |
+            Speech Transcription is off for this key, the Model ID is not one this
+            key may name, or the class session has not started. Checked before any
+            upstream call, also with `stream`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenAIError"
+              examples:
+                off:
+                  summary: No Speech Transcription Model is checked
+                  value:
+                    error:
+                      message: 此課堂未開放語音轉文字（STT）
+                      type: invalid_request_error
+                      param: null
+                      code: speech_transcription_disabled
+                notAllowed:
+                  summary: Not a Speech Transcription Model this key may name, or `vcr-auto` under Picked Models
+                  value:
+                    error:
+                      message: 此課堂未開放此模型
+                      type: invalid_request_error
+                      param: model
+                      code: model_not_allowed
+                notStarted:
+                  $ref: "#/components/examples/ApiKeyNotStarted"
+        "502":
+          description: |
+            Upstream provider error. Upstream HTTP 401/403 are also returned as 502,
+            with `code: upstream_authentication_error`. Only without `stream`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenAIError"
+              example:
+                error:
+                  message: Upstream provider authentication failed. Contact your teacher or administrator.
+                  type: server_error
+                  param: null
+                  code: upstream_authentication_error
+        "503":
+          description: |
+            Upstream busy (`code: upstream_busy`), or the provider cannot be reached
+            (`code: null`). Only without `stream`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenAIError"
+              example:
+                error:
+                  message: The model provider is busy. Please wait a moment and try again.
+                  type: server_error
+                  param: null
+                  code: upstream_busy
+        default:
+          description: |
+            Any other upstream error keeps its HTTP status and the provider message.
+            An upstream 413, 415, or 422 has type `invalid_request_error`; the
+            others, such as 429, have type `server_error`. Only without `stream`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenAIError"
+
+  /v1/audio/transcriptions/models:
+    get:
+      tags: [Speech Transcription]
+      operationId: listTranscriptionModels
+      summary: List speech transcription models
+      description: |
+        Student speech-transcription list. It is not the chat model list. It does
+        not list the recording formats that a model accepts.
+
+        A Classroom API Key under Picked Models receives the sitting's Speech
+        Transcription Model IDs in document order. Under Automatic Models, and
+        when no choice is stored, the list names only `vcr-auto`. That read still
+        succeeds when the shelf is empty. An empty shelf does not turn this read
+        into an error; the call itself stays off until a Speech Transcription
+        Model is checked.
+
+        A Personal API Key receives `vcr-auto` first, then the Speech Transcription
+        Model IDs on that holder's template, when the shelf has at least one. An
+        empty template shelf returns an empty list.
+      responses:
+        "200":
+          description: OpenAI model list of ids for the File Transcription call of this key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelList"
+              examples:
+                picked:
+                  summary: Picked Models
+                  value:
+                    object: list
+                    data:
+                      - id: openai@gpt-transcribe
+                        object: model
+                automatic:
+                  summary: Automatic Models, or no choice stored
+                  value:
+                    object: list
+                    data:
+                      - id: vcr-auto
+                        object: model
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/NotStarted"
+
   /v1/decisions:
     post:
       tags: [Decisions]
@@ -1046,6 +1510,16 @@ components:
                   param: null
                   code: wrong_credential_type
 
+    NotStarted:
+      description: Classroom API Key whose class session has not started.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/OpenAIError"
+          examples:
+            notStarted:
+              $ref: "#/components/examples/ApiKeyNotStarted"
+
   examples:
     MalformedEmptyMessage:
       summary: A user message with empty content
@@ -1079,6 +1553,30 @@ components:
           type: invalid_request_error
           param: prompt
           code: invalid_request_body
+    MalformedBlankInput:
+      summary: An input of only whitespace
+      value:
+        error:
+          message: input 不可為空
+          type: invalid_request_error
+          param: input
+          code: invalid_request_body
+    MalformedMissingVoice:
+      summary: No voice
+      value:
+        error:
+          message: 缺少必填欄位 voice
+          type: invalid_request_error
+          param: voice
+          code: invalid_request_body
+    MalformedVoice:
+      summary: A voice that is not a string
+      value:
+        error:
+          message: voice 格式不正確
+          type: invalid_request_error
+          param: voice
+          code: invalid_request_body
     MalformedNotJson:
       summary: The body is not valid JSON
       value:
@@ -1095,6 +1593,22 @@ components:
           type: invalid_request_error
           param: null
           code: invalid_json_body
+    InvalidModelId:
+      summary: Model ID is not provider@upstream_model
+      value:
+        error:
+          message: 模型 ID 須使用 provider@model 格式，例如 openrouter@anthropic/claude-sonnet-4
+          type: invalid_request_error
+          param: model
+          code: invalid_model_id
+    ApiKeyNotStarted:
+      summary: The class session has not started
+      value:
+        error:
+          message: 課堂尚未開始，請在開始時間後再使用
+          type: invalid_request_error
+          param: null
+          code: api_key_not_started
     ImageGenerationDisabled:
       summary: No Image Generation Model is checked
       value:
@@ -1531,8 +2045,8 @@ components:
 
     MalformedRequestError:
       description: |
-        A body that failed the router's shape checks on chat or Image Generation
-        (ADR-0098). HTTP 400. Only the first failing field is reported, and the
+        A body that failed the router's shape checks on chat, Image Generation,
+        or Speech (ADR-0098). HTTP 400. Only the first failing field is reported, and the
         caller's input is never echoed. The message has no Pydantic
         `Value error, ` prefix.
       allOf:
@@ -1631,6 +2145,110 @@ components:
         usage:
           type: object
           additionalProperties: true
+
+    SpeechRequest:
+      type: object
+      description: |
+        `response_format`, `speed`, and `instructions` are optional. Fields not
+        listed here are forwarded as sent. Whether the upstream accepts a field or
+        its value is up to the provider.
+      additionalProperties: true
+      required: [model, input, voice]
+      properties:
+        model:
+          type: string
+          description: Speech Model ID (`provider@upstream_model`) or `vcr-auto`.
+          examples:
+            - openrouter@google/gemini-3.8-flash-tts
+            - vcr-auto
+        input:
+          type: string
+          minLength: 1
+          description: The text to speak. Must contain at least one non-whitespace character.
+        voice:
+          type: string
+          description: |
+            Voice name of the upstream model, as a string. The names differ
+            between models, and the router does not translate them.
+          examples:
+            - Kore
+        response_format:
+          type: [string, "null"]
+          description: |
+            Sound format, such as `wav`, `mp3`, or `pcm`. The accepted formats and
+            the default differ between models, and the router does not convert them.
+            The router also uses this value for the `Content-Type` of the reply.
+          examples:
+            - wav
+        speed:
+          type: [number, "null"]
+        instructions:
+          type: [string, "null"]
+          description: How the voice must sound, for a model that supports it.
+
+    SpeechAudio:
+      type: string
+      format: binary
+      description: |
+        The sound bytes as the upstream sent them. After an upstream failure, the
+        text `data: {"error": {...}}` is in the body.
+
+    TranscriptionRequest:
+      type: object
+      description: |
+        Form fields. Text fields not listed here are forwarded as sent, but a field
+        that is sent more than one time keeps only its last value. A file part with
+        a name other than `file` is dropped.
+      additionalProperties: true
+      required: [model, file]
+      properties:
+        model:
+          type: string
+          description: Speech Transcription Model ID (`provider@upstream_model`) or `vcr-auto`.
+          examples:
+            - openai@gpt-transcribe
+            - vcr-auto
+        file:
+          type: string
+          format: binary
+          description: |
+            The complete recording, as a file part with a file name. The router
+            forwards the name and the content type. A part without a content type is
+            sent as `application/octet-stream`.
+        stream:
+          type: string
+          description: |
+            `true`, `1`, or `yes` (upper or lower case) returns `text/event-stream`.
+            Any other value, or no `stream`, returns JSON.
+          examples:
+            - "true"
+        response_format:
+          type: string
+          description: |
+            Forwarded as sent. The accepted values differ between models. Without
+            `stream`, use a JSON format: a reply that is not a JSON object, such as
+            plain text, is returned as `{"data": ...}` and has no `text`.
+
+    TranscriptionResponse:
+      type: object
+      description: |
+        Upstream transcription body, returned as the provider sent it. The transcript
+        is in `text`. A body that is not a JSON object is in `data`.
+      additionalProperties: true
+      properties:
+        text:
+          type: string
+          description: The transcript.
+        data:
+          description: Only when the upstream body is not a JSON object.
+
+    UnreadableFormError:
+      type: object
+      description: A multipart body that cannot be read. This is not the OpenAI error shape.
+      required: [detail]
+      properties:
+        detail:
+          type: string
 
     DecisionRequest:
       type: object
