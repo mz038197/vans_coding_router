@@ -41,7 +41,9 @@ info:
     `message` as one short Traditional Chinese sentence. Only the first failing
     field is reported. The body never repeats the caller's input. Responses and
     Decision read the body by hand: a body that is not a JSON object is 400 with
-    `code: invalid_json_body` and `param: null`. Portal paths keep their own errors.
+    `code: invalid_json_body` and `param: null`. Speech Transcription reads a form:
+    a form that cannot be read is 400 with `{"detail": "..."}`, not the OpenAI error
+    shape. Portal paths keep their own errors.
 
 servers:
   - url: https://{host}
@@ -70,7 +72,7 @@ tags:
       Model Template. `vcr-auto` walks the speech shelf.
   - name: Speech Transcription
     description: |
-      Speech to text over a complete recording. A Classroom API Key may call this
+      This file covers File Transcription only: text from a complete recording. A Classroom API Key may call this
       when the sitting has at least one Speech Transcription Model checked. A
       Personal API Key uses its holder's Router Model Template. `vcr-auto` walks
       the speech-transcription shelf.
@@ -699,7 +701,9 @@ paths:
         Speech Model, and `vcr-auto` is refused; Automatic Models (自動) names only
         `vcr-auto`; when no choice is stored, either is accepted. A Personal API
         Key may name `vcr-auto` or a Speech Model on its holder's template.
-        `vcr-auto` walks the speech shelf from the top.
+        `vcr-auto` walks the speech shelf from the top. It moves to the next model
+        only when the current one has no free or usable upstream key. A refusal,
+        such as an unknown voice, ends the call.
 
         Voice names and sound formats differ between models. The router does not
         translate `voice` or `response_format`, and does not convert the sound.
@@ -714,7 +718,8 @@ paths:
         upstream then fails, the body holds the text `data: {"error": {...}}`
         in the OpenAI error shape, with `type: server_error` and `code: null`. This
         text can be the whole body, or can follow a part of the sound. Check the
-        body before you play it: for example, a WAV file starts with `RIFF`.
+        start of the body before you play it: for example, a WAV file starts with
+        `RIFF`. This check does not find an error text that follows a part of the sound.
       requestBody:
         required: true
         content:
@@ -897,7 +902,9 @@ paths:
         Models (自動) names only `vcr-auto`; when no choice is stored, either is
         accepted. A Personal API Key may name `vcr-auto` or a Speech Transcription
         Model on its holder's template. `vcr-auto` walks the speech-transcription
-        shelf from the top.
+        shelf from the top. It moves to the next model only when the current one
+        has no free or usable upstream key. A refusal, such as an unknown recording
+        format, ends the call.
 
         The accepted recording formats differ between models. The router does not
         check or convert the recording, and does not translate `response_format`.
