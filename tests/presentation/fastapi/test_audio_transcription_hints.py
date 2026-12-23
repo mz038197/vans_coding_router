@@ -169,6 +169,25 @@ def test_openrouter_language_loses_its_region_too(classroom: _Classroom):
     assert classroom.openrouter.values("language") == ["zh"]
 
 
+def test_openrouter_gets_only_the_last_value_of_a_repeated_language(classroom: _Classroom):
+    response = classroom.transcribe(OPENROUTER, language=["en", "zh-tw"])
+
+    assert response.status_code == 200
+    assert classroom.openrouter.parts() == [
+        ("model", "vendor/scribe"),
+        ("language", "zh"),
+        ("file", "RIFFaudio"),
+    ]
+    assert UNUSED_HEADER not in response.headers
+
+
+def test_openai_gets_every_value_of_a_repeated_language(classroom: _Classroom):
+    response = classroom.transcribe(OPENAI, language=["zh-tw", "en"])
+
+    assert response.status_code == 200
+    assert classroom.openai.values("language") == ["zh-tw", "en"]
+
+
 @pytest.mark.parametrize("name", ["languages", "languages[]"])
 def test_openrouter_gets_no_language_when_the_request_has_several(classroom: _Classroom, name: str):
     response = classroom.transcribe(OPENROUTER, **{name: ["zh", "en"]})

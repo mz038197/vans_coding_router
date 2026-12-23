@@ -1030,6 +1030,7 @@ paths:
         - One `languages` value becomes `language`.
         - With more than one `languages` value, no language is sent, and the model finds
           the language itself. `X-VCR-Unused-Parameters` then names `languages`.
+        - With a repeated `language`, only the last value is sent.
         - A language code loses its region: `zh-tw` becomes `zh`. This is also true for
           `language`. The router does not convert between Traditional and Simplified
           Chinese.
@@ -2478,8 +2479,9 @@ components:
         language:
           type: string
           description: |
-            One language code. OpenRouter receives it without its region. Do not send it
-            together with `languages`: for an OpenRouter model that is a 400.
+            One language code. OpenRouter receives it without its region. If the field is
+            repeated, OpenRouter receives only the last value. Do not send it together
+            with `languages`: for an OpenRouter model that is a 400.
           examples:
             - zh
 

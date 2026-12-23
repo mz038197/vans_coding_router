@@ -143,8 +143,9 @@ def adjust_transcription_request(
         unused.append("languages")
     elif languages:
         request["language"] = languages[0]
-    if isinstance(request.get("language"), str):
-        request["language"] = _without_region(request["language"])
+    if "language" in request:
+        # The last value of a repeated `language` counts.
+        request["language"] = _without_region(_values(request["language"])[-1])
 
     return AdjustedAudioRequest(request, tuple(unused))
 
