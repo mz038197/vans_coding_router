@@ -434,6 +434,11 @@ class OpenAICompatibleGateway:
             async for chunk in stream:
                 yield chunk
 
+    async def audio_models(self, call: str) -> dict[str, Any]:
+        """OpenRouter's public list of what each model of this audio call supports."""
+        path = {"speech": "/audio/speech/models", "transcription": "/audio/transcriptions/models"}[call]
+        return self._json_or_error(await self._request("GET", path, use_pool=False))
+
     async def audio_transcriptions_create(
         self,
         fields: dict[str, Any],

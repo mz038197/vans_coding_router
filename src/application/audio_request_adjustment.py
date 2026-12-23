@@ -5,9 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from src.application.audio_capability_list import AudioCapabilityList, ListedValues
 from src.domain.errors import AudioParameterRefusedError
 
 _OPENROUTER_PROVIDER = "openrouter"
+# A request with no response_format gets the first of these that the model supports.
+_SPEECH_FORMATS = ("mp3", "wav", "pcm")
 
 
 @dataclass(frozen=True)
@@ -16,6 +19,24 @@ class AdjustedAudioRequest:
 
     request: dict[str, Any]
     unused_parameters: tuple[str, ...] = ()
+
+
+def adjust_speech_request(body: dict[str, Any], capabilities: AudioCapabilityList) -> AdjustedAudioRequest:
+    """Adjust the body of a Speech call, whose model is a full Model ID."""
+    if body.get("response_format") is not None:
+        return AdjustedAudioRequest(body)
+    default_format = _default_speech_format(str(body.get("model") or ""), capabilities)
+    return AdjustedAudioRequest({**body, "response_format": default_format})
+
+
+def _default_speech_format(model_id: str, capabilities: AudioCapabilityList) -> str:
+    support = capabilities.model("speech", model_id) or {}
+    formats = support.get("response_format")
+    if isinstance(formats, ListedValues):
+        for name in _SPEECH_FORMATS:
+            if name in formats.values:
+                return name
+    return _SPEECH_FORMATS[0]
 
 
 def adjust_transcription_request(fields: dict[str, Any], provider: str) -> AdjustedAudioRequest:

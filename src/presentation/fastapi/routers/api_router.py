@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import Any
 
 from contextlib import aclosing
@@ -8,6 +9,7 @@ from pydantic import ValidationError
 from starlette.datastructures import FormData
 
 from src.infrastructure.auth.client_api_key import normalize_api_key
+from src.application.audio_request_adjustment import AdjustedAudioRequest
 from src.application.dto.chat_dto import ChatCompletionInputDto
 from src.application.use_cases.api_use_case import ApiUseCase
 from src.application.use_cases.auth_use_case import AuthUseCase
@@ -426,13 +428,19 @@ def create_api_router(
         return "application/octet-stream"
 
     async def _audio_speech_stream_with_error_handling(
-        body: dict[str, Any], api_key, client_ip, auth_context, http_method: str, http_path: str
+        body: dict[str, Any],
+        api_key,
+        client_ip,
+        auth_context,
+        http_method: str,
+        http_path: str,
+        on_request: Callable[[AdjustedAudioRequest], None],
     ):
         """聲音開始前的失敗照原樣丟出，由 error handler 回真正的狀態碼；之後的失敗寫進內容。"""
         sound_started = False
         try:
             async with aclosing(
-                api_use_case.audio_speech_stream(body, api_key, client_ip, auth_context)
+                api_use_case.audio_speech_stream(body, api_key, client_ip, auth_context, on_request)
             ) as stream:
                 async for chunk in stream:
                     sound_started = sound_started or bool(chunk)
@@ -464,11 +472,16 @@ def create_api_router(
 
         body = req.model_dump(exclude_none=True)
         api_use_case.validate_audio_speech_request(body, auth_context)
+
+        def describe_answer(adjusted: AdjustedAudioRequest) -> None:
+            """The response reads its headers after the first sound, so the model that answers sets them last."""
+            response.headers["content-type"] = _audio_speech_media_type(adjusted.request["response_format"])
+
         generator = _audio_speech_stream_with_error_handling(
-            body, api_key, client_ip, auth_context, request.method, request.url.path
+            body, api_key, client_ip, auth_context, request.method, request.url.path, describe_answer
         )
-        media_type = _audio_speech_media_type(body.get("response_format"))
-        return FirstChunkStreamingResponse(generator, media_type=media_type)
+        response = FirstChunkStreamingResponse(generator)
+        return response
 
     async def _audio_transcriptions_stream_with_error_handling(
         fields: dict[str, Any],
