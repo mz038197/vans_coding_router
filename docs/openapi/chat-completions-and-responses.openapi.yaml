@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Vans Coding Router — Chat Completions, Responses, Image Generation, Speech, Speech Transcription, Decisions, and Web Fetch
-  version: "1.3.0"
+  version: "1.4.0"
   description: |
     OpenAI-compatible subset for third-party clients, plus Image Generation, Speech,
     Speech Transcription, and Decision.
@@ -43,7 +43,9 @@ info:
     Decision read the body by hand: a body that is not a JSON object is 400 with
     `code: invalid_json_body` and `param: null`. Speech Transcription reads a form:
     a form that cannot be read is 400 with `{"detail": "..."}`, not the OpenAI error
-    shape. Portal paths keep their own errors.
+    shape. A Speech or File Transcription parameter that the router refuses (see those
+    paths) is 400 in the OpenAI error shape, also with `code: invalid_request_body`.
+    Portal paths keep their own errors.
 
 servers:
   - url: https://{host}
@@ -693,7 +695,8 @@ paths:
         One Speech call. The router checks the body and `model`, then forwards the
         body to the provider's `/audio/speech` endpoint with `model` rewritten to
         the upstream model name. Fields not listed in the schema are forwarded as
-        sent. A field that is `null` is dropped.
+        sent. A field that is `null` is dropped. The parameter names are the OpenAI
+        names for every provider.
 
         `model` is a Speech Model ID (`provider@upstream_model`) or `vcr-auto`.
         Which ids a Classroom API Key may name follows that sitting's Classroom
@@ -705,21 +708,47 @@ paths:
         only when the current one has no free or usable upstream key. A refusal,
         such as an unknown voice, ends the call.
 
-        Voice names and sound formats differ between models. The router does not
-        translate `voice` or `response_format`, and does not convert the sound.
-        This is also true for `vcr-auto`: each model on the walk receives the same
-        values. Send values that fit the models the teacher checked.
+        **Sound format.** Without `response_format`, the router sends the first format
+        that the model supports, in this order: `mp3`, `wav`, `pcm`. In every other case,
+        such as an OpenAI model or a model with unknown formats, it sends `mp3`. The
+        `Content-Type` of the reply follows the format that the router sent. The router
+        does not convert the sound: a model that supports only `pcm` returns `audio/pcm`.
+
+        **Parameters that the model cannot use.** For an OpenRouter model, the router
+        reads what the model supports from the public OpenRouter list
+        `https://openrouter.ai/api/v1/audio/speech/models`:
+
+        - `speed` and `instructions` only tune the sound. The router removes one that the
+          model does not support, or a `speed` outside the range of the model. The call
+          still succeeds, and the response header `X-VCR-Unused-Parameters` names the
+          removed parameters. It does not name a `speed` of 1, the normal speed.
+        - A `response_format` in the request that the model does not support is a 400
+          with `param: response_format`, before any upstream call.
+
+        For an OpenAI model, a model that is not in the list, or a list that the router
+        could not read, the router removes and refuses none of these. The provider then
+        decides.
+
+        **`vcr-auto`** applies these rules to each model on the walk. Before the walk, it
+        leaves out each model that does not support the `response_format` in the request.
+        The other models keep their order. When no model is left, the call is the same
+        400. A missing `response_format`, `speed`, and `instructions` leave out no model.
+        The `Content-Type` and `X-VCR-Unused-Parameters` are about the model that answered.
+
+        Voice names differ between models, and the router does not translate `voice`.
+        With `vcr-auto`, each model on the walk receives the same `voice`. Send a voice
+        that fits the models the teacher checked.
 
         The reply is the sound itself, sent as it arrives from the upstream. There
         is no JSON envelope and it does not name the model.
 
-        **HTTP 200 does not prove that the body is sound.** The router sends the
-        200 and the `Content-Type` before it knows the upstream result. When the
-        upstream then fails, the body holds the text `data: {"error": {...}}`
-        in the OpenAI error shape, with `type: server_error` and `code: null`. This
-        text can be the whole body, or can follow a part of the sound. Check the
-        start of the body before you play it: for example, a WAV file starts with
-        `RIFF`. This check does not find an error text that follows a part of the sound.
+        **Failures.** The router waits for the first bytes of sound before it sends HTTP
+        200. A failure before that has an HTTP error status and an OpenAI error object
+        as `application/json`. A failure after the sound started cannot change the
+        status: the reply stays HTTP 200 with the same `Content-Type`, and the text
+        `data: {"error": {...}}` follows the sound that was already sent. That error has
+        `type: server_error` and `code: null`. When the upstream answers 200 and sends no
+        bytes, the reply is HTTP 200 with an empty body.
       requestBody:
         required: true
         content:
@@ -742,28 +771,36 @@ paths:
                   voice: Kore
                   response_format: wav
                   instructions: 用開心的語氣說
+              unusedSpeed:
+                summary: |
+                  No format, and a speed that this model does not support. The reply is
+                  `audio/wav` with `X-VCR-Unused-Parameters: speed`
+                value:
+                  model: openrouter@google/gemini-3.8-flash-tts
+                  input: 歡迎來到我們的景點
+                  voice: Kore
+                  speed: 1.5
       responses:
         "200":
           description: |
-            The sound, or an upstream failure as text (see the description above).
-            `Content-Type` follows the `response_format` of the request, not the
-            bytes: `wav` is `audio/wav`, `mp3` is `audio/mpeg`, `pcm` is
+            The sound. When the upstream fails after the sound started, an error text
+            follows the sound (see the description above).
+            `Content-Type` follows the format that the router sent to the provider, not
+            the bytes: `wav` is `audio/wav`, `mp3` is `audio/mpeg`, `pcm` is
             `audio/pcm`, `opus` is `audio/opus`, `aac` is `audio/aac`, and `flac` is
-            `audio/flac`. Any other value, or no `response_format`, is
-            `application/octet-stream`. A failure keeps that same `Content-Type`.
+            `audio/flac`. Any other `response_format` is `application/octet-stream`.
+          headers:
+            X-VCR-Unused-Parameters:
+              $ref: "#/components/headers/UnusedParameters"
           content:
             audio/wav:
               schema:
                 $ref: "#/components/schemas/SpeechAudio"
               examples:
-                upstreamFailure:
-                  summary: The upstream refused the voice, still under HTTP 200
+                failureAfterSound:
+                  summary: A failure after the sound started, still under HTTP 200
                   value: |
-                    data: {"error": {"message": "voice is not supported", "type": "server_error", "param": null, "code": null}}
-                providerNotSupported:
-                  summary: The provider has no speech endpoint, still under HTTP 200
-                  value: |
-                    data: {"error": {"message": "此 provider 不支援 /v1/audio/speech", "type": "server_error", "param": null, "code": null}}
+                    (the sound bytes sent before the failure)data: {"error": {"message": "Internal server error", "type": "server_error", "param": null, "code": null}}
             audio/mpeg:
               schema:
                 $ref: "#/components/schemas/SpeechAudio"
@@ -784,9 +821,11 @@ paths:
                 $ref: "#/components/schemas/SpeechAudio"
         "400":
           description: |
-            A malformed body (see `MalformedRequestError`), or an invalid Model ID.
-            There is no 422 on this path. An upstream refusal is not here: it is
-            in the body of the 200.
+            A malformed body (see `MalformedRequestError`), an invalid Model ID, a
+            `response_format` that the model does not support, a provider that has no
+            speech endpoint, or an upstream refusal of the request, such as an unknown
+            voice. An upstream refusal keeps the provider message. The router's own
+            shape checks never return 422.
 
             A Classroom API Key, or a Personal API Key with a holder, normally
             gets 403 `model_not_allowed` for a bad Model ID, because the shelf is
@@ -808,8 +847,40 @@ paths:
                   $ref: "#/components/examples/MalformedNotJson"
                 invalidModel:
                   $ref: "#/components/examples/InvalidModelId"
+                formatNotSupported:
+                  $ref: "#/components/examples/AudioFormatNotSupported"
+                notSupported:
+                  summary: The provider has no speech endpoint
+                  value:
+                    error:
+                      message: 此 provider 不支援 /v1/audio/speech
+                      type: invalid_request_error
+                      param: null
+                      code: tts_not_supported
+                refusal:
+                  summary: The provider refused the voice
+                  value:
+                    error:
+                      message: Unknown voice nova
+                      type: invalid_request_error
+                      param: null
+                      code: null
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "402":
+          description: |
+            Upstream entitlement refusal (for example Extra Usage exhausted), before the
+            sound started. Message is the provider text.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenAIError"
+              example:
+                error:
+                  message: this model uses extra usage only and your extra usage balance is empty
+                  type: server_error
+                  param: null
+                  code: null
         "403":
           description: |
             Speech is off for this key, the Model ID is not one this key may name,
@@ -837,6 +908,44 @@ paths:
                       code: model_not_allowed
                 notStarted:
                   $ref: "#/components/examples/ApiKeyNotStarted"
+        "502":
+          description: |
+            Upstream provider error before the sound started. Upstream HTTP 401/403 are
+            also returned as 502, with `code: upstream_authentication_error`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenAIError"
+              example:
+                error:
+                  message: Upstream provider authentication failed. Contact your teacher or administrator.
+                  type: server_error
+                  param: null
+                  code: upstream_authentication_error
+        "503":
+          description: |
+            Upstream busy (`code: upstream_busy`), or the provider cannot be reached
+            (`code: null`), before the sound started.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenAIError"
+              example:
+                error:
+                  message: The model provider is busy. Please wait a moment and try again.
+                  type: server_error
+                  param: null
+                  code: upstream_busy
+        default:
+          description: |
+            Any other upstream error before the sound started keeps its HTTP status and
+            the provider message. An upstream 413, 415, or 422 has type
+            `invalid_request_error`; the others, such as 429, have type `server_error`.
+            An unexpected failure in the router is 500 with type `server_error`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenAIError"
 
   /v1/audio/speech/models:
     get:
@@ -893,7 +1002,8 @@ paths:
         `multipart/form-data`. The router checks `file` and `model`, then forwards
         the form to the provider's `/audio/transcriptions` endpoint with `model`
         rewritten to the upstream model name. The file name, the file content
-        type, and the text fields not listed in the schema are forwarded as sent.
+        type, and the text fields not listed in the schema are forwarded as sent. The
+        parameter names are the OpenAI names for every provider.
 
         `model` is a Speech Transcription Model ID (`provider@upstream_model`) or
         `vcr-auto`. Which ids a Classroom API Key may name follows that sitting's
@@ -907,12 +1017,53 @@ paths:
         format, ends the call.
 
         The accepted recording formats differ between models. The router does not
-        check or convert the recording, and does not translate `response_format`.
-        This is also true for `vcr-auto`: each model on the walk receives the same
-        file and fields.
+        check or convert the recording. With `vcr-auto`, each model on the walk receives
+        the same file.
+
+        **Word and language hints.** To send more than one word or language, repeat the
+        field: one `keywords` field for each word, and one `languages` field for each
+        language. Every value of a repeated field is forwarded, except as follows. For an
+        OpenAI model, the hints are forwarded as sent. For an OpenRouter model, the
+        router changes them:
+
+        - Each `keywords` value becomes one `keyterms[]` field.
+        - One `languages` value becomes `language`.
+        - With more than one `languages` value, no language is sent, and the model finds
+          the language itself. `X-VCR-Unused-Parameters` then names `languages`.
+        - A language code loses its region: `zh-tw` becomes `zh`. This is also true for
+          `language`. The router does not convert between Traditional and Simplified
+          Chinese.
+        - `keywords[]` and `languages[]` are read as `keywords` and `languages`.
+        - A request with both `language` and `languages` is a 400 with `param: languages`.
+
+        **Parameters that the model cannot use.** For an OpenRouter model, the router
+        reads what the model supports from the public OpenRouter list
+        `https://openrouter.ai/api/v1/audio/transcriptions/models`:
+
+        - `keywords` are removed when the model does not support `keyterms`. The call
+          still succeeds, and the response header `X-VCR-Unused-Parameters` names
+          `keywords`.
+        - A `response_format` that the model does not support is a 400 with
+          `param: response_format`, before any upstream call.
+
+        For an OpenAI model, a model that is not in the list, or a list that the router
+        could not read, the router removes no `keywords` and refuses no
+        `response_format`. The provider then decides.
+
+        `stream` does not work with an OpenRouter model, also when the model is not in
+        the list. The call is a 400 with `param: stream`, before any upstream call.
+
+        **`vcr-auto`** applies these rules to each model on the walk. Before the walk, it
+        leaves out each model that does not support the `response_format` in the request.
+        With `stream`, it leaves out every OpenRouter model. The other models keep their
+        order. When no model is left, the call is a 400 about the parameter that the
+        first model cannot use. `keywords` and `languages` leave out no model. A request
+        with both `language` and `languages` is a 400 when the shelf has an OpenRouter
+        model, also when an OpenAI model is first. `X-VCR-Unused-Parameters` is about the
+        model that answered.
 
         Without `stream`, the reply is the upstream JSON body, and an upstream
-        failure has an HTTP error status. With `stream`, the reply is
+        failure has an HTTP error status. With `stream` and an OpenAI model, the reply is
         `text/event-stream`, passed through from the upstream as it arrives. A
         failure of the upstream is then one SSE event `data: {"error": {...}}` in
         the OpenAI error shape with `type: server_error` and `code: null`, still
@@ -929,8 +1080,17 @@ paths:
                 value:
                   model: openai@gpt-transcribe
                   file: "(the bytes of speech.wav)"
+              hints:
+                summary: |
+                  Several words and one language. OpenRouter receives three `keyterms[]`
+                  fields and `language=zh`
+                value:
+                  model: openrouter@elevenlabs/scribe-v3
+                  file: "(the bytes of speech.wav)"
+                  keywords: [海盜店長, 點心店, 金幣]
+                  languages: [zh-tw]
               auto:
-                summary: Walk the speech-transcription shelf, streaming
+                summary: Walk the speech-transcription shelf, streaming. OpenRouter models are left out
                 value:
                   model: vcr-auto
                   file: "(the bytes of speech.wav)"
@@ -938,6 +1098,9 @@ paths:
       responses:
         "200":
           description: Upstream transcription body, or the upstream SSE stream.
+          headers:
+            X-VCR-Unused-Parameters:
+              $ref: "#/components/headers/UnusedParameters"
           content:
             application/json:
               schema:
@@ -965,9 +1128,13 @@ paths:
                     data: {"error": {"message": "upstream failed", "type": "server_error", "param": null, "code": null}}
         "400":
           description: |
-            No `file` part, an invalid Model ID, a provider that has no
-            transcription endpoint, or an upstream refusal of the request. A
-            provider refusal keeps the provider message.
+            No `file` part, an invalid Model ID, a parameter that the router refuses, a
+            provider that has no transcription endpoint, or an upstream refusal of the
+            request. A provider refusal keeps the provider message.
+
+            The router refuses a parameter before the reply starts, so this is a 400 also
+            with `stream`. `param` names the parameter: `response_format`, `stream`, or
+            `languages`.
 
             `file` must be a file part with a file name. A text field named `file`,
             or a JSON body, is also `Missing file`. A multipart body that cannot be
@@ -994,6 +1161,24 @@ paths:
                       code: invalid_request_error
                 invalidModel:
                   $ref: "#/components/examples/InvalidModelId"
+                formatNotSupported:
+                  $ref: "#/components/examples/AudioFormatNotSupported"
+                streamNotSupported:
+                  summary: "`stream` with an OpenRouter model"
+                  value:
+                    error:
+                      message: 模型不支援 stream，請拿掉 stream
+                      type: invalid_request_error
+                      param: stream
+                      code: invalid_request_body
+                languageAndLanguages:
+                  summary: Both `language` and `languages` with an OpenRouter model
+                  value:
+                    error:
+                      message: language 和 languages 只能擇一使用
+                      type: invalid_request_error
+                      param: languages
+                      code: invalid_request_body
                 notSupported:
                   summary: The provider has no transcription endpoint (without `stream`)
                   value:
@@ -1527,7 +1712,35 @@ components:
             notStarted:
               $ref: "#/components/examples/ApiKeyNotStarted"
 
+  headers:
+    UnusedParameters:
+      description: |
+        The parameters of the request that the router did not send to the model that
+        answered, because the model cannot use them. The names are the OpenAI names,
+        separated by a comma and a space. The body does not change. The header is absent
+        when there is no parameter to name, and on every reply that is not HTTP 200.
+
+        Speech can name `speed` and `instructions`. File Transcription can name
+        `keywords` and `languages`, and never has this header with `stream`.
+      schema:
+        type: string
+      examples:
+        speech:
+          summary: Speech
+          value: speed, instructions
+        transcription:
+          summary: File Transcription
+          value: keywords, languages
+
   examples:
+    AudioFormatNotSupported:
+      summary: The model does not support the `response_format` in the request
+      value:
+        error:
+          message: 模型不支援指定的 response_format，請換一種格式
+          type: invalid_request_error
+          param: response_format
+          code: invalid_request_body
     MalformedEmptyMessage:
       summary: A user message with empty content
       value:
@@ -2156,9 +2369,10 @@ components:
     SpeechRequest:
       type: object
       description: |
-        `response_format`, `speed`, and `instructions` are optional. Fields not
-        listed here are forwarded as sent. Whether the upstream accepts a field or
-        its value is up to the provider.
+        `response_format`, `speed`, and `instructions` are optional. The router can
+        remove or refuse one that the model cannot use (see `/v1/audio/speech`). Fields
+        not listed here are forwarded as sent. Whether the upstream accepts such a field
+        or its value is up to the provider.
       additionalProperties: true
       required: [model, input, voice]
       properties:
@@ -2182,30 +2396,34 @@ components:
         response_format:
           type: [string, "null"]
           description: |
-            Sound format, such as `wav`, `mp3`, or `pcm`. The accepted formats and
-            the default differ between models, and the router does not convert them.
-            The router also uses this value for the `Content-Type` of the reply.
+            Sound format, such as `mp3`, `wav`, or `pcm`. The accepted formats differ
+            between models. A format that the model does not support is a 400. Without
+            this field, the router sends the first of `mp3`, `wav`, and `pcm` that the
+            model supports. The `Content-Type` of the reply follows the format sent.
           examples:
             - wav
         speed:
           type: [number, "null"]
+          description: |
+            Speed of the voice; 1 is the normal speed. Removed when the model does not
+            support it or the value is outside the range of the model.
         instructions:
           type: [string, "null"]
-          description: How the voice must sound, for a model that supports it.
+          description: How the voice must sound. Removed when the model does not support it.
 
     SpeechAudio:
       type: string
       format: binary
       description: |
-        The sound bytes as the upstream sent them. After an upstream failure, the
-        text `data: {"error": {...}}` is in the body.
+        The sound bytes as the upstream sent them. When the upstream fails after the
+        sound started, the text `data: {"error": {...}}` follows the sound.
 
     TranscriptionRequest:
       type: object
       description: |
-        Form fields. Text fields not listed here are forwarded as sent, but a field
-        that is sent more than one time keeps only its last value. A file part with
-        a name other than `file` is dropped.
+        Form fields. Text fields not listed here are forwarded as sent. A field that is
+        sent more than one time keeps all its values, except `model` and `stream`, which
+        keep only the last value. A file part with a name other than `file` is dropped.
       additionalProperties: true
       required: [model, file]
       properties:
@@ -2226,15 +2444,44 @@ components:
           type: string
           description: |
             `true`, `1`, or `yes` (upper or lower case) returns `text/event-stream`.
-            Any other value, or no `stream`, returns JSON.
+            Any other value, or no `stream`, returns JSON. An OpenRouter model cannot
+            stream: the call is a 400.
           examples:
             - "true"
         response_format:
           type: string
           description: |
-            Forwarded as sent. The accepted values differ between models. Without
+            Forwarded as sent. The accepted values differ between models. A value that
+            an OpenRouter model does not support is a 400. Without
             `stream`, use a JSON format: a reply that is not a JSON object, such as
             plain text, is returned as `{"data": ...}` and has no `text`.
+        keywords:
+          type: array
+          items:
+            type: string
+          description: |
+            Words that the recording can contain, such as names. Repeat the field, one
+            word in each. OpenRouter receives them as `keyterms[]`. They are removed when
+            an OpenRouter model does not support them.
+          examples:
+            - [海盜店長, 點心店, 金幣]
+        languages:
+          type: array
+          items:
+            type: string
+          description: |
+            Languages of the recording. Repeat the field, one language code in each.
+            OpenRouter receives one value as `language`, without its region. With more
+            than one value, OpenRouter receives no language.
+          examples:
+            - [zh, en]
+        language:
+          type: string
+          description: |
+            One language code. OpenRouter receives it without its region. Do not send it
+            together with `languages`: for an OpenRouter model that is a 400.
+          examples:
+            - zh
 
     TranscriptionResponse:
       type: object
