@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import Any
 
 from contextlib import aclosing
@@ -5,8 +6,10 @@ from contextlib import aclosing
 from fastapi import APIRouter, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
+from starlette.datastructures import FormData
 
 from src.infrastructure.auth.client_api_key import normalize_api_key
+from src.application.audio_request_adjustment import AdjustedAudioRequest, asks_for_stream
 from src.application.dto.chat_dto import ChatCompletionInputDto
 from src.application.use_cases.api_use_case import ApiUseCase
 from src.application.use_cases.auth_use_case import AuthUseCase
@@ -42,7 +45,7 @@ from src.presentation.fastapi.schemas.api import (
     WebFetchRequestSchema,
     WebSearchRequestSchema,
 )
-from src.presentation.fastapi.streaming import AclosingStreamingResponse
+from src.presentation.fastapi.streaming import AclosingStreamingResponse, FirstChunkStreamingResponse
 
 
 def _client_ip(request: Request | WebSocket) -> str | None:
@@ -97,6 +100,33 @@ async def _json_object_body(request: Request) -> dict[str, Any]:
     if not isinstance(body, dict):
         raise InvalidJsonBodyError()
     return body
+
+
+_UNUSED_PARAMETERS_HEADER = "X-VCR-Unused-Parameters"
+
+
+def _unused_parameters_header(names: tuple[str, ...]) -> dict[str, str]:
+    """The header that names the parameters the answering model did not get, or no header."""
+    return {_UNUSED_PARAMETERS_HEADER: ", ".join(names)} if names else {}
+
+
+# The router reads these fields itself, so each keeps one value: the last one.
+_SINGLE_VALUE_TRANSCRIPTION_FIELDS = frozenset({"model", "stream"})
+
+
+def _transcription_fields(form: FormData) -> dict[str, Any]:
+    """The text fields of the form. A repeated name keeps all its values, as a list."""
+    fields: dict[str, Any] = {}
+    for key, value in form.multi_items():
+        if key == "file" or not isinstance(value, str):
+            continue
+        if key not in fields or key in _SINGLE_VALUE_TRANSCRIPTION_FIELDS:
+            fields[key] = value
+        elif isinstance(fields[key], list):
+            fields[key].append(value)
+        else:
+            fields[key] = [fields[key], value]
+    return fields
 
 
 def _upstream_error_message(exc: UpstreamServiceError) -> str:
@@ -401,25 +431,37 @@ def create_api_router(
         return "application/octet-stream"
 
     async def _audio_speech_stream_with_error_handling(
-        body: dict[str, Any], api_key, client_ip, auth_context, http_method: str, http_path: str
+        body: dict[str, Any],
+        api_key,
+        client_ip,
+        auth_context,
+        http_method: str,
+        http_path: str,
+        on_request: Callable[[AdjustedAudioRequest], None],
     ):
+        """聲音開始前的失敗照原樣丟出，由 error handler 回真正的狀態碼；之後的失敗寫進內容。"""
+        sound_started = False
         try:
             async with aclosing(
-                api_use_case.audio_speech_stream(body, api_key, client_ip, auth_context)
+                api_use_case.audio_speech_stream(body, api_key, client_ip, auth_context, on_request)
             ) as stream:
                 async for chunk in stream:
+                    sound_started = sound_started or bool(chunk)
                     yield chunk
-        except UpstreamServiceError as e:
-            log_operational_failure(http_method, http_path, e)
-            yield openai_stream_error_bytes(_upstream_error_message(e), error_type="server_error")
-        except ServiceUnavailableError as e:
-            log_operational_failure(http_method, http_path, e)
-            yield openai_stream_error_bytes(e.message, error_type="server_error")
-        except AppError as e:
-            yield openai_stream_error_bytes(e.message, error_type="server_error")
         except Exception as e:
-            log_operational_failure(http_method, http_path, e)
-            yield openai_stream_error_bytes(UNEXPECTED_STUDENT_MESSAGE, error_type="server_error")
+            if not sound_started:
+                raise
+            if isinstance(e, UpstreamServiceError):
+                log_operational_failure(http_method, http_path, e)
+                message = _upstream_error_message(e)
+            elif isinstance(e, AppError):
+                if isinstance(e, ServiceUnavailableError):
+                    log_operational_failure(http_method, http_path, e)
+                message = e.message
+            else:
+                log_operational_failure(http_method, http_path, e)
+                message = UNEXPECTED_STUDENT_MESSAGE
+            yield openai_stream_error_bytes(message, error_type="server_error")
 
     @router.post("/v1/audio/speech")
     async def audio_speech_create(req: AudioSpeechRequestSchema, request: Request):
@@ -433,14 +475,23 @@ def create_api_router(
 
         body = req.model_dump(exclude_none=True)
         api_use_case.validate_audio_speech_request(body, auth_context)
+
+        def describe_answer(adjusted: AdjustedAudioRequest) -> None:
+            """The response reads its headers after the first sound, so the model that answers sets them last."""
+            response.headers["content-type"] = _audio_speech_media_type(adjusted.request["response_format"])
+            # A model that was tried earlier can have left its names here.
+            del response.headers[_UNUSED_PARAMETERS_HEADER]
+            response.headers.update(_unused_parameters_header(adjusted.unused_parameters))
+
         generator = _audio_speech_stream_with_error_handling(
-            body, api_key, client_ip, auth_context, request.method, request.url.path
+            body, api_key, client_ip, auth_context, request.method, request.url.path, describe_answer
         )
-        media_type = _audio_speech_media_type(body.get("response_format"))
-        return AclosingStreamingResponse(generator, media_type=media_type)
+        response = FirstChunkStreamingResponse(generator)
+        return response
 
     async def _audio_transcriptions_stream_with_error_handling(
         fields: dict[str, Any],
+        requests: dict[str, AdjustedAudioRequest],
         file: tuple[str, bytes, str | None],
         api_key,
         client_ip,
@@ -451,7 +502,7 @@ def create_api_router(
         try:
             async with aclosing(
                 api_use_case.audio_transcriptions_create_stream(
-                    fields, file, api_key, client_ip, auth_context
+                    fields, requests, file, api_key, client_ip, auth_context
                 )
             ) as stream:
                 async for chunk in stream:
@@ -491,27 +542,24 @@ def create_api_router(
         file_bytes = await upload.read()
         filename = getattr(upload, "filename", None) or "audio"
         content_type = getattr(upload, "content_type", None)
-        fields: dict[str, Any] = {}
-        for key, value in form.multi_items():
-            if key == "file":
-                continue
-            if hasattr(value, "read"):
-                continue
-            fields[key] = value
+        fields = _transcription_fields(form)
 
-        api_use_case.validate_audio_transcriptions_request(fields, auth_context)
+        requests = api_use_case.audio_transcription_requests(fields, auth_context)
         file = (str(filename), file_bytes, content_type)
-        stream_flag = str(fields.get("stream", "")).lower() in {"1", "true", "yes"}
-        if stream_flag:
+        if asks_for_stream(fields):
+            # Only OpenRouter leaves parameters unused, and it gets no stream, so there is no header to add.
             generator = _audio_transcriptions_stream_with_error_handling(
-                fields, file, api_key, client_ip, auth_context, request.method, request.url.path
+                fields, requests, file, api_key, client_ip, auth_context, request.method, request.url.path
             )
             return AclosingStreamingResponse(generator, media_type="text/event-stream")
 
-        data = await api_use_case.audio_transcriptions_create(
-            fields, file, api_key, client_ip, auth_context
+        reply = await api_use_case.audio_transcriptions_create(
+            fields, requests, file, api_key, client_ip, auth_context
         )
-        return JSONResponse(content=data)
+        return JSONResponse(
+            content=reply.content,
+            headers=_unused_parameters_header(reply.unused_parameters),
+        )
 
     @router.post("/v1/decisions")
     async def decisions_create(request: Request):

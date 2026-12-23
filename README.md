@@ -103,7 +103,7 @@ Supported endpoints:
 - `POST /v1/images` (OpenRouter image generation; model ID e.g. `openrouter@black-forest-labs/flux.2-pro`)
 - `GET /v1/images/models`
 - `POST /v1/audio/speech` (TTS; classroom keys must name a speech-shelf Model ID, e.g. `openai@gpt-4o-mini-tts`)
-- `POST /v1/audio/transcriptions` (file STT; classroom keys must name a speech-transcription-shelf Model ID, e.g. `openai@gpt-transcribe`; supports `stream=true`)
+- `POST /v1/audio/transcriptions` (file STT; classroom keys must name a speech-transcription-shelf Model ID, e.g. `openai@gpt-transcribe`; `stream=true` works only with an OpenAI model: an OpenRouter model returns 400, and `vcr-auto` leaves OpenRouter models out)
 - `WS /v1/realtime?model=openai@gpt-live-transcribe` (Realtime transcription proxy; same speech-transcription shelf as file transcription)
 - `GET /v1/live/models`
 - `POST /v1/live/sessions` (start a GPT-Live call over WebRTC; needs a live-shelf Model ID, e.g. `openai@gpt-live-1.2`, or `vcr-auto`; see [Live Calls](#live-calls))

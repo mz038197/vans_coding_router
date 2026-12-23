@@ -434,6 +434,11 @@ class OpenAICompatibleGateway:
             async for chunk in stream:
                 yield chunk
 
+    async def audio_models(self, call: str) -> dict[str, Any]:
+        """OpenRouter's public list of what each model of this audio call supports."""
+        path = {"speech": "/audio/speech/models", "transcription": "/audio/transcriptions/models"}[call]
+        return self._json_or_error(await self._request("GET", path, use_pool=False))
+
     async def audio_transcriptions_create(
         self,
         fields: dict[str, Any],
@@ -737,12 +742,15 @@ class OpenAICompatibleGateway:
 DEFAULT_OPENAI_CREDIT_EXHAUSTION_MESSAGE = default_credit_exhaustion_message("OpenAI")
 
 
-def _multipart_form_data(fields: dict[str, Any]) -> dict[str, str]:
-    data: dict[str, str] = {}
+def _multipart_form_data(fields: dict[str, Any]) -> dict[str, str | list[str]]:
+    """A list value becomes one form field for each item."""
+    data: dict[str, str | list[str]] = {}
     for key, value in fields.items():
         if value is None:
             continue
-        if isinstance(value, bool):
+        if isinstance(value, list):
+            data[key] = [str(item) for item in value]
+        elif isinstance(value, bool):
             data[key] = "true" if value else "false"
         else:
             data[key] = str(value)

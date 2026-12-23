@@ -24,6 +24,13 @@ from src.infrastructure.logging.message_preview import (
     truncate_log_text,
 )
 
+from src.application.audio_capability_list import AudioCapabilityList
+from src.application.audio_request_adjustment import (
+    AdjustedAudioRequest,
+    adjust_for_walk,
+    adjust_speech_request,
+    adjust_transcription_request,
+)
 from src.application.vcr_auto_selection_memory import VcrAutoSelectionMemory
 from src.application.vcr_auto_selector import SelectorAnswer, VcrAutoSelector
 from src.application.vcr_auto_walk import VcrAutoWalk, stamp_reply_model
@@ -87,6 +94,12 @@ WEB_FETCH_LOG_MODEL = "web-fetch"
 WEB_FETCH_MAX_PAGE_CHARS = 20_000
 
 
+@dataclass(frozen=True)
+class TranscriptionReply:
+    content: Any
+    unused_parameters: tuple[str, ...]
+
+
 class ApiUseCase:
     def __init__(
         self,
@@ -98,10 +111,13 @@ class ApiUseCase:
         web_fetch_backend: WebFetchPort | None = None,
         vcr_auto_selector: VcrAutoSelector | None = None,
         vcr_auto_selection_memory: VcrAutoSelectionMemory | None = None,
+        audio_capabilities: AudioCapabilityList | None = None,
     ):
         self.gateway = gateway
         self.vcr_auto_selector = vcr_auto_selector or VcrAutoSelector(gateway)
         self.vcr_auto_selection_memory = vcr_auto_selection_memory or VcrAutoSelectionMemory()
+        # With no list, every model has no entry.
+        self.audio_capabilities = audio_capabilities or AudioCapabilityList(None)
         self.api_key_repo = api_key_repo
         self.logger = logger
         self.web_search_backend = web_search_backend
@@ -475,15 +491,24 @@ class ApiUseCase:
         api_key: str | None,
         client_ip: str | None = None,
         auth_context: AuthContext | None = None,
+        on_request: Callable[[AdjustedAudioRequest], None] = lambda _adjusted: None,
     ) -> AsyncGenerator[bytes, None]:
+        """Stream the sound.
+
+        `on_request` gets the request for each model just before the router tries that model.
+        Its last call before the first sound is thus about the model that answers.
+        """
         if self._use_vcr_auto_walk(str(body.get("model") or ""), auth_context):
-            async for chunk in self._audio_speech_stream_vcr_auto(
-                body, api_key, client_ip, auth_context
-            ):
-                yield chunk
+            async with aclosing(
+                self._audio_speech_stream_vcr_auto(body, api_key, client_ip, auth_context, on_request)
+            ) as stream:
+                async for chunk in stream:
+                    yield chunk
             return
         byte_count = 0
-        async with aclosing(self.gateway.audio_speech_create_stream(body)) as stream:
+        adjusted = adjust_speech_request(body, self.audio_capabilities)
+        on_request(adjusted)
+        async with aclosing(self.gateway.audio_speech_create_stream(adjusted.request)) as stream:
             async for chunk in stream:
                 byte_count += len(chunk)
                 yield chunk
@@ -596,16 +621,19 @@ class ApiUseCase:
     async def audio_transcriptions_create(
         self,
         fields: dict[str, Any],
+        requests: dict[str, AdjustedAudioRequest],
         file: tuple[str, bytes, str | None],
         api_key: str | None,
         client_ip: str | None = None,
         auth_context: AuthContext | None = None,
-    ) -> dict[str, Any]:
+    ) -> TranscriptionReply:
+        """`requests` comes from audio_transcription_requests."""
         if self._use_vcr_auto_walk(str(fields.get("model") or ""), auth_context):
             return await self._transcriptions_vcr_auto(
-                fields, file, api_key, client_ip, auth_context
+                fields, requests, file, api_key, client_ip, auth_context
             )
-        response = await self.gateway.audio_transcriptions_create(fields, file)
+        [adjusted] = requests.values()
+        response = await self.gateway.audio_transcriptions_create(adjusted.request, file)
         self._log_transcription_request(
             fields,
             file[0],
@@ -615,25 +643,28 @@ class ApiUseCase:
             transcript_text=str(response.get("text") or "") if isinstance(response, dict) else "",
             api_endpoint=AUDIO_TRANSCRIPTIONS_PATH,
         )
-        return response
+        return TranscriptionReply(response, adjusted.unused_parameters)
 
     async def audio_transcriptions_create_stream(
         self,
         fields: dict[str, Any],
+        requests: dict[str, AdjustedAudioRequest],
         file: tuple[str, bytes, str | None],
         api_key: str | None,
         client_ip: str | None = None,
         auth_context: AuthContext | None = None,
     ) -> AsyncGenerator[bytes, None]:
+        """`requests` comes from audio_transcription_requests."""
         if self._use_vcr_auto_walk(str(fields.get("model") or ""), auth_context):
             async for chunk in self._transcriptions_stream_vcr_auto(
-                fields, file, api_key, client_ip, auth_context
+                fields, requests, file, api_key, client_ip, auth_context
             ):
                 yield chunk
             return
         chunks: list[bytes] = []
+        [adjusted] = requests.values()
         async with aclosing(
-            self.gateway.audio_transcriptions_create_stream(fields, file)
+            self.gateway.audio_transcriptions_create_stream(adjusted.request, file)
         ) as stream:
             async for chunk in stream:
                 chunks.append(chunk)
@@ -648,14 +679,29 @@ class ApiUseCase:
             api_endpoint=AUDIO_TRANSCRIPTIONS_PATH,
         )
 
-    def validate_audio_transcriptions_request(
+    def audio_transcription_requests(
         self,
         fields: dict[str, Any],
         auth_context: AuthContext | None = None,
-    ) -> None:
+    ) -> dict[str, AdjustedAudioRequest]:
+        """Check a File Transcription, and adjust it for each model that it may use, in walk order.
+
+        The caller sends exactly these requests. A refusal thus always comes before the reply starts:
+        it does not depend on which model is free, or on a later refresh of the Audio Capability List.
+        """
         self._assert_speech_transcription_allowed(auth_context, fields.get("model"))
-        if not self._use_vcr_auto_walk(str(fields.get("model") or ""), auth_context):
+        model_id = str(fields.get("model") or "")
+        if self._use_vcr_auto_walk(model_id, auth_context):
+            model_ids = self._shelf_model_ids(auth_context, SPEECH_TRANSCRIPTION_SHELF_KEY)
+        else:
             self._prepare_audio_transcriptions_fields(fields)
+            model_ids = [model_id]
+        return adjust_for_walk(
+            model_ids,
+            lambda candidate: adjust_transcription_request(
+                {**fields, "model": candidate}, candidate.partition("@")[0], self.audio_capabilities
+            ),
+        )
 
     def _assert_speech_transcription_allowed(
         self,
@@ -994,16 +1040,24 @@ class ApiUseCase:
         api_key: str | None,
         client_ip: str | None,
         auth_context: AuthContext | None,
+        on_request: Callable[[AdjustedAudioRequest], None],
     ) -> AsyncGenerator[bytes, None]:
         walker = VcrAutoWalk()
         byte_count = 0
 
         def open_stream(model_id: str) -> AsyncGenerator[bytes, None]:
-            return self.gateway.audio_speech_create_stream({**body, "model": model_id})
+            adjusted = requests[model_id]
+            on_request(adjusted)
+            return self.gateway.audio_speech_create_stream(adjusted.request)
 
-        async for chunk in walker.stream(self._shelf_model_ids(auth_context, SPEECH_SHELF_KEY), open_stream):
-            byte_count += len(chunk)
-            yield chunk
+        requests = adjust_for_walk(
+            self._shelf_model_ids(auth_context, SPEECH_SHELF_KEY),
+            lambda model_id: adjust_speech_request({**body, "model": model_id}, self.audio_capabilities),
+        )
+        async with aclosing(walker.stream(list(requests), open_stream)) as stream:
+            async for chunk in stream:
+                byte_count += len(chunk)
+                yield chunk
         if walker.model_id is None:
             return
         self._log_tts_request(
@@ -1018,21 +1072,22 @@ class ApiUseCase:
     async def _transcriptions_vcr_auto(
         self,
         fields: dict[str, Any],
+        requests: dict[str, AdjustedAudioRequest],
         file: tuple[str, bytes, str | None],
         api_key: str | None,
         client_ip: str | None,
         auth_context: AuthContext | None,
-    ) -> dict[str, Any]:
+    ) -> TranscriptionReply:
         walker = VcrAutoWalk()
 
-        async def call(model_id: str) -> dict[str, Any]:
-            return await self.gateway.audio_transcriptions_create({**fields, "model": model_id}, file)
+        async def call(model_id: str) -> TranscriptionReply:
+            adjusted = requests[model_id]
+            content = await self.gateway.audio_transcriptions_create(adjusted.request, file)
+            return TranscriptionReply(content, adjusted.unused_parameters)
 
-        hit = await walker.run(
-            self._shelf_model_ids(auth_context, SPEECH_TRANSCRIPTION_SHELF_KEY),
-            call,
-        )
-        response = hit.value if isinstance(hit.value, dict) else {}
+        hit = await walker.run(list(requests), call)
+        reply: TranscriptionReply = hit.value
+        response = reply.content if isinstance(reply.content, dict) else {}
         self._log_transcription_request(
             {**fields, "model": hit.model_id},
             file[0],
@@ -1042,11 +1097,12 @@ class ApiUseCase:
             transcript_text=str(response.get("text") or ""),
             api_endpoint=AUDIO_TRANSCRIPTIONS_PATH,
         )
-        return hit.value
+        return reply
 
     async def _transcriptions_stream_vcr_auto(
         self,
         fields: dict[str, Any],
+        requests: dict[str, AdjustedAudioRequest],
         file: tuple[str, bytes, str | None],
         api_key: str | None,
         client_ip: str | None,
@@ -1056,12 +1112,9 @@ class ApiUseCase:
         chunks: list[bytes] = []
 
         def open_stream(model_id: str) -> AsyncGenerator[bytes, None]:
-            return self.gateway.audio_transcriptions_create_stream({**fields, "model": model_id}, file)
+            return self.gateway.audio_transcriptions_create_stream(requests[model_id].request, file)
 
-        async for chunk in walker.stream(
-            self._shelf_model_ids(auth_context, SPEECH_TRANSCRIPTION_SHELF_KEY),
-            open_stream,
-        ):
+        async for chunk in walker.stream(list(requests), open_stream):
             chunks.append(chunk)
             yield chunk
         if walker.model_id is None:

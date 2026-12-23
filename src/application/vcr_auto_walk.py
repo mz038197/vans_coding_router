@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any, AsyncGenerator, Awaitable, Callable, NoReturn
 
@@ -53,9 +54,10 @@ class VcrAutoWalk:
             yielded = False
             token = wait_for_pool_slot.set(False)
             try:
-                async for chunk in open_stream(model_id):
-                    yielded = True
-                    yield self._rewrite(chunk)
+                async with aclosing(open_stream(model_id)) as chunks:
+                    async for chunk in chunks:
+                        yielded = True
+                        yield self._rewrite(chunk)
             except NoFreeConcurrencySlotError:
                 if yielded:
                     raise
@@ -79,8 +81,9 @@ class VcrAutoWalk:
         if _every_skip_was_full(skips, model_ids):
             token = wait_for_pool_slot.set(True)
             try:
-                async for chunk in open_stream(model_ids[0]):
-                    yield self._rewrite(chunk)
+                async with aclosing(open_stream(model_ids[0])) as chunks:
+                    async for chunk in chunks:
+                        yield self._rewrite(chunk)
             except UpstreamBusyError as exc:
                 raise _busy(exc, self.public_model) from exc
             else:
