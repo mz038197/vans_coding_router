@@ -392,6 +392,10 @@ class AudioParameterRefusedError(AppError):
         self.param = param
 
 
+class AudioModelCannotUseParameterError(AudioParameterRefusedError):
+    """This model cannot use `param`, and another model may. The vcr-auto walk leaves this model out."""
+
+
 class LiveError(AppError):
     """A refusal of a Live Call request. `error_type` is the OpenAI error type of the reply."""
 

@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable, Iterable
 
-from src.application.audio_capability_list import AudioCapabilityList, ListedValues
-from src.domain.errors import AudioParameterRefusedError
+from src.application.audio_capability_list import AudioCapabilityList, ListedValues, ModelSupport, ValueRange
+from src.domain.errors import AudioModelCannotUseParameterError, AudioParameterRefusedError
 
 _OPENROUTER_PROVIDER = "openrouter"
 # A request with no response_format gets the first of these that the model supports.
 _SPEECH_FORMATS = ("mp3", "wav", "pcm")
+# They only tune the sound, so a model that cannot use one still answers.
+_SPEECH_TUNING_PARAMETERS = ("speed", "instructions")
 
 
 @dataclass(frozen=True)
@@ -21,22 +23,77 @@ class AdjustedAudioRequest:
     unused_parameters: tuple[str, ...] = ()
 
 
+def adjust_for_walk(
+    model_ids: Iterable[str], adjust: Callable[[str], AdjustedAudioRequest]
+) -> dict[str, AdjustedAudioRequest]:
+    """The adjusted request for each model that the vcr-auto walk may try, in the same order.
+
+    A model that cannot use a parameter is left out. When that leaves no model, the refusal is
+    the one of the first model. Any other refusal is about the request, so it ends the call.
+    """
+    requests: dict[str, AdjustedAudioRequest] = {}
+    first_refusal: AudioModelCannotUseParameterError | None = None
+    for model_id in model_ids:
+        try:
+            requests[model_id] = adjust(model_id)
+        except AudioModelCannotUseParameterError as exc:
+            first_refusal = first_refusal or exc
+    if first_refusal is not None and not requests:
+        raise first_refusal
+    return requests
+
+
 def adjust_speech_request(body: dict[str, Any], capabilities: AudioCapabilityList) -> AdjustedAudioRequest:
-    """Adjust the body of a Speech call, whose model is a full Model ID."""
-    if body.get("response_format") is not None:
-        return AdjustedAudioRequest(body)
-    default_format = _default_speech_format(str(body.get("model") or ""), capabilities)
-    return AdjustedAudioRequest({**body, "response_format": default_format})
+    """Adjust the body of a Speech call, whose model is a full Model ID.
+
+    Raises AudioModelCannotUseParameterError when the model cannot give the named response_format.
+    """
+    support = capabilities.model("speech", str(body.get("model") or ""))
+    request = dict(body)
+    unused: list[str] = []
+
+    named_format = request.get("response_format")
+    if named_format is None:
+        request["response_format"] = _default_speech_format(support)
+    elif not _can_use(support, "response_format", named_format):
+        raise AudioModelCannotUseParameterError(
+            "模型不支援指定的 response_format，請換一種格式", param="response_format"
+        )
+
+    for name in _SPEECH_TUNING_PARAMETERS:
+        value = request.get(name)
+        if value is None or _can_use(support, name, value):
+            continue
+        del request[name]
+        # A speed of 1 is the normal speed, so its removal changes nothing.
+        if (name, value) != ("speed", 1):
+            unused.append(name)
+
+    return AdjustedAudioRequest(request, tuple(unused))
 
 
-def _default_speech_format(model_id: str, capabilities: AudioCapabilityList) -> str:
-    support = capabilities.model("speech", model_id) or {}
-    formats = support.get("response_format")
+def _default_speech_format(support: ModelSupport | None) -> str:
+    formats = (support or {}).get("response_format")
     if isinstance(formats, ListedValues):
         for name in _SPEECH_FORMATS:
             if name in formats.values:
                 return name
     return _SPEECH_FORMATS[0]
+
+
+def _can_use(support: ModelSupport | None, name: str, value: Any) -> bool:
+    """False only when the list has an entry for the model that leaves out the parameter or the value."""
+    if support is None:
+        return True
+    match support.get(name):
+        case None:
+            return False
+        case ListedValues(values) if isinstance(value, str):
+            return value in values
+        case ValueRange(minimum, maximum) if isinstance(value, (int, float)):
+            return minimum <= value <= maximum
+        case _:
+            return True
 
 
 def adjust_transcription_request(fields: dict[str, Any], provider: str) -> AdjustedAudioRequest:

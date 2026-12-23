@@ -102,9 +102,12 @@ async def _json_object_body(request: Request) -> dict[str, Any]:
     return body
 
 
+_UNUSED_PARAMETERS_HEADER = "X-VCR-Unused-Parameters"
+
+
 def _unused_parameters_header(names: tuple[str, ...]) -> dict[str, str]:
     """The header that names the parameters the answering model did not get, or no header."""
-    return {"X-VCR-Unused-Parameters": ", ".join(names)} if names else {}
+    return {_UNUSED_PARAMETERS_HEADER: ", ".join(names)} if names else {}
 
 
 # The router reads these fields itself, so each keeps one value: the last one.
@@ -476,6 +479,9 @@ def create_api_router(
         def describe_answer(adjusted: AdjustedAudioRequest) -> None:
             """The response reads its headers after the first sound, so the model that answers sets them last."""
             response.headers["content-type"] = _audio_speech_media_type(adjusted.request["response_format"])
+            # A model that was tried earlier can have left its names here.
+            del response.headers[_UNUSED_PARAMETERS_HEADER]
+            response.headers.update(_unused_parameters_header(adjusted.unused_parameters))
 
         generator = _audio_speech_stream_with_error_handling(
             body, api_key, client_ip, auth_context, request.method, request.url.path, describe_answer
