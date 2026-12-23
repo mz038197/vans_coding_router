@@ -737,12 +737,15 @@ class OpenAICompatibleGateway:
 DEFAULT_OPENAI_CREDIT_EXHAUSTION_MESSAGE = default_credit_exhaustion_message("OpenAI")
 
 
-def _multipart_form_data(fields: dict[str, Any]) -> dict[str, str]:
-    data: dict[str, str] = {}
+def _multipart_form_data(fields: dict[str, Any]) -> dict[str, str | list[str]]:
+    """A list value becomes one form field for each item."""
+    data: dict[str, str | list[str]] = {}
     for key, value in fields.items():
         if value is None:
             continue
-        if isinstance(value, bool):
+        if isinstance(value, list):
+            data[key] = [str(item) for item in value]
+        elif isinstance(value, bool):
             data[key] = "true" if value else "false"
         else:
             data[key] = str(value)

@@ -5,6 +5,7 @@ from contextlib import aclosing
 from fastapi import APIRouter, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
+from starlette.datastructures import FormData
 
 from src.infrastructure.auth.client_api_key import normalize_api_key
 from src.application.dto.chat_dto import ChatCompletionInputDto
@@ -97,6 +98,30 @@ async def _json_object_body(request: Request) -> dict[str, Any]:
     if not isinstance(body, dict):
         raise InvalidJsonBodyError()
     return body
+
+
+def _unused_parameters_header(names: tuple[str, ...]) -> dict[str, str]:
+    """The header that names the parameters the answering model did not get, or no header."""
+    return {"X-VCR-Unused-Parameters": ", ".join(names)} if names else {}
+
+
+# The router reads these fields itself, so each keeps one value: the last one.
+_SINGLE_VALUE_TRANSCRIPTION_FIELDS = frozenset({"model", "stream"})
+
+
+def _transcription_fields(form: FormData) -> dict[str, Any]:
+    """The text fields of the form. A repeated name keeps all its values, as a list."""
+    fields: dict[str, Any] = {}
+    for key, value in form.multi_items():
+        if key == "file" or not isinstance(value, str):
+            continue
+        if key not in fields or key in _SINGLE_VALUE_TRANSCRIPTION_FIELDS:
+            fields[key] = value
+        elif isinstance(fields[key], list):
+            fields[key].append(value)
+        else:
+            fields[key] = [fields[key], value]
+    return fields
 
 
 def _upstream_error_message(exc: UpstreamServiceError) -> str:
@@ -491,13 +516,7 @@ def create_api_router(
         file_bytes = await upload.read()
         filename = getattr(upload, "filename", None) or "audio"
         content_type = getattr(upload, "content_type", None)
-        fields: dict[str, Any] = {}
-        for key, value in form.multi_items():
-            if key == "file":
-                continue
-            if hasattr(value, "read"):
-                continue
-            fields[key] = value
+        fields = _transcription_fields(form)
 
         api_use_case.validate_audio_transcriptions_request(fields, auth_context)
         file = (str(filename), file_bytes, content_type)
@@ -508,10 +527,13 @@ def create_api_router(
             )
             return AclosingStreamingResponse(generator, media_type="text/event-stream")
 
-        data = await api_use_case.audio_transcriptions_create(
+        reply = await api_use_case.audio_transcriptions_create(
             fields, file, api_key, client_ip, auth_context
         )
-        return JSONResponse(content=data)
+        return JSONResponse(
+            content=reply.content,
+            headers=_unused_parameters_header(reply.unused_parameters),
+        )
 
     @router.post("/v1/decisions")
     async def decisions_create(request: Request):
