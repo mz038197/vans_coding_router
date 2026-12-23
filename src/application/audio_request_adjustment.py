@@ -56,9 +56,7 @@ def adjust_speech_request(body: dict[str, Any], capabilities: AudioCapabilityLis
     if named_format is None:
         request["response_format"] = _default_speech_format(support)
     elif not _can_use(support, "response_format", named_format):
-        raise AudioModelCannotUseParameterError(
-            "模型不支援指定的 response_format，請換一種格式", param="response_format"
-        )
+        raise _format_refusal()
 
     for name in _SPEECH_TUNING_PARAMETERS:
         value = request.get(name)
@@ -70,6 +68,12 @@ def adjust_speech_request(body: dict[str, Any], capabilities: AudioCapabilityLis
             unused.append(name)
 
     return AdjustedAudioRequest(request, tuple(unused))
+
+
+def _format_refusal() -> AudioModelCannotUseParameterError:
+    return AudioModelCannotUseParameterError(
+        "模型不支援指定的 response_format，請換一種格式", param="response_format"
+    )
 
 
 def _default_speech_format(support: ModelSupport | None) -> str:
@@ -96,24 +100,44 @@ def _can_use(support: ModelSupport | None, name: str, value: Any) -> bool:
             return True
 
 
-def adjust_transcription_request(fields: dict[str, Any], provider: str) -> AdjustedAudioRequest:
-    """Adjust the form fields of a File Transcription. A list value is a repeated field.
+def asks_for_stream(fields: dict[str, Any]) -> bool:
+    """Whether the form fields of a File Transcription ask for streamed output."""
+    return str(fields.get("stream", "")).lower() in {"1", "true", "yes"}
 
-    Raises AudioParameterRefusedError when the provider cannot take the request.
+
+def adjust_transcription_request(
+    fields: dict[str, Any], provider: str, capabilities: AudioCapabilityList
+) -> AdjustedAudioRequest:
+    """Adjust the form fields of a File Transcription, whose model is a full Model ID.
+
+    A list value is a repeated field.
+
+    Raises AudioParameterRefusedError when the provider cannot take the request, and
+    AudioModelCannotUseParameterError when the model cannot give the named response_format or a stream.
     """
     if provider != _OPENROUTER_PROVIDER:
         return AdjustedAudioRequest(fields)
 
+    support = capabilities.model("transcription", str(fields.get("model") or ""))
     request = dict(fields)
     unused: list[str] = []
 
-    words = _pop_values(request, "keywords")
-    if words:
-        request["keyterms[]"] = _pop_values(request, "keyterms") + words
-
+    # This refusal is first: it ends a vcr-auto call, also when the ones below would leave the model out.
     languages = _pop_values(request, "languages")
     if languages and "language" in request:
         raise AudioParameterRefusedError("language 和 languages 只能擇一使用", param="languages")
+    if not all(_can_use(support, "response_format", value) for value in _values(request.get("response_format", []))):
+        raise _format_refusal()
+    if asks_for_stream(request):
+        # OpenRouter documents no stream for this call, so this does not depend on the list.
+        raise AudioModelCannotUseParameterError("模型不支援 stream，請拿掉 stream", param="stream")
+
+    words = _pop_values(request, "keywords")
+    if words and not _can_use(support, "keyterms", words):
+        unused.append("keywords")
+    elif words:
+        request["keyterms[]"] = _pop_values(request, "keyterms") + words
+
     if len(languages) > 1:
         # OpenRouter takes one language. With none, the model finds the language itself.
         unused.append("languages")
@@ -129,9 +153,12 @@ def _pop_values(request: dict[str, Any], name: str) -> list[str]:
     """Remove `name` and `name[]` from the request and return all their values."""
     values: list[str] = []
     for key in (name, f"{name}[]"):
-        value = request.pop(key, [])
-        values.extend(value if isinstance(value, list) else [value])
+        values.extend(_values(request.pop(key, [])))
     return values
+
+
+def _values(field: Any) -> list[Any]:
+    return field if isinstance(field, list) else [field]
 
 
 def _without_region(language: str) -> str:

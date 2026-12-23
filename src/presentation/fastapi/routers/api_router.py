@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from starlette.datastructures import FormData
 
 from src.infrastructure.auth.client_api_key import normalize_api_key
-from src.application.audio_request_adjustment import AdjustedAudioRequest
+from src.application.audio_request_adjustment import AdjustedAudioRequest, asks_for_stream
 from src.application.dto.chat_dto import ChatCompletionInputDto
 from src.application.use_cases.api_use_case import ApiUseCase
 from src.application.use_cases.auth_use_case import AuthUseCase
@@ -491,6 +491,7 @@ def create_api_router(
 
     async def _audio_transcriptions_stream_with_error_handling(
         fields: dict[str, Any],
+        requests: dict[str, AdjustedAudioRequest],
         file: tuple[str, bytes, str | None],
         api_key,
         client_ip,
@@ -501,7 +502,7 @@ def create_api_router(
         try:
             async with aclosing(
                 api_use_case.audio_transcriptions_create_stream(
-                    fields, file, api_key, client_ip, auth_context
+                    fields, requests, file, api_key, client_ip, auth_context
                 )
             ) as stream:
                 async for chunk in stream:
@@ -543,17 +544,17 @@ def create_api_router(
         content_type = getattr(upload, "content_type", None)
         fields = _transcription_fields(form)
 
-        api_use_case.validate_audio_transcriptions_request(fields, auth_context)
+        requests = api_use_case.audio_transcription_requests(fields, auth_context)
         file = (str(filename), file_bytes, content_type)
-        stream_flag = str(fields.get("stream", "")).lower() in {"1", "true", "yes"}
-        if stream_flag:
+        if asks_for_stream(fields):
+            # Only OpenRouter leaves parameters unused, and it gets no stream, so there is no header to add.
             generator = _audio_transcriptions_stream_with_error_handling(
-                fields, file, api_key, client_ip, auth_context, request.method, request.url.path
+                fields, requests, file, api_key, client_ip, auth_context, request.method, request.url.path
             )
             return AclosingStreamingResponse(generator, media_type="text/event-stream")
 
         reply = await api_use_case.audio_transcriptions_create(
-            fields, file, api_key, client_ip, auth_context
+            fields, requests, file, api_key, client_ip, auth_context
         )
         return JSONResponse(
             content=reply.content,
