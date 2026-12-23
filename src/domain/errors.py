@@ -384,6 +384,14 @@ class SpeechTranscriptionDisabledError(AppError):
         )
 
 
+class AudioParameterRefusedError(AppError):
+    """The provider cannot take `param` of a Speech or File Transcription request (ADR 0117)."""
+
+    def __init__(self, message: str, *, param: str):
+        super().__init__(message=message, status_code=400, code="invalid_request_body")
+        self.param = param
+
+
 class LiveError(AppError):
     """A refusal of a Live Call request. `error_type` is the OpenAI error type of the reply."""
 

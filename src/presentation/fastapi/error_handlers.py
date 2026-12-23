@@ -14,6 +14,7 @@ from src.domain.errors import (
     ApiKeyExpiredError,
     ApiKeyNotStartedError,
     AppError,
+    AudioParameterRefusedError,
     AuthenticationError,
     DecisionDisabledError,
     DecisionNotSupportedError,
@@ -406,6 +407,16 @@ def register_error_handlers(app: FastAPI) -> None:
                 code=exc.code,
             )
         return JSONResponse(status_code=exc.status_code, content={"detail": exc.message})
+
+    @app.exception_handler(AudioParameterRefusedError)
+    async def handle_audio_parameter_refused(_: Request, exc: AudioParameterRefusedError):
+        return openai_error_response(
+            exc.status_code,
+            exc.message,
+            error_type="invalid_request_error",
+            code=exc.code,
+            param=exc.param,
+        )
 
     @app.exception_handler(LiveError)
     async def handle_live_error(_: Request, exc: LiveError):
