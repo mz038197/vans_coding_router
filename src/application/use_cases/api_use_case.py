@@ -27,6 +27,7 @@ from src.infrastructure.logging.message_preview import (
 from src.application.audio_capability_list import AudioCapabilityList
 from src.application.audio_request_adjustment import (
     AdjustedAudioRequest,
+    adjust_for_walk,
     adjust_speech_request,
     adjust_transcription_request,
 )
@@ -1033,12 +1034,15 @@ class ApiUseCase:
         byte_count = 0
 
         def open_stream(model_id: str) -> AsyncGenerator[bytes, None]:
-            adjusted = adjust_speech_request({**body, "model": model_id}, self.audio_capabilities)
+            adjusted = requests[model_id]
             on_request(adjusted)
             return self.gateway.audio_speech_create_stream(adjusted.request)
 
-        model_ids = self._shelf_model_ids(auth_context, SPEECH_SHELF_KEY)
-        async with aclosing(walker.stream(model_ids, open_stream)) as stream:
+        requests = adjust_for_walk(
+            self._shelf_model_ids(auth_context, SPEECH_SHELF_KEY),
+            lambda model_id: adjust_speech_request({**body, "model": model_id}, self.audio_capabilities),
+        )
+        async with aclosing(walker.stream(list(requests), open_stream)) as stream:
             async for chunk in stream:
                 byte_count += len(chunk)
                 yield chunk

@@ -169,13 +169,13 @@ async def test_a_missing_format_becomes_the_first_one_that_the_model_supports(ro
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("model", [OPENAI, WAV, PCM, UNLISTED])
+@pytest.mark.parametrize("model", [OPENAI, UNLISTED])
 @pytest.mark.parametrize(
     ("named", "content_type"),
     [("mp3", "audio/mpeg"), ("wav", "audio/wav"), ("opus", "audio/opus"), ("odd", "application/octet-stream")],
 )
 async def test_a_named_format_is_sent_as_before(router: _Router, model, named, content_type):
-    # A model that cannot give the named format is refused in VC-519, not here.
+    # test_audio_speech_unused_parameters.py has the models whose formats the list names.
     async with router.started():
         assert await router.sent_and_received(model, response_format=named) == (named, content_type)
 
