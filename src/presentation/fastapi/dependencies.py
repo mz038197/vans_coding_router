@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 from typing import Any
 
+from src.application.audio_capability_list import AudioCapabilityList
 from src.application.use_cases.api_use_case import ApiUseCase
 from src.application.use_cases.auth_use_case import AuthUseCase
 from src.application.per_minute_rate_limit import PerMinuteRateLimiter
@@ -34,3 +35,4 @@ class AppContainer:
     # The OAuth authorization server (ADR 0094); None when no signing key is configured.
     oauth_use_case: OAuthUseCase | None = None
     live_use_case: LiveUseCase | None = None
+    audio_capabilities: AudioCapabilityList | None = None

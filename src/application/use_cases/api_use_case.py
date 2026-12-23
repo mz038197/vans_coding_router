@@ -24,7 +24,12 @@ from src.infrastructure.logging.message_preview import (
     truncate_log_text,
 )
 
-from src.application.audio_request_adjustment import AdjustedAudioRequest, adjust_transcription_request
+from src.application.audio_capability_list import AudioCapabilityList
+from src.application.audio_request_adjustment import (
+    AdjustedAudioRequest,
+    adjust_speech_request,
+    adjust_transcription_request,
+)
 from src.application.vcr_auto_selection_memory import VcrAutoSelectionMemory
 from src.application.vcr_auto_selector import SelectorAnswer, VcrAutoSelector
 from src.application.vcr_auto_walk import VcrAutoWalk, stamp_reply_model
@@ -105,10 +110,13 @@ class ApiUseCase:
         web_fetch_backend: WebFetchPort | None = None,
         vcr_auto_selector: VcrAutoSelector | None = None,
         vcr_auto_selection_memory: VcrAutoSelectionMemory | None = None,
+        audio_capabilities: AudioCapabilityList | None = None,
     ):
         self.gateway = gateway
         self.vcr_auto_selector = vcr_auto_selector or VcrAutoSelector(gateway)
         self.vcr_auto_selection_memory = vcr_auto_selection_memory or VcrAutoSelectionMemory()
+        # With no list, every model has no entry.
+        self.audio_capabilities = audio_capabilities or AudioCapabilityList(None)
         self.api_key_repo = api_key_repo
         self.logger = logger
         self.web_search_backend = web_search_backend
@@ -482,16 +490,24 @@ class ApiUseCase:
         api_key: str | None,
         client_ip: str | None = None,
         auth_context: AuthContext | None = None,
+        on_request: Callable[[AdjustedAudioRequest], None] = lambda _adjusted: None,
     ) -> AsyncGenerator[bytes, None]:
+        """Stream the sound.
+
+        `on_request` gets the request for each model just before the router tries that model.
+        Its last call before the first sound is thus about the model that answers.
+        """
         if self._use_vcr_auto_walk(str(body.get("model") or ""), auth_context):
             async with aclosing(
-                self._audio_speech_stream_vcr_auto(body, api_key, client_ip, auth_context)
+                self._audio_speech_stream_vcr_auto(body, api_key, client_ip, auth_context, on_request)
             ) as stream:
                 async for chunk in stream:
                     yield chunk
             return
         byte_count = 0
-        async with aclosing(self.gateway.audio_speech_create_stream(body)) as stream:
+        adjusted = adjust_speech_request(body, self.audio_capabilities)
+        on_request(adjusted)
+        async with aclosing(self.gateway.audio_speech_create_stream(adjusted.request)) as stream:
             async for chunk in stream:
                 byte_count += len(chunk)
                 yield chunk
@@ -1011,12 +1027,15 @@ class ApiUseCase:
         api_key: str | None,
         client_ip: str | None,
         auth_context: AuthContext | None,
+        on_request: Callable[[AdjustedAudioRequest], None],
     ) -> AsyncGenerator[bytes, None]:
         walker = VcrAutoWalk()
         byte_count = 0
 
         def open_stream(model_id: str) -> AsyncGenerator[bytes, None]:
-            return self.gateway.audio_speech_create_stream({**body, "model": model_id})
+            adjusted = adjust_speech_request({**body, "model": model_id}, self.audio_capabilities)
+            on_request(adjusted)
+            return self.gateway.audio_speech_create_stream(adjusted.request)
 
         model_ids = self._shelf_model_ids(auth_context, SPEECH_SHELF_KEY)
         async with aclosing(walker.stream(model_ids, open_stream)) as stream:

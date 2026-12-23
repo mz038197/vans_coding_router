@@ -1,5 +1,6 @@
 import os
 
+from src.application.audio_capability_list import AudioCapabilityList
 from src.application.per_minute_rate_limit import PerMinuteRateLimiter
 from src.application.use_cases.api_use_case import ApiUseCase
 from src.application.use_cases.auth_use_case import AuthUseCase
@@ -63,6 +64,7 @@ def build_container(
         if provider.enabled and provider.type in _GATEWAYS_BY_PROVIDER_TYPE and provider.base_url
     }
     llm_gateway = RoutingGateway(provider_gateways)
+    audio_capabilities = AudioCapabilityList(provider_gateways.get("openrouter"))
     web_search_key = resolve_web_search_api_key(settings.web_search)
     web_search_backend = TavilyWebSearch(web_search_key) if web_search_key else None
     # Web Fetch uses the same provider key: Tavily Extract (ADR-0099).
@@ -75,6 +77,7 @@ def build_container(
         logger=request_logger,
         web_search_backend=web_search_backend,
         web_fetch_backend=web_fetch_backend,
+        audio_capabilities=audio_capabilities,
     )
     openai_provider = settings.providers.get("openai")
     live_gateway = (
@@ -113,4 +116,5 @@ def build_container(
         key_check_rate_limiter=PerMinuteRateLimiter(settings.key_check.calls_per_minute_per_service),
         oauth_use_case=oauth_use_case,
         live_use_case=live_use_case,
+        audio_capabilities=audio_capabilities,
     )

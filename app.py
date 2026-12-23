@@ -16,6 +16,7 @@ from src.presentation.fastapi.routers.logout_router import create_logout_router
 from src.presentation.fastapi.routers.oauth_router import create_oauth_router
 from src.presentation.fastapi.routers.portal_router import create_portal_router
 from src.presentation.fastapi.routers.sign_in_router import create_sign_in_router
+from src.infrastructure.jobs.audio_capability_list_job import run_audio_capability_list_refresh
 from src.infrastructure.jobs.live_call_job import run_live_call_watch
 from src.infrastructure.jobs.log_archive_job import run_daily_archive_job
 from src.infrastructure.jobs.upstream_model_catalog_job import (
@@ -26,6 +27,8 @@ from src.infrastructure.logging.console_logging import start_console_logging, st
 from src.infrastructure.logging.signal_forwarder import start_signal_forwarding
 
 REQUEST_TIMEOUT = 900.0
+# The start waits this long for the first Audio Capability List, then goes on without it.
+AUDIO_LIST_STARTUP_WAIT_SEC = 5.0
 
 container = build_container(
     request_timeout=REQUEST_TIMEOUT,
@@ -42,7 +45,9 @@ async def application_lifespan(app_container):
     archive_task = None
     catalog_task = None
     live_task = None
+    audio_list_tasks: list[asyncio.Task] = []
     live_use_case = getattr(app_container, "live_use_case", None)
+    audio_capabilities = getattr(app_container, "audio_capabilities", None)
     try:
         if app_container.archive_repo is not None:
             archive_task = asyncio.create_task(
@@ -52,6 +57,8 @@ async def application_lifespan(app_container):
                 )
             )
         await app_container.llm_gateway.startup()
+        if audio_capabilities is not None:
+            audio_list_tasks.append(asyncio.create_task(audio_capabilities.fill()))
         if app_container.portal_use_case is not None:
             await fill_catalog_round(app_container.portal_use_case)
             catalog_task = asyncio.create_task(
@@ -60,6 +67,9 @@ async def application_lifespan(app_container):
                     catalog_stop_event,
                 )
             )
+        if audio_capabilities is not None:
+            await asyncio.wait(audio_list_tasks, timeout=AUDIO_LIST_STARTUP_WAIT_SEC)
+            audio_list_tasks.append(asyncio.create_task(run_audio_capability_list_refresh(audio_capabilities)))
         if live_use_case is not None:
             live_task = asyncio.create_task(run_live_call_watch(live_use_case))
         try:
@@ -71,6 +81,8 @@ async def application_lifespan(app_container):
                 archive_task.cancel()
             if catalog_task is not None:
                 catalog_task.cancel()
+            for audio_list_task in audio_list_tasks:
+                audio_list_task.cancel()
             if live_task is not None:
                 live_task.cancel()
                 await live_use_case.shutdown()
