@@ -1030,7 +1030,7 @@ paths:
         - One `languages` value becomes `language`.
         - With more than one `languages` value, no language is sent, and the model finds
           the language itself. `X-VCR-Unused-Parameters` then names `languages`.
-        - With a repeated `language`, only the last value is sent.
+        - With a repeated `language`, the router sends only the last value.
         - A language code loses its region: `zh-tw` becomes `zh`. This is also true for
           `language`. The router does not convert between Traditional and Simplified
           Chinese.
@@ -2424,7 +2424,9 @@ components:
       description: |
         Form fields. Text fields not listed here are forwarded as sent. A field that is
         sent more than one time keeps all its values, except `model` and `stream`, which
-        keep only the last value. A file part with a name other than `file` is dropped.
+        keep only the last value. For an OpenRouter model, the router also changes the
+        word and language hints, as the endpoint description says. A file part with a
+        name other than `file` is dropped.
       additionalProperties: true
       required: [model, file]
       properties:
