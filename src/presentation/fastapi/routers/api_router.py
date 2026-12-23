@@ -43,7 +43,7 @@ from src.presentation.fastapi.schemas.api import (
     WebFetchRequestSchema,
     WebSearchRequestSchema,
 )
-from src.presentation.fastapi.streaming import AclosingStreamingResponse
+from src.presentation.fastapi.streaming import AclosingStreamingResponse, FirstChunkStreamingResponse
 
 
 def _client_ip(request: Request | WebSocket) -> str | None:
@@ -428,23 +428,29 @@ def create_api_router(
     async def _audio_speech_stream_with_error_handling(
         body: dict[str, Any], api_key, client_ip, auth_context, http_method: str, http_path: str
     ):
+        """聲音開始前的失敗照原樣丟出，由 error handler 回真正的狀態碼；之後的失敗寫進內容。"""
+        sound_started = False
         try:
             async with aclosing(
                 api_use_case.audio_speech_stream(body, api_key, client_ip, auth_context)
             ) as stream:
                 async for chunk in stream:
+                    sound_started = sound_started or bool(chunk)
                     yield chunk
-        except UpstreamServiceError as e:
-            log_operational_failure(http_method, http_path, e)
-            yield openai_stream_error_bytes(_upstream_error_message(e), error_type="server_error")
-        except ServiceUnavailableError as e:
-            log_operational_failure(http_method, http_path, e)
-            yield openai_stream_error_bytes(e.message, error_type="server_error")
-        except AppError as e:
-            yield openai_stream_error_bytes(e.message, error_type="server_error")
         except Exception as e:
-            log_operational_failure(http_method, http_path, e)
-            yield openai_stream_error_bytes(UNEXPECTED_STUDENT_MESSAGE, error_type="server_error")
+            if not sound_started:
+                raise
+            if isinstance(e, UpstreamServiceError):
+                log_operational_failure(http_method, http_path, e)
+                message = _upstream_error_message(e)
+            elif isinstance(e, AppError):
+                if isinstance(e, ServiceUnavailableError):
+                    log_operational_failure(http_method, http_path, e)
+                message = e.message
+            else:
+                log_operational_failure(http_method, http_path, e)
+                message = UNEXPECTED_STUDENT_MESSAGE
+            yield openai_stream_error_bytes(message, error_type="server_error")
 
     @router.post("/v1/audio/speech")
     async def audio_speech_create(req: AudioSpeechRequestSchema, request: Request):
@@ -462,7 +468,7 @@ def create_api_router(
             body, api_key, client_ip, auth_context, request.method, request.url.path
         )
         media_type = _audio_speech_media_type(body.get("response_format"))
-        return AclosingStreamingResponse(generator, media_type=media_type)
+        return FirstChunkStreamingResponse(generator, media_type=media_type)
 
     async def _audio_transcriptions_stream_with_error_handling(
         fields: dict[str, Any],

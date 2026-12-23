@@ -484,10 +484,11 @@ class ApiUseCase:
         auth_context: AuthContext | None = None,
     ) -> AsyncGenerator[bytes, None]:
         if self._use_vcr_auto_walk(str(body.get("model") or ""), auth_context):
-            async for chunk in self._audio_speech_stream_vcr_auto(
-                body, api_key, client_ip, auth_context
-            ):
-                yield chunk
+            async with aclosing(
+                self._audio_speech_stream_vcr_auto(body, api_key, client_ip, auth_context)
+            ) as stream:
+                async for chunk in stream:
+                    yield chunk
             return
         byte_count = 0
         async with aclosing(self.gateway.audio_speech_create_stream(body)) as stream:
@@ -1017,9 +1018,11 @@ class ApiUseCase:
         def open_stream(model_id: str) -> AsyncGenerator[bytes, None]:
             return self.gateway.audio_speech_create_stream({**body, "model": model_id})
 
-        async for chunk in walker.stream(self._shelf_model_ids(auth_context, SPEECH_SHELF_KEY), open_stream):
-            byte_count += len(chunk)
-            yield chunk
+        model_ids = self._shelf_model_ids(auth_context, SPEECH_SHELF_KEY)
+        async with aclosing(walker.stream(model_ids, open_stream)) as stream:
+            async for chunk in stream:
+                byte_count += len(chunk)
+                yield chunk
         if walker.model_id is None:
             return
         self._log_tts_request(
