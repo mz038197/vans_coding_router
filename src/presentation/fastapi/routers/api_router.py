@@ -17,7 +17,9 @@ from src.application.audio_request_adjustment import AdjustedAudioRequest, asks_
 from src.application.dto.chat_dto import ChatCompletionInputDto
 from src.application.use_cases.api_use_case import ApiUseCase
 from src.application.use_cases.auth_use_case import AuthUseCase
+from src.application.use_cases.realtime_translation_use_case import RealtimeTranslationUseCase
 from src.application.use_cases.voice_conversation_use_case import VoiceConversationUseCase
+from src.domain.entities.auth import AuthContext
 from src.domain.errors import (
     AppError,
     AuthenticationError,
@@ -26,11 +28,11 @@ from src.domain.errors import (
     ModelNotAllowedError,
     RealtimeTranscriptionDisabledError,
     RealtimeTranscriptionNotSupportedError,
+    RelayedSessionError,
     ServiceUnavailableError,
     SpeechTranscriptionNotSupportedError,
     UpstreamBusyError,
     UpstreamServiceError,
-    VoiceConversationError,
 )
 from src.domain.voice_conversation_usage import TokenPrices
 from src.presentation.fastapi.auth_errors import resolve_auth_error
@@ -175,7 +177,7 @@ def _realtime_failure(exc: AppError) -> tuple[int, str, str]:
     for error_class, close_code, reason in _REALTIME_CLOSES:
         if isinstance(exc, error_class):
             return close_code, reason, message
-    if isinstance(exc, VoiceConversationError):
+    if isinstance(exc, RelayedSessionError):
         return 1008, exc.code, message
     return 1011, "realtime_proxy_error", message
 
@@ -193,16 +195,16 @@ async def _close_realtime(
         await close_socket(ws, close_code, reason, answer_by)
 
 
-def _log_voice_conversation_failure(ws: WebSocket, failure: Exception) -> None:
+def _log_relayed_session_failure(ws: WebSocket, failure: Exception) -> None:
     """The operator sees more of the failure than the student, and does not see a refusal."""
     if not isinstance(failure, AppError) or isinstance(failure, (UpstreamServiceError, ServiceUnavailableError)):
         log_operational_failure("WS", ws.url.path, failure)
 
 
-async def _close_voice_conversation(
+async def _close_relayed_session(
     ws: WebSocket, failure: Exception | None, answer_by: float | None = None
 ) -> None:
-    """Close the socket of a Voice Conversation."""
+    """Close the socket of a session whose sound the router relays. No failure: it ended normally."""
     if failure is None:
         await _close_realtime(ws, 1000, "", answer_by=answer_by)
         return
@@ -235,6 +237,7 @@ def create_api_router(
         clock=realtime_clock,
         sleep=realtime_sleep,
     )
+    translations = RealtimeTranslationUseCase(api_use_case, connect, sleep=realtime_sleep)
 
     @router.get("/health")
     async def health():
@@ -691,8 +694,8 @@ def create_api_router(
             return normalize_api_key(query_key) or None
         return None
 
-    @router.websocket("/v1/realtime")
-    async def realtime_proxy(ws: WebSocket, model: str = Query(default=""), intent: str = Query(default="")):
+    async def _accept(ws: WebSocket) -> tuple[str, AuthContext | None]:
+        """The API key and its holder. No holder: the program knows why, and the socket is closed."""
         # Accept first: a browser cannot read why a socket closed before the accept.
         await ws.accept()
         api_key = _extract_ws_api_key(ws) or ""
@@ -700,6 +703,25 @@ def create_api_router(
         if auth_context is None:
             error = resolve_auth_error(api_key, api_use_case.api_key_repo) or AuthenticationError()
             await _close_realtime(ws, 1008, "invalid_api_key", error.message)
+        return api_key, auth_context
+
+    @router.websocket("/v1/realtime/translations")
+    async def realtime_translations(ws: WebSocket, model: str = Query(default="")):
+        _api_key, auth_context = await _accept(ws)
+        if auth_context is None:
+            return
+        await translations.run(
+            ws,
+            model,
+            auth_context,
+            partial(_close_relayed_session, ws),
+            log_failure=partial(_log_relayed_session_failure, ws),
+        )
+
+    @router.websocket("/v1/realtime")
+    async def realtime_proxy(ws: WebSocket, model: str = Query(default=""), intent: str = Query(default="")):
+        api_key, auth_context = await _accept(ws)
+        if auth_context is None:
             return
         try:
             conversation = voice_conversations.is_asked_for(model, intent, auth_context)
@@ -711,8 +733,8 @@ def create_api_router(
                 ws,
                 model,
                 auth_context,
-                partial(_close_voice_conversation, ws),
-                log_failure=partial(_log_voice_conversation_failure, ws),
+                partial(_close_relayed_session, ws),
+                log_failure=partial(_log_relayed_session_failure, ws),
                 api_key=api_key,
                 client_ip=_client_ip(ws),
             )

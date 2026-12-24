@@ -64,14 +64,14 @@ class RunningRelayedSession:
 class ConnectedSession:
     """What a feature makes of a connection to OpenAI. Both functions get the reason of the end.
 
-    No reason: the program left, or its request was cancelled.
+    No reason: the program left, its request was cancelled, or OpenAI ended the session as the program asked.
     """
 
     relay: RelayedSession
     # At once after the end, with no wait.
-    ended: Callable[[Exception | None], None]
+    ended: Callable[[Exception | None], None] | None = None
     # After the slot is free. A cancelled request does not stop it.
-    store_end: Callable[[Exception | None], Awaitable[None]]
+    store_end: Callable[[Exception | None], Awaitable[None]] | None = None
 
 
 class RunningRelayedSessions:
@@ -122,14 +122,15 @@ class RunningRelayedSessions:
                 # No await here, so a cancelled request cannot cut it off.
                 if failure is not None:
                     log_failure(failure)
-                session.ended(failure)
+                if session.ended is not None:
+                    session.ended(failure)
         finally:
             # A cancelled request must still store the end. The slot does not wait for the database.
             with CancelScope(shield=True):
                 try:
                     await self._end(running)
                 finally:
-                    if session is not None:
+                    if session is not None and session.store_end is not None:
                         await session.store_end(failure)
             # The session is over. A slow program can still need some time for the reason.
             if session is not None:

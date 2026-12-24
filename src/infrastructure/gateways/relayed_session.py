@@ -1,6 +1,7 @@
 """One session whose sound the router relays (ADR 0118), from its first event to its end.
 
-A Voice Conversation is such a session. The feature gives its own rules as `SessionEvents`.
+A Voice Conversation and a Realtime Translation (ADR 0120) are such sessions.
+The feature gives its own rules as `SessionEvents`.
 """
 
 from __future__ import annotations
@@ -58,6 +59,8 @@ class ToProgram(NamedTuple):
     text: str
     # A program that is too slow loses its sound first.
     is_sound: bool
+    # OpenAI ended the session as asked, and nothing comes after this event.
+    is_last: bool = False
 
 
 SendToOpenAI = Callable[[str], Awaitable[None]]
@@ -93,8 +96,9 @@ class SessionEvents(Protocol):
 class RelayedSession:
     """Relays the events of both sides until one side ends, and then ends the other side.
 
-    `run` never raises the reason of the end: `failure` has it after that. None: the program left.
-    The program gets the reason through `close_client`. `run` does not wait for that: `program_told` does.
+    `run` never raises the reason of the end: `failure` has it after that. None: the program left,
+    or OpenAI ended the session as asked. The program gets the reason through `close_client`.
+    `run` does not wait for that: `program_told` does.
     """
 
     def __init__(
@@ -119,6 +123,7 @@ class RelayedSession:
         # Only the outbox writes to the program, until the end. So a slow program holds up nothing else.
         self._outbox = ProgramOutbox(self._send_to_client, watch.program_is_too_slow)
         self._telling: asyncio.Task[None] | None = None
+        self._ended_as_asked = False
 
     async def run(self) -> None:
         from_client = asyncio.create_task(self._relay_client_events())
@@ -146,10 +151,15 @@ class RelayedSession:
         to_client: asyncio.Task[None],
         watching: asyncio.Task[None],
     ) -> None:
-        """Return when the program leaves. Raise the reason in all other cases."""
+        """Return at a normal end. Raise the reason in all other cases."""
         await self._first_end(from_client, from_upstream, to_client, watching)
         if from_upstream.done():
             from_upstream.result()
+            if self._outbox.dropped_sound:
+                # The last events were too much for the program. The watch is about to say so.
+                await watching
+            self._ended_as_asked = True
+            return
         if from_client.done() and from_client.exception() is None:
             return
         if watching.done():
@@ -204,18 +214,24 @@ class RelayedSession:
             await stop_tasks(to_client)
 
     async def _send_last_events(self, to_client: asyncio.Task[None]) -> None:
-        """A program that keeps up gets all of them. A slow one gets all but the sound."""
+        """A program that keeps up gets all of them. A slow one gets all but the sound.
+
+        After an end that was asked for, a slow one gets the sound too: it is the last part of what it wants.
+        """
         if to_client.done():
             return  # It failed, so nothing can be sent.
         all_sent = asyncio.create_task(self._outbox.all_sent())
         # A program that keeps up needs no timer.
         await asyncio.sleep(0)
         if not all_sent.done():
-            timeout = asyncio.ensure_future(self._sleep(LAST_SOUND_SECONDS))
+            waits = [all_sent]
+            if not self._ended_as_asked:
+                waits.append(asyncio.ensure_future(self._sleep(LAST_SOUND_SECONDS)))
             try:
-                await asyncio.wait({all_sent, timeout, to_client}, return_when=asyncio.FIRST_COMPLETED)
+                await asyncio.wait({*waits, to_client}, return_when=asyncio.FIRST_COMPLETED)
             finally:
-                await stop_tasks(all_sent, timeout)
+                # Also when the 2 minutes are over: nothing else can then be in a send.
+                await stop_tasks(*waits, to_client)
         await stop_tasks(to_client)
         await self._outbox.send_all_but_sound()
 
@@ -254,7 +270,7 @@ class RelayedSession:
                 self._outbox.put(json.dumps(refusal))
 
     async def _relay_upstream_events(self) -> None:
-        """Always ends with the reason why OpenAI ended the session."""
+        """Ends after the last event of a session that OpenAI ended as asked. Raises the reason of any other end."""
         try:
             async for message in self._upstream:
                 text = message if isinstance(message, str) else bytes(message).decode("utf-8", errors="replace")
@@ -264,6 +280,8 @@ class RelayedSession:
                     raise UpstreamServiceError(status_code=401, backend=self._provider_name, body=None)
                 to_program = self._events.from_openai(event, text)
                 self._outbox.put(to_program.text, is_sound=to_program.is_sound)
+                if to_program.is_last:
+                    return
         except ConnectionClosed as exc:
             raise provider_closed_error(self._provider_name, exc) from exc
         raise UpstreamTransportError(self._events.openai_left)

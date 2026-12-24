@@ -1,0 +1,62 @@
+"""The rules of a Realtime Translation (ADR 0120) for the events that the router relays."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from contextlib import suppress
+from typing import Any
+
+from websockets.exceptions import ConnectionClosed
+
+from src.domain.errors import UpstreamTransportError
+from src.domain.realtime_translation import LAST_TRANSLATION_WAIT_SECONDS, opening_session_update
+from src.infrastructure.gateways.realtime_proxy import json_object
+from src.infrastructure.gateways.relayed_session import SendToOpenAI, ToProgram
+
+_CLOSE = "session.close"
+_CLOSED = "session.closed"
+_SOUND = "session.output_audio.delta"
+
+
+class RealtimeTranslationEvents:
+    """The `SessionEvents` of one translation."""
+
+    openai_left = "OpenAI 結束了這次口譯，請重新開始"
+    last_events_seconds = LAST_TRANSLATION_WAIT_SECONDS
+
+    def __init__(self) -> None:
+        # The program or the router asked OpenAI to end the session.
+        self._close_asked = False
+        self._closed = asyncio.Event()
+
+    def opening(self) -> dict[str, Any]:
+        return opening_session_update()
+
+    async def from_program(self, text: str | None, send: SendToOpenAI) -> dict[str, Any] | None:
+        if text is None:
+            return None  # OpenAI has no binary events.
+        if json_object(text).get("type") == _CLOSE:
+            self._close_asked = True
+        await send(text)
+        return None
+
+    def from_openai(self, event: dict[str, Any], text: str) -> ToProgram:
+        kind = event.get("type")
+        if kind == _CLOSED:
+            if not self._close_asked:
+                raise UpstreamTransportError(self.openai_left)
+            self._closed.set()
+        return ToProgram(text, is_sound=kind == _SOUND, is_last=kind == _CLOSED)
+
+    def awaits_last_events(self) -> bool:
+        return not self._closed.is_set()
+
+    async def finish(self, send: SendToOpenAI) -> None:
+        """Ask OpenAI to end the session, if the program did not ask yet. Ends when OpenAI ended it."""
+        if not self._close_asked:
+            self._close_asked = True
+            # A closed connection can still hold events that OpenAI sent before the close.
+            with suppress(ConnectionClosed):
+                await send(json.dumps({"type": _CLOSE}))
+        await self._closed.wait()

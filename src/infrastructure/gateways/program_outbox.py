@@ -41,6 +41,11 @@ class ProgramOutbox:
         self._empty = asyncio.Event()
         self._empty.set()
 
+    @property
+    def dropped_sound(self) -> bool:
+        """The program was too far behind, and the session must end for that."""
+        return not self._takes_sound
+
     def put(self, text: str, *, is_sound: bool = False) -> None:
         """It never waits. When the program is too far behind, it drops the sound and says so."""
         if self._closed or (is_sound and not self._takes_sound):

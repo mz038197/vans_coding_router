@@ -72,6 +72,8 @@ from src.domain.errors import (
     ModelNotAllowedError,
     RealtimeTranscriptionDisabledError,
     RealtimeTranscriptionNotSupportedError,
+    RealtimeTranslationDisabledError,
+    RealtimeTranslationModelNotAllowedError,
     SpeechTranscriptionDisabledError,
     SpeechTranscriptionNotSupportedError,
     StatefulResponsesNotSupportedError,
@@ -458,15 +460,13 @@ class ApiUseCase:
 
     def assert_realtime_allowed(self, auth_context: AuthContext | None, model_id: Any) -> None:
         choice = self.classroom_model_choice(auth_context)
-        try:
-            self._assert_shelf_allowed(
-                auth_context,
-                REALTIME_SHELF_KEY,
-                model_id,
-                lambda: VoiceConversationDisabledError(choice),
-            )
-        except ModelNotAllowedError:
-            raise VoiceConversationModelNotAllowedError(choice) from None
+        self._assert_relayed_session_allowed(
+            auth_context,
+            REALTIME_SHELF_KEY,
+            model_id,
+            disabled=lambda: VoiceConversationDisabledError(choice),
+            not_allowed=lambda: VoiceConversationModelNotAllowedError(choice),
+        )
 
     def realtime_shelf_model_ids(self, auth_context: AuthContext | None) -> list[str]:
         return self._shelf_model_ids(auth_context, REALTIME_SHELF_KEY)
@@ -482,6 +482,33 @@ class ApiUseCase:
         auth_context: AuthContext | None = None,
     ) -> dict[str, Any]:
         return self._shelf_student_list(auth_context, REALTIME_TRANSLATION_SHELF_KEY)
+
+    def assert_realtime_translation_allowed(self, auth_context: AuthContext | None, model_id: Any) -> None:
+        self._assert_relayed_session_allowed(
+            auth_context,
+            REALTIME_TRANSLATION_SHELF_KEY,
+            model_id,
+            disabled=RealtimeTranslationDisabledError,
+            not_allowed=lambda: RealtimeTranslationModelNotAllowedError(self.classroom_model_choice(auth_context)),
+        )
+
+    def realtime_translation_shelf_model_ids(self, auth_context: AuthContext | None) -> list[str]:
+        return self._shelf_model_ids(auth_context, REALTIME_TRANSLATION_SHELF_KEY)
+
+    def _assert_relayed_session_allowed(
+        self,
+        auth_context: AuthContext | None,
+        shelf_key: str,
+        model_id: Any,
+        *,
+        disabled: Callable[[], Exception],
+        not_allowed: Callable[[], Exception],
+    ) -> None:
+        """The rules of each shelf, with the refusals of the feature."""
+        try:
+            self._assert_shelf_allowed(auth_context, shelf_key, model_id, disabled)
+        except ModelNotAllowedError:
+            raise not_allowed() from None
 
     async def decision_models(
         self,

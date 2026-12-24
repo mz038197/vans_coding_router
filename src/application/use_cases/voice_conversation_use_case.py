@@ -9,16 +9,15 @@ from typing import Any, Awaitable, Callable
 
 from fastapi import WebSocket
 
+from src.application.relayed_session_lease import lease_openai_model
 from src.application.relayed_session_watch import RelayedSessionWatch, refusal_now
 from src.application.running_relayed_sessions import (
     ConnectedSession,
     Lease,
-    PoolSlot,
     RunningRelayedSession,
     RunningRelayedSessions,
 )
 from src.application.use_cases.api_use_case import ApiUseCase
-from src.application.vcr_auto_walk import VcrAutoWalk
 from src.application.voice_conversation_record import VoiceConversationRecord
 from src.domain.entities.auth import AuthContext
 from src.domain.errors import (
@@ -28,14 +27,14 @@ from src.domain.errors import (
 )
 from src.domain.live_call import month_name, month_range
 from src.domain.vcr_auto import VCR_AUTO_MODEL_ID
-from src.domain.voice_conversation import CAPTION_MODEL_ID, is_openai_model
+from src.domain.voice_conversation import CAPTION_MODEL_ID
 from src.domain.voice_conversation_end import END_REASONS
 from src.domain.voice_conversation_usage import TokenPrices, end_reason
 from src.domain.voice_conversation_words import VoiceConversationWords
 from src.infrastructure.gateways.realtime_proxy import (
-    RealtimeUpstreamTarget,
     UpstreamConnect,
     UpstreamRealtimeSocket,
+    http_base_to_conversation_ws_url,
 )
 from src.infrastructure.gateways.relayed_session import CloseClient, RelayedSession
 from src.infrastructure.gateways.voice_conversation_events import VoiceConversationEvents
@@ -166,22 +165,15 @@ class VoiceConversationUseCase:
         }
 
     async def _lease(self, model_id: str, auth: AuthContext) -> Lease:
-        """The Model ID that answers, with one slot of its key pool. A named model takes a slot too."""
         if auth.user_id is None:
             raise VoiceConversationUserRequiredError()
         self._api.assert_realtime_allowed(auth, model_id)
-        named = [model_id] if model_id != VCR_AUTO_MODEL_ID else self._api.realtime_shelf_model_ids(auth)
-        candidates = [candidate for candidate in named if is_openai_model(candidate)]
-        if not candidates:
-            raise VoiceConversationNotSupportedError()
-
-        async def lease(candidate: str) -> tuple[RealtimeUpstreamTarget, PoolSlot]:
-            gateway = self._api.gateway
-            return await self._running.take_slot(
-                auth.user_id,
-                target_with_key_of=lambda leased: gateway.conversation_target_with_key_of(leased, candidate),
-                lease=lambda wait: gateway.lease_realtime(candidate, wait=wait, conversation=True),
-            )
-
-        hit = await VcrAutoWalk().run(candidates, lease)
-        return Lease(hit.model_id, *hit.value)
+        return await lease_openai_model(
+            self._running,
+            self._api.gateway,
+            auth.user_id,
+            model_id,
+            shelf_model_ids=lambda: self._api.realtime_shelf_model_ids(auth),
+            upstream_url=http_base_to_conversation_ws_url,
+            not_supported=VoiceConversationNotSupportedError,
+        )

@@ -1,4 +1,4 @@
-"""Voice Conversations with a fake OpenAI Realtime socket, real key pools and a real SQLite database."""
+"""Voice Conversations and Realtime Translations with a fake OpenAI, real key pools and a real SQLite database."""
 
 from __future__ import annotations
 
@@ -14,6 +14,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
+from websockets.datastructures import Headers
+from websockets.exceptions import InvalidStatus
+from websockets.http11 import Response
 
 from fakes import FakeRequestLogger
 from src.application.use_cases.api_use_case import ApiUseCase
@@ -31,6 +34,9 @@ REALTIME = "openai@gpt-realtime-2.1"
 REALTIME_MINI = "openai@gpt-realtime-2.1-mini"
 REALTIME_OPENROUTER = "openrouter@openai/gpt-realtime-2.1"
 CAPTIONS = "openai@gpt-live-transcribe"
+TRANSLATE = "openai@gpt-realtime-translate"
+TRANSLATE_NEXT = "openai@gpt-realtime-translate-next"
+TRANSLATE_OPENROUTER = "openrouter@openai/gpt-realtime-translate"
 # Not a key: the marker that the leak tests look for.
 OPENAI_KEY = "sk-fake-openai-key-marker"
 
@@ -44,8 +50,10 @@ PRICES = {
 CAPTION_PRICES = {"openai@gpt-transcribe": 0.0045}
 
 
-# OpenAI sends this first in each conversation that it takes. `VoiceWorld.open` hides it from the test.
+# OpenAI sends this first in each session that it takes. `VoiceWorld.open` hides it from the test.
 GREETING = json.dumps({"type": "session.created", "session": {"id": "the greeting of the fake"}})
+
+SESSION_CLOSED = {"type": "session.closed", "event_id": "event_987"}
 
 REAL_SECONDS_LIMIT = 10
 
@@ -99,6 +107,8 @@ class FakeRealtimeSocket:
         # OpenAI takes no more data: each later send, or the close, waits without an end.
         self.send_hangs = False
         self.close_hangs = False
+        # A translation: OpenAI answers `session.close` with `session.closed`, and then closes the connection.
+        self.answers_session_close = "/realtime/translations" in url
         self._loop = asyncio.get_running_loop()
         self._outbound: asyncio.Queue[Any] = asyncio.Queue()
 
@@ -108,6 +118,8 @@ class FakeRealtimeSocket:
         if self.send_hangs:
             await asyncio.Event().wait()
         self.sent.append(message)
+        if self.answers_session_close and json_type(message) == "session.close":
+            self.emit(SESSION_CLOSED, None)
 
     def __aiter__(self):
         return self
@@ -121,11 +133,13 @@ class FakeRealtimeSocket:
         return item
 
     def emit(self, *items: dict | str | Exception | None) -> None:
-        """Queue events, then an exception for an abnormal close or None for a normal one."""
-        for item in items:
-            self._loop.call_soon_threadsafe(
-                self._outbound.put_nowait, json.dumps(item) if isinstance(item, dict) else item
-            )
+        """Queue events, then an exception for an abnormal close or None for a normal one. All arrive in one go."""
+
+        def arrive() -> None:
+            for item in items:
+                self._outbound.put_nowait(json.dumps(item) if isinstance(item, dict) else item)
+
+        self._loop.call_soon_threadsafe(arrive)
 
     async def close(self) -> None:
         # A real close waits for the network, so a cancelled request could cut it off here.
@@ -138,6 +152,15 @@ class FakeRealtimeSocket:
     def events(self) -> list[dict]:
         """What the router and the program sent, as JSON."""
         return [json.loads(message) for message in self.sent]
+
+
+def json_type(message: str | bytes) -> object:
+    """The `type` of an event. None: it is not one."""
+    try:
+        event = json.loads(message)
+    except ValueError:
+        return None
+    return event.get("type") if isinstance(event, dict) else None
 
 
 class FakeOpenAIRealtime:
@@ -216,13 +239,18 @@ def _provider(name: str, base_url: str, key: str, cap: int) -> OpenAICompatibleG
 
 
 def shelf_document(
-    *, realtime: tuple[str, ...] = (), captions: tuple[str, ...] = (), recordings: tuple[str, ...] = ()
+    *,
+    realtime: tuple[str, ...] = (),
+    captions: tuple[str, ...] = (),
+    recordings: tuple[str, ...] = (),
+    translation: tuple[str, ...] = (),
 ) -> list[dict]:
     """`captions` is the shelf of Realtime Transcription, `recordings` that of File Transcription."""
     models = [{"id": "openrouter@text", "name": "Text"}]
     models += [{"id": model_id, "name": model_id, "realtimeShelf": True} for model_id in realtime]
     models += [{"id": model_id, "name": model_id, "realtimeTranscriptionShelf": True} for model_id in captions]
     models += [{"id": model_id, "name": model_id, "speechTranscriptionShelf": True} for model_id in recordings]
+    models += [{"id": model_id, "name": model_id, "realtimeTranslationShelf": True} for model_id in translation]
     return [{"name": "VCRouter", "vendor": "customendpoint", "models": models}]
 
 
@@ -287,31 +315,44 @@ class VoiceWorld:
         realtime: tuple[str, ...] = (),
         captions: tuple[str, ...] = (),
         recordings: tuple[str, ...] = (),
+        translation: tuple[str, ...] = (),
         choice: str | None = None,
     ) -> None:
         """Set the models of the sitting. The choice fits the test: `automatic` takes only `vcr-auto`."""
         self.repo.update_class_session(
             self.klass["id"],
             self.session["id"],
-            session_chat_language_models=shelf_document(realtime=realtime, captions=captions, recordings=recordings),
+            session_chat_language_models=shelf_document(
+                realtime=realtime, captions=captions, recordings=recordings, translation=translation
+            ),
         )
         if choice is not None:
             self.repo.update_class_session(self.klass["id"], self.session["id"], classroom_model_choice=choice)
 
     def personal_key(
-        self, *, realtime: tuple[str, ...] = (), captions: tuple[str, ...] = (), recordings: tuple[str, ...] = ()
+        self,
+        *,
+        realtime: tuple[str, ...] = (),
+        captions: tuple[str, ...] = (),
+        recordings: tuple[str, ...] = (),
+        translation: tuple[str, ...] = (),
     ) -> str:
         self.repo.save_router_model_template(
-            self.teacher["id"], shelf_document(realtime=realtime, captions=captions, recordings=recordings)
+            self.teacher["id"],
+            shelf_document(realtime=realtime, captions=captions, recordings=recordings, translation=translation),
         )
         return self.repo.issue_long_lived_key(self.teacher["id"])
 
     def open(self, model: str, *, intent: str | None = None, key: str | None = None):
-        """The student's program connects. Use the result as a context manager."""
-        query = f"model={model}" + (f"&intent={intent}" if intent else "")
-        program = self.client.websocket_connect(
-            f"/v1/realtime?{query}", headers={"Authorization": f"Bearer {key or self.key}"}
-        )
+        """The student's program connects to `/v1/realtime`. Use the result as a context manager."""
+        return self._connect(f"/v1/realtime?model={model}" + (f"&intent={intent}" if intent else ""), key)
+
+    def open_translation(self, model: str = TRANSLATE, *, key: str | None = None):
+        """The student's program starts a Realtime Translation. Use the result as a context manager."""
+        return self._connect(f"/v1/realtime/translations?model={model}", key)
+
+    def _connect(self, address: str, key: str | None):
+        program = self.client.websocket_connect(address, headers={"Authorization": f"Bearer {key or self.key}"})
         receive = program.receive
 
         def receive_after_the_greeting():
@@ -387,3 +428,19 @@ def read_failure(ws) -> tuple[dict, WebSocketDisconnect]:
     with pytest.raises(WebSocketDisconnect) as closed:
         ws.receive_text()
     return event["error"], closed.value
+
+
+def rejection(status: int, body: str) -> InvalidStatus:
+    """OpenAI refuses the connection with this HTTP answer."""
+    return InvalidStatus(Response(status, "Refused", Headers(), body.encode()))
+
+
+def stop_reading(world: VoiceWorld, upstream: FakeRealtimeSocket, first: dict) -> None:
+    """The program takes no more data, and the router waits in the send of `first`."""
+    world.program.hangs = True
+    upstream.emit(first)
+    wait_for(lambda: world.program.waiting_sends == 1)
+
+
+def wait_for_timer(world: VoiceWorld, *seconds: float) -> None:
+    wait_for(lambda: set(seconds) <= set(world.clock.waits()))

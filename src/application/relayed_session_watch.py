@@ -41,6 +41,22 @@ def refusal_now(
     return None
 
 
+class SlowProgramWatch:
+    """The only rule: a program that takes its data too slowly loses its session."""
+
+    def __init__(self, reason: Callable[[], Exception]) -> None:
+        self._reason = reason
+        self._too_slow = asyncio.Event()
+
+    def program_is_too_slow(self) -> None:
+        self._too_slow.set()
+
+    async def run(self) -> None:
+        """Always ends with the reason why the router ends the session."""
+        await self._too_slow.wait()
+        raise self._reason()
+
+
 class RelayedSessionWatch:
     """It never sends anything itself, so a slow program or a slow OpenAI cannot hold it up."""
 
@@ -64,14 +80,14 @@ class RelayedSessionWatch:
         # While it is true, the session cannot be idle. Its end must come with an `active`.
         self._busy = busy
         self._active = asyncio.Event()
-        self._too_slow = asyncio.Event()
+        self._slow_program = SlowProgramWatch(reasons.too_slow)
 
     def active(self) -> None:
         """Somebody uses the session, so the idle time starts again."""
         self._active.set()
 
     def program_is_too_slow(self) -> None:
-        self._too_slow.set()
+        self._slow_program.program_is_too_slow()
 
     async def run(self) -> None:
         """Always ends with the reason why the router ends the session."""
@@ -81,7 +97,7 @@ class RelayedSessionWatch:
                 self._until_replaced,
                 self._until_refused,
                 self._until_too_long,
-                self._until_too_slow,
+                self._slow_program.run,
                 self._until_idle,
             )
         ]
@@ -96,10 +112,6 @@ class RelayedSessionWatch:
     async def _until_replaced(self) -> None:
         await self._replaced.wait()
         raise self._reasons.replaced()
-
-    async def _until_too_slow(self) -> None:
-        await self._too_slow.wait()
-        raise self._reasons.too_slow()
 
     async def _until_too_long(self) -> None:
         await self._sleep(LONGEST_SECONDS)

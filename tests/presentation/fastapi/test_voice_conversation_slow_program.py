@@ -22,7 +22,9 @@ from voice_conversation_fakes import (
     read_failure,
     response_created,
     response_done,
+    stop_reading,
     wait_for,
+    wait_for_timer,
 )
 
 REFUSED = {"type": "session.update", "session": {"prompt": {"id": "p1"}}}
@@ -40,17 +42,6 @@ def world(tmp_path):
     assert ProgramOutbox.waiting_for_all == 0
 
 
-def _stop_reading(world, upstream) -> None:
-    """The program takes no more data, and the router waits in a send."""
-    world.program.hangs = True
-    upstream.emit(FIRST)
-    wait_for(lambda: world.program.waiting_sends == 1)
-
-
-def _wait_for_timer(world, *seconds: float) -> None:
-    wait_for(lambda: set(seconds) <= set(world.clock.waits()))
-
-
 def _assert_ended_without_the_program(world, reason: str) -> None:
     """The program still takes nothing, and the slot and the row do not wait for it."""
     assert world.ended_rows()[0]["end_reason"] == reason
@@ -60,7 +51,7 @@ def _assert_ended_without_the_program(world, reason: str) -> None:
 
 def _assert_gets_the_text_and_the_reason(world, ws, code: str) -> None:
     """The sound that the router still had is gone. The rest comes in order, and the reason is the last."""
-    _wait_for_timer(world, 1, 120)
+    wait_for_timer(world, 1, 120)
     world.clock.advance(1)
     wait_for(lambda: ProgramOutbox.waiting_for_all < len(SOUND["delta"]))
     world.program.hangs = False
@@ -75,7 +66,7 @@ def _assert_gets_the_text_and_the_reason(world, ws, code: str) -> None:
 def test_row_1_a_program_that_is_behind_loses_nothing(world):
     with world.open(REALTIME) as ws:
         upstream = world.upstream()
-        _stop_reading(world, upstream)
+        stop_reading(world, upstream, FIRST)
         events = [{**SOUND, "event_id": str(number)} for number in range(20)]
         upstream.emit(*events[:10], TEXT, *events[10:])
         world.program.hangs = False
@@ -87,7 +78,7 @@ def test_row_1_a_program_that_is_behind_loses_nothing(world):
 def test_row_2_a_refused_setting_waits_for_its_turn(world):
     with world.open(REALTIME) as ws:
         upstream = world.upstream()
-        _stop_reading(world, upstream)
+        stop_reading(world, upstream, FIRST)
         ws.send_json(REFUSED)
         ws.send_json({"type": "input_audio_buffer.clear"})
         # The router still passes on what the program sends.
@@ -104,7 +95,7 @@ def test_row_4_the_usage_does_not_wait_for_the_program(world):
     """OpenAI sends an answer faster than real time. The router must still see its usage and answer its pings."""
     with world.open(REALTIME) as ws:
         upstream = world.upstream()
-        _stop_reading(world, upstream)
+        stop_reading(world, upstream, FIRST)
         upstream.emit(response_created(), SOUND, response_done())
         wait_for(lambda: [row["output_audio_tokens"] for row in world.rows()] == [91])
         world.program.hangs = False
@@ -121,7 +112,7 @@ def test_a_program_that_is_too_far_behind_loses_its_conversation(world, monkeypa
         monkeypatch.setattr(program_outbox, "ALWAYS_FOR_ONE_PROGRAM", 1000)
     with world.open(REALTIME) as ws:
         upstream = world.upstream()
-        _stop_reading(world, upstream)
+        stop_reading(world, upstream, FIRST)
         upstream.emit(TEXT, *[SOUND] * 10)
         _assert_ended_without_the_program(world, "voice_conversation_too_slow")
         _assert_gets_the_text_and_the_reason(world, ws, "voice_conversation_too_slow")
@@ -131,7 +122,7 @@ def test_row_6_a_program_that_keeps_up_does_not_pay_for_the_slow_ones(world, mon
     monkeypatch.setattr(program_outbox, "MOST_FOR_ALL_PROGRAMS", 0)
     with world.open(REALTIME) as ws:
         upstream = world.upstream()
-        _stop_reading(world, upstream)
+        stop_reading(world, upstream, FIRST)
         upstream.emit(*[SOUND] * 3)
         world.program.hangs = False
         assert [ws.receive_json() for _ in range(4)] == [FIRST, SOUND, SOUND, SOUND]
@@ -146,8 +137,8 @@ def test_row_7_one_large_event_is_not_too_much(world, monkeypatch):
 
 def test_row_8_nobody_speaks_and_the_program_reads_nothing(world):
     with world.open(REALTIME):
-        _stop_reading(world, world.upstream())
-        _wait_for_timer(world, 180)
+        stop_reading(world, world.upstream(), FIRST)
+        wait_for_timer(world, 180)
         world.clock.advance(180)
         _assert_ended_without_the_program(world, "voice_conversation_idle")
 
@@ -159,7 +150,7 @@ def test_row_8_nobody_speaks_and_the_program_reads_nothing(world):
 def test_row_10_a_program_that_keeps_up_gets_all_events_and_the_reason_at_once(world, ended_by):
     with world.open(REALTIME) as ws:
         upstream = world.upstream()
-        _wait_for_timer(world, 900)
+        wait_for_timer(world, 900)
         if ended_by == "openai":
             # In one go: the end arrives while the last sound is still in the router.
             upstream.emit(*[SOUND] * 20, TEXT, OPENAI_CLOSES)
@@ -185,13 +176,13 @@ def test_row_10_a_program_that_keeps_up_gets_all_events_and_the_reason_at_once(w
 def test_row_11_the_router_ends_the_conversation_of_a_slow_program(world, seconds, code):
     with world.open(REALTIME) as ws:
         upstream = world.upstream()
-        _wait_for_timer(world, 180, 900, 15)
+        wait_for_timer(world, 180, 900, 15)
         if code == "voice_conversation_time_limit":
             # An open answer keeps the rule of 3 minutes away.
             upstream.emit(response_created())
             ws.receive_json()
             wait_for(lambda: 180 not in world.clock.waits())
-        _stop_reading(world, upstream)
+        stop_reading(world, upstream, FIRST)
         upstream.emit(SOUND, TEXT, SOUND)
         wait_for(lambda: ProgramOutbox.waiting_for_all > 2 * len(SOUND["delta"]))
         if code == "voice_conversation_class_ended":
@@ -213,7 +204,7 @@ def test_row_11_the_router_ends_the_conversation_of_a_slow_program(world, second
 def test_row_12_openai_ends_the_conversation_of_a_slow_program(world):
     with world.open(REALTIME) as ws:
         upstream = world.upstream()
-        _stop_reading(world, upstream)
+        stop_reading(world, upstream, FIRST)
         upstream.emit(SOUND, TEXT, SOUND, OPENAI_CLOSES)
         # The program still speaks, and the router cannot pass that on any more.
         upstream.send_error = OPENAI_CLOSES
@@ -226,7 +217,7 @@ def test_row_12_openai_ends_the_conversation_of_a_slow_program(world):
 def test_row_13_a_failure_ends_the_conversation_of_a_slow_program(world, monkeypatch, failure):
     with world.open(REALTIME) as ws:
         upstream = world.upstream()
-        _stop_reading(world, upstream)
+        stop_reading(world, upstream, FIRST)
         upstream.emit(SOUND, TEXT, SOUND)
         wait_for(lambda: ProgramOutbox.waiting_for_all > 2 * len(SOUND["delta"]))
         if failure == "the key of the router":
@@ -247,8 +238,8 @@ def test_row_13_a_failure_ends_the_conversation_of_a_slow_program(world, monkeyp
 def test_row_14_the_last_usage_does_not_wait_for_the_program(world):
     with world.open(REALTIME):
         upstream = world.upstream()
-        _wait_for_timer(world, 900)
-        _stop_reading(world, upstream)
+        wait_for_timer(world, 900)
+        stop_reading(world, upstream, FIRST)
         upstream.emit(response_created(), SOUND)
         wait_for(lambda: 180 not in world.clock.waits())
         world.clock.advance(900)
@@ -263,8 +254,8 @@ def test_row_14_the_last_usage_does_not_wait_for_the_program(world):
 def test_the_router_gives_up_the_reason_after_2_minutes(world, ended_by):
     with world.open(REALTIME):
         upstream = world.upstream()
-        _wait_for_timer(world, 180)
-        _stop_reading(world, upstream)
+        wait_for_timer(world, 180)
+        stop_reading(world, upstream, FIRST)
         upstream.emit(SOUND, TEXT)
         if ended_by == "row 15: router":
             wait_for(lambda: ProgramOutbox.waiting_for_all > len(SOUND["delta"]))
@@ -273,14 +264,14 @@ def test_the_router_gives_up_the_reason_after_2_minutes(world, ended_by):
         else:
             upstream.emit(OPENAI_CLOSES)
             _assert_ended_without_the_program(world, "upstream_error")
-        _wait_for_timer(world, 1, 120)
+        wait_for_timer(world, 1, 120)
         world.clock.advance(119)
-        _wait_for_timer(world, 1)
+        wait_for_timer(world, 1)
         assert world.program.waiting_sends == 1
         world.clock.advance(1)
         # The last send tells the web server to drop the connection. This one does not take it either.
         wait_for(lambda: world.program.waiting == [{"type": "websocket.close", "code": 1011, "close_timeout": 0}])
-        _wait_for_timer(world, 5)
+        wait_for_timer(world, 5)
         world.clock.advance(5)
         wait_for(lambda: ProgramOutbox.waiting_for_all == 0 and world.clock.waits() == [])
 
@@ -288,7 +279,7 @@ def test_the_router_gives_up_the_reason_after_2_minutes(world, ended_by):
 def test_row_17_a_slow_program_leaves_by_itself(world):
     with world.open(REALTIME) as ws:
         upstream = world.upstream()
-        _stop_reading(world, upstream)
+        stop_reading(world, upstream, FIRST)
         upstream.emit(response_created(), SOUND)
         wait_for(lambda: ProgramOutbox.waiting_for_all > len(SOUND["delta"]))
         ws.close()
@@ -303,7 +294,7 @@ def test_row_17_a_slow_program_leaves_by_itself(world):
 def test_row_18_a_new_conversation_starts_while_the_old_program_still_waits_for_its_reason(world):
     with world.open(REALTIME) as old:
         upstream = world.upstream()
-        _stop_reading(world, upstream)
+        stop_reading(world, upstream, FIRST)
         upstream.emit(SOUND, TEXT, OPENAI_CLOSES)
         _assert_ended_without_the_program(world, "upstream_error")
         world.program.only_the_first_hangs = True
@@ -336,21 +327,21 @@ def test_the_operator_sees_each_failure_one_time(world, caplog, program, end, en
     with caplog.at_level(logging.ERROR), world.open(REALTIME) as ws:
         upstream = world.upstream()
         if program != "reads":
-            _stop_reading(world, upstream)
+            stop_reading(world, upstream, FIRST)
         upstream.emit(TEXT, end)
         assert world.ended_rows()[0]["end_reason"] == end_reason
         if program == "reads":
             assert ws.receive_json() == TEXT
             read_failure(ws)
         else:
-            _wait_for_timer(world, 1, 120)
+            wait_for_timer(world, 1, 120)
             # The end is in the log now, and not only after the wait for the program.
             assert len(_logged_failures(caplog)) == logged
             if program == "leaves":
                 ws.close()
             else:
                 world.clock.advance(120)
-                _wait_for_timer(world, 5)
+                wait_for_timer(world, 5)
                 world.clock.advance(5)
         wait_for(lambda: world.clock.waits() == [])
     assert len(_logged_failures(caplog)) == logged
@@ -364,7 +355,7 @@ def test_captions_give_up_the_reason_after_2_minutes_too(world):
         upstream = world.upstream()
         world.program.hangs = True
         upstream.emit(OPENAI_CLOSES)
-        _wait_for_timer(world, 120)
+        wait_for_timer(world, 120)
         assert [message["type"] for message in world.program.waiting] == ["websocket.send"]
         world.clock.advance(120)
         wait_for(lambda: world.program.waiting == [{"type": "websocket.close", "code": 1011, "close_timeout": 0}])
@@ -384,7 +375,7 @@ def _captions_wait_and_openai_closes(world, upstream) -> None:
     upstream.emit(_caption(1))
     wait_for(lambda: world.program.waiting_sends == 1)
     upstream.emit(_caption(2), _caption(3), OPENAI_CLOSES)
-    _wait_for_timer(world, 120)
+    wait_for_timer(world, 120)
 
 
 def _assert_captions_ended(world, upstream) -> None:
@@ -402,7 +393,7 @@ def test_captions_that_wait_do_not_hold_up_the_2_minutes(world):
         _captions_wait_and_openai_closes(world, upstream)
         world.clock.advance(120)
         wait_for(lambda: world.program.waiting == [{"type": "websocket.close", "code": 1011, "close_timeout": 0}])
-        _wait_for_timer(world, 5)
+        wait_for_timer(world, 5)
         world.clock.advance(5)
         _assert_captions_ended(world, upstream)
 
@@ -425,7 +416,7 @@ def test_the_log_and_the_slot_of_captions_do_not_wait_for_the_program(world, the
             ws.close()
         elif then == "does nothing":
             world.clock.advance(120)
-            _wait_for_timer(world, 5)
+            wait_for_timer(world, 5)
             world.clock.advance(5)
         if then != "is cancelled":
             wait_for(lambda: world.clock.waits() == [])
@@ -481,9 +472,9 @@ def test_a_program_that_leaves_gets_no_more_captions(world):
 def test_a_program_that_leaves_ends_the_wait_for_the_reason(world):
     with world.open(REALTIME) as ws:
         upstream = world.upstream()
-        _stop_reading(world, upstream)
+        stop_reading(world, upstream, FIRST)
         upstream.emit(OPENAI_CLOSES)
-        _wait_for_timer(world, 120)
+        wait_for_timer(world, 120)
         ws.send_json({"type": "input_audio_buffer.append", "audio": "AAAA"})
         ws.close()
         wait_for(lambda: world.clock.waits() == [])
