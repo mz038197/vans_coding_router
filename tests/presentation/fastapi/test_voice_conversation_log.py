@@ -206,7 +206,7 @@ def test_a_personal_key_always_gets_a_log_that_only_its_holder_reads(world):
 
 
 def test_captions_have_a_resource_type_of_their_own(world):
-    with world.open(CAPTIONS) as ws:
+    with world.open(CAPTIONS, intent="transcription") as ws:
         world.upstream()
         ws.close()
         wait_for(lambda: len(logs(world, "caption")) == 1)
