@@ -9,9 +9,6 @@ from typing import Any
 
 from src.domain.errors import ServiceUnavailableError, UpstreamServiceError, VoiceConversationError
 
-# The api_endpoint of the Token Usage record of a conversation. `/v1/realtime` belongs to the captions.
-VOICE_CONVERSATION_ENDPOINT = "/v1/realtime/conversations"
-
 # The router waits this long for the usage of an answer that it cancels at the end.
 LAST_USAGE_WAIT_SECONDS = 5
 

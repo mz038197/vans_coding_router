@@ -2157,6 +2157,8 @@
       return preview || '—';
     }
 
+    const VOICE_CONVERSATION_ENDPOINT = '/v1/realtime/conversation';
+
     const ENDPOINT_TAGS = {
       '/v1/chat/completions': ['chat-completions', 'tag-endpoint-chat'],
       '/v1/responses': ['responses', 'tag-endpoint-responses'],
@@ -2165,6 +2167,7 @@
       '/v1/audio/speech': ['audio-speech', 'tag-endpoint-audio'],
       '/v1/audio/transcriptions': ['transcriptions', 'tag-endpoint-audio'],
       '/v1/realtime': ['realtime', 'tag-endpoint-audio'],
+      [VOICE_CONVERSATION_ENDPOINT]: ['voice-conversation', 'tag-endpoint-audio'],
       '/v1/decisions': ['decisions', 'tag-endpoint-chat'],
       '/v1/search': ['search', 'tag-endpoint-web'],
       '/v1/fetch': ['fetch', 'tag-endpoint-web'],
@@ -2304,6 +2307,21 @@
         ? `助手回覆${assistantChars ? ` · ${assistantChars.toLocaleString()} 字` : ''}${truncated ? ' · 已截斷' : ''}`
         : '助手回覆';
 
+      const copyBtn = document.getElementById('copyPromptResponseBtn');
+      if (copyBtn) copyBtn.disabled = !assistantText;
+
+      // Two people speak in turn, so both sides go into one block in their order.
+      if (endpoint === VOICE_CONVERSATION_ENDPOINT) {
+        const talk = formatLogDetailMessagesBlock(messages, ['user', 'system', 'tool', 'assistant']);
+        container.innerHTML = `
+        <div class="log-detail-section">
+          <div class="log-detail-section-head">對話</div>
+          <pre class="log-detail-block">${escapeHtml(talk || '（沒有內容）')}</pre>
+        </div>
+      `;
+        return;
+      }
+
       container.innerHTML = `
         <div class="log-detail-section">
           <div class="log-detail-section-head">使用者</div>
@@ -2316,9 +2334,6 @@
             : '<div class="log-detail-empty">（無回覆）</div>'}
         </div>
       `;
-
-      const copyBtn = document.getElementById('copyPromptResponseBtn');
-      if (copyBtn) copyBtn.disabled = !assistantText;
     }
 
     async function copyPromptResponse() {

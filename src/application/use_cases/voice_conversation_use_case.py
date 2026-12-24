@@ -25,6 +25,7 @@ from src.domain.live_call import month_name, month_range
 from src.domain.vcr_auto import VCR_AUTO_MODEL_ID
 from src.domain.voice_conversation import is_openai_model, names_a_conversation_model
 from src.domain.voice_conversation_usage import TokenPrices, end_reason
+from src.domain.voice_conversation_words import VoiceConversationWords
 from src.infrastructure.gateways.realtime_proxy import RealtimeUpstreamTarget, UpstreamConnect, connect_upstream
 from src.infrastructure.gateways.slot_policy import wait_for_pool_slot
 from src.infrastructure.gateways.voice_conversation_relay import CloseClient, VoiceConversationRelay
@@ -58,12 +59,24 @@ class VoiceConversationUseCase:
             if captions:
                 raise VoiceConversationNoCaptionsError()
             return True
-        return auth.user_id is None and not captions and names_a_conversation_model(model_id)
+        # On neither shelf: the name decides which feature gives the reason of the refusal.
+        return (
+            not captions
+            and names_a_conversation_model(model_id)
+            and model_id not in self._api.transcription_shelf_model_ids(auth)
+        )
 
-    async def run(self, client_ws: WebSocket, model_id: str, auth: AuthContext, close_client: CloseClient) -> None:
+    async def run(
+        self,
+        client_ws: WebSocket,
+        model_id: str,
+        auth: AuthContext,
+        close_client: CloseClient,
+        client_ip: str | None = None,
+    ) -> None:
         """Hold one conversation until it ends. `close_client` gets the reason, also of a refusal."""
         try:
-            model, target, release = await self._lease(model_id, auth)
+            producing_model, (target, release) = await self._lease(model_id, auth)
         except Exception as exc:
             await close_client(exc)
             return
@@ -78,16 +91,19 @@ class VoiceConversationUseCase:
             record = VoiceConversationRecord(
                 self._api.api_key_repo,
                 auth,
-                model,
-                self._prices.get(model),
+                producing_model,
+                self._prices.get(producing_model),
                 clock=self._clock,
                 sleep=self._sleep,
             )
+            words = VoiceConversationWords()
             relay = VoiceConversationRelay(
                 client_ws,
                 upstream,
                 target.provider_name,
                 close_client,
+                {model_id, target.upstream_model, f"{target.provider_name}@{target.upstream_model}"},
+                words,
                 usage=record.usage,
                 usage_changed=record.usage_changed,
                 sleep=self._sleep,
@@ -96,6 +112,8 @@ class VoiceConversationUseCase:
                 await relay.run()
             finally:
                 failure = relay.failure
+                # No await here, so a cancelled request cannot cut it off.
+                self._api.log_voice_conversation(producing_model, words.turns(), client_ip, auth)
         finally:
             # A cancelled request must still store the end. The slot does not wait for the database.
             with CancelScope(shield=True):
@@ -126,8 +144,8 @@ class VoiceConversationUseCase:
 
     async def _lease(
         self, model_id: str, auth: AuthContext
-    ) -> tuple[str, RealtimeUpstreamTarget, Callable[[], Awaitable[None]]]:
-        """The Model ID that answers and its target, with one slot of its key pool. A named model takes a slot too."""
+    ) -> tuple[str, tuple[RealtimeUpstreamTarget, Callable[[], Awaitable[None]]]]:
+        """The Model ID that answers, with one slot of its key pool. A named model takes a slot too."""
         if auth.user_id is None:
             raise VoiceConversationUserRequiredError()
         self._api.assert_realtime_allowed(auth, model_id)
@@ -142,4 +160,4 @@ class VoiceConversationUseCase:
             )
 
         hit = await VcrAutoWalk().run(candidates, lease)
-        return (hit.model_id, *hit.value)
+        return hit.model_id, hit.value

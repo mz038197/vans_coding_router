@@ -20,7 +20,7 @@ def is_openai_model(model_id: str) -> bool:
 
 
 def names_a_conversation_model(model_id: str) -> bool:
-    """Whether the name alone tells it, for a key with no user: such a key has no shelf to ask.
+    """Whether the name alone tells it, for a model that is on no shelf of the key.
 
     `gpt-realtime-whisper` only transcribes.
     """

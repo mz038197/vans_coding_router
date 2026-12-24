@@ -16,7 +16,7 @@ from websockets.frames import Close
 
 from fakes import FakeRequestLogger
 from src.application.use_cases.api_use_case import ApiUseCase
-from src.domain.voice_conversation_usage import VOICE_CONVERSATION_ENDPOINT, TokenPrices, VoiceConversation
+from src.domain.voice_conversation_usage import TokenPrices, VoiceConversation
 from voice_conversation_fakes import (
     OPENAI_KEY,
     REALTIME,
@@ -232,7 +232,7 @@ def test_a_conversation_is_one_request_with_all_its_tokens(world):
     assert (record["user_id"], record["class_id"], record["session_id"]) == (
         world.student["id"], world.klass["id"], world.session["id"],
     )
-    assert (record["model"], record["api_endpoint"]) == (REALTIME, VOICE_CONVERSATION_ENDPOINT)
+    assert (record["model"], record["api_endpoint"]) == (REALTIME, "/v1/realtime/conversation")
     assert (record["prompt_tokens"], record["completion_tokens"], record["total_tokens"]) == (264, 242, 506)
     (student,) = world.repo.class_usage(world.teacher["id"], world.klass["id"])
     assert (student["request_count"], student["total_tokens"]) == (1, 506)

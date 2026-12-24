@@ -11,7 +11,6 @@ from src.domain.session_model_allowlist import template_model_ids
 from src.domain.vcr_auto import SELECTOR_USAGE_ENDPOINT
 from src.domain.live_call import LiveCall, LiveSeconds
 from src.domain.voice_conversation_usage import (
-    VOICE_CONVERSATION_ENDPOINT,
     ConversationTokens,
     VoiceConversation,
     VoiceConversationCost,
@@ -800,7 +799,7 @@ def test_postgres_voice_conversations_keep_their_usage(postgres_repo):
     assert (row["conversation_cost_usd"], row["caption_seconds"], row["caption_cost_usd"]) == (0.25, 2.5, 0.05)
     assert (row["end_reason"], bool(row["incomplete"])) == ("client_close", False)
     assert datetime.fromisoformat(row["ended_at"]) == ended.ended_at
-    counted = (student, 3, 4, "openai@gpt-realtime-2.1", VOICE_CONVERSATION_ENDPOINT, 30, 110, 140)
+    counted = (student, 3, 4, "openai@gpt-realtime-2.1", "/v1/realtime/conversation", 30, 110, 140)
     assert token_usage() == [counted]
 
     # A refused conversation is not a request. The first write of a conversation can be its last.

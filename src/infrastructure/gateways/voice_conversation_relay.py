@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from contextlib import suppress
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Collection
 
 from anyio import CancelScope
 from fastapi import WebSocket
@@ -14,7 +14,9 @@ from websockets.exceptions import ConnectionClosed
 
 from src.domain.errors import UpstreamServiceError, UpstreamTransportError
 from src.domain.voice_conversation import opening_session_update
+from src.domain.voice_conversation_settings import ClientEventRefused, check_client_event
 from src.domain.voice_conversation_usage import LAST_USAGE_WAIT_SECONDS, VoiceConversationUsage
+from src.domain.voice_conversation_words import VoiceConversationWords
 from src.infrastructure.gateways.realtime_proxy import (
     UpstreamRealtimeSocket,
     is_provider_key_error,
@@ -40,6 +42,8 @@ class VoiceConversationRelay:
         upstream: UpstreamRealtimeSocket,
         provider_name: str,
         close_client: CloseClient,
+        model_names: Collection[str],
+        words: VoiceConversationWords,
         *,
         usage: VoiceConversationUsage,
         usage_changed: Callable[[], None],
@@ -50,6 +54,9 @@ class VoiceConversationRelay:
         self._upstream = upstream
         self._provider_name = provider_name
         self._close_client = close_client
+        self._words = words
+        # The names that the program can use for the model of this conversation.
+        self._model_names = model_names
         self._client_listens = True
         self._usage = usage
         self._usage_changed = usage_changed
@@ -132,8 +139,12 @@ class VoiceConversationRelay:
             message = await self._client_ws.receive()
             if message["type"] == "websocket.disconnect":
                 return
-            text = message.get("text")
-            await self._upstream.send(text if text is not None else message["bytes"])
+            try:
+                checked = check_client_event(message.get("text"), self._model_names)
+            except ClientEventRefused as refused:
+                await self._send_to_client(json.dumps(refused.as_event()))
+                continue
+            await self._upstream.send(checked)
 
     async def _relay_upstream_events(self) -> None:
         """Always ends with the reason why OpenAI ended the conversation."""
@@ -147,6 +158,7 @@ class VoiceConversationRelay:
                 if self._usage.collect(event):
                     self._usage_changed()
                 self._upstream_event_seen.set()
+                self._words.hear(event)
                 await self._send_to_client(text)
         except ConnectionClosed as exc:
             raise provider_closed_error(self._provider_name, exc) from exc

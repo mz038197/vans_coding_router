@@ -5,10 +5,10 @@ from typing import Any
 
 from src.domain.voice_conversation_usage import (
     REASON_ROUTER_RESTARTED,
-    VOICE_CONVERSATION_ENDPOINT,
     VoiceConversation,
     VoiceConversationCost,
 )
+from src.infrastructure.logging.message_preview import VOICE_CONVERSATION_PATH
 from src.infrastructure.repositories.router_repository_helpers import dt
 
 _IDENTITY_COLUMNS = ("conversation_id", "user_id", "class_id", "session_id", "model", "started_at")
@@ -150,5 +150,5 @@ class VoiceConversationRepositoryMixin:
                 "input_audio_tokens + input_text_tokens + output_audio_tokens + output_text_tokens, ? "
                 "FROM voice_conversations WHERE conversation_id = ? AND user_id IS NOT NULL"
             ),
-            (VOICE_CONVERSATION_ENDPOINT, dt(at), conversation_id),
+            (VOICE_CONVERSATION_PATH, dt(at), conversation_id),
         )

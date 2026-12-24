@@ -14,6 +14,7 @@ from websockets.http11 import Response
 
 from fakes import FakeRequestLogger
 from src.application.use_cases.api_use_case import ApiUseCase
+from src.domain.log_resource_type import endpoints_of_resource_type
 from voice_conversation_fakes import (
     CAPTIONS,
     OPENAI_KEY,
@@ -148,7 +149,8 @@ def test_a_conversation_is_not_stored_as_a_transcription(world):
         world.upstream()
         ws.close()
         wait_for(lambda: world.slots_in_use() == 0)
-    assert world.repo.list_prompt_logs(world.teacher["id"], world.klass["id"], limit=20) == []
+    transcriptions = endpoints_of_resource_type("transcript")
+    assert world.repo.list_prompt_logs(world.teacher["id"], world.klass["id"], api_endpoints=transcriptions) == []
 
 
 def test_vcr_auto_takes_the_first_openai_model_of_the_shelf(world):
