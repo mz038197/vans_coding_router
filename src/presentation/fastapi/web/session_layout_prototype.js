@@ -124,6 +124,7 @@
       ['文字轉語音（TTS）', hasShelf(session, 'speechShelf')],
       ['語音轉文字（STT）', hasShelf(session, 'speechTranscriptionShelf')],
       ['即時字幕', hasShelf(session, 'realtimeTranscriptionShelf')],
+      ['即時口譯', hasShelf(session, 'realtimeTranslationShelf')],
       ['即時對話（Live）', hasShelf(session, 'liveShelf')],
       ['語音對話（Realtime）', hasShelf(session, 'realtimeShelf')],
       ['決策', hasShelf(session, 'decisionShelf')],
@@ -177,7 +178,7 @@
     return `<div class="slp-inline">${iconButton('fas fa-file-code', '編輯安裝清單', 'catalog', session.id)}<span>${label}</span></div>`;
   }
 
-  const SHELF_FLAGS = ['decisionShelf', 'imageShelf', 'speechShelf', 'speechTranscriptionShelf', 'liveShelf', 'realtimeShelf', 'realtimeTranscriptionShelf'];
+  const SHELF_FLAGS = ['decisionShelf', 'imageShelf', 'speechShelf', 'speechTranscriptionShelf', 'liveShelf', 'realtimeShelf', 'realtimeTranscriptionShelf', 'realtimeTranslationShelf'];
 
   function checkedModels(session) {
     const rows = [];
