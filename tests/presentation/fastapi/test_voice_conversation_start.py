@@ -157,14 +157,14 @@ def test_the_router_sends_its_limits_before_the_events_of_the_program(world):
     assert upstream.headers == {"Authorization": f"Bearer {OPENAI_KEY}"}
 
 
-def test_a_conversation_is_not_stored_as_a_transcription(world):
+def test_a_conversation_is_not_stored_as_a_transcription_or_a_caption(world):
     world.check(realtime=(REALTIME,), choice="picked")
     with world.open(REALTIME) as ws:
         world.upstream()
         ws.close()
         wait_for(lambda: world.slots_in_use() == 0)
-    transcriptions = endpoints_of_resource_type("transcript")
-    assert world.repo.list_prompt_logs(world.teacher["id"], world.klass["id"], api_endpoints=transcriptions) == []
+    others = endpoints_of_resource_type("transcript") + endpoints_of_resource_type("caption")
+    assert world.repo.list_prompt_logs(world.teacher["id"], world.klass["id"], api_endpoints=others) == []
 
 
 def test_vcr_auto_takes_the_first_openai_model_of_the_shelf(world):
