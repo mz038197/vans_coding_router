@@ -22,4 +22,4 @@ Write-Host "PUBLIC_URL=$env:PUBLIC_URL"
 Write-Host "Portal: http://127.0.0.1:8000/portal"
 Write-Host "OAuth check: http://127.0.0.1:8000/auth/config"
 
-uv run uvicorn app:app --reload --host 127.0.0.1 --port 8000
+uv run uvicorn app:app --reload --host 127.0.0.1 --port 8000 --ws-ping-timeout 120

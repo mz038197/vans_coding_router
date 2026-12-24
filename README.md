@@ -309,7 +309,7 @@ Image generation, Speech, and Speech Transcription for a Classroom API Key follo
 
 ```bash
 uv sync --frozen
-uv run uvicorn app:app --host 0.0.0.0 --port 8080
+uv run uvicorn app:app --host 0.0.0.0 --port 8080 --ws-ping-timeout 120
 ```
 
 Note: **local dev defaults to SQLite** (`~/.vans_coding_router/router.db`). When `DATABASE_URL` is set (production on Neon), the app uses **PostgreSQL**. Optional local Postgres verification:
@@ -317,5 +317,5 @@ Note: **local dev defaults to SQLite** (`~/.vans_coding_router/router.db`). When
 ```powershell
 docker compose up -d
 $env:DATABASE_URL = "postgresql://vcr:vcr@localhost:5432/vans_coding_router"
-uv run uvicorn app:app --reload
+uv run uvicorn app:app --reload --ws-ping-timeout 120
 ```
