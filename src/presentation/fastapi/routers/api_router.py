@@ -719,6 +719,7 @@ def create_api_router(
             auth_context,
             partial(_close_relayed_session, ws),
             log_failure=partial(_log_relayed_session_failure, ws),
+            client_ip=_client_ip(ws),
         )
 
     @router.websocket("/v1/realtime")

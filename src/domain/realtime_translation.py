@@ -6,9 +6,6 @@ from typing import Any
 
 from src.domain.errors import RealtimeTranslationError
 
-# The address, and its name in Token Usage.
-REALTIME_TRANSLATIONS_PATH = "/v1/realtime/translations"
-
 DEFAULT_LANGUAGE = "en"
 # At the end, OpenAI translates the sound that it still has. It can take this long.
 LAST_TRANSLATION_WAIT_SECONDS = 5

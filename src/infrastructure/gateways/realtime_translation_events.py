@@ -14,6 +14,7 @@ from src.domain.client_event_rules import ClientEventRefused
 from src.domain.errors import UpstreamTransportError
 from src.domain.realtime_translation import LAST_TRANSLATION_WAIT_SECONDS, opening_session_update
 from src.domain.realtime_translation_settings import CLOSE, check_translation_event
+from src.domain.realtime_translation_words import RealtimeTranslationWords
 from src.infrastructure.gateways.relayed_session import SendToOpenAI, ToProgram
 
 _CLOSED = "session.closed"
@@ -26,10 +27,12 @@ class RealtimeTranslationEvents:
     openai_left = "OpenAI 結束了這次口譯，請重新開始"
     last_events_seconds = LAST_TRANSLATION_WAIT_SECONDS
 
-    def __init__(self, *, begun: Callable[[], None], sound_sent: Callable[[int], None]) -> None:
+    def __init__(
+        self, words: RealtimeTranslationWords, *, begun: Callable[[], None], sound_sent: Callable[[int], None]
+    ) -> None:
+        self._words = words
         # Called one time, at the first event that shows that OpenAI took the translation.
         self._begun = begun
-        self._has_begun = False
         # Called with the length in bytes, after OpenAI got the sound.
         self._sound_sent = sound_sent
         # The program or the router asked OpenAI to end the session.
@@ -52,11 +55,11 @@ class RealtimeTranslationEvents:
         return None
 
     def from_openai(self, event: dict[str, Any], text: str) -> ToProgram:
-        kind = event.get("type")
-        # OpenAI can take the connection and refuse the translation then.
-        if not self._has_begun and kind not in ("error", _CLOSED):
-            self._has_begun = True
+        had_begun = self._words.begun
+        self._words.hear(event)
+        if self._words.begun and not had_begun:
             self._begun()
+        kind = event.get("type")
         if kind == _CLOSED:
             if not self._close_asked:
                 raise UpstreamTransportError(self.openai_left)

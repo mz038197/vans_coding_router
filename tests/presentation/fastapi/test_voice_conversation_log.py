@@ -71,16 +71,11 @@ def hold(world, *events: dict, sent: tuple[dict, ...] = (), model: str = REALTIM
 
 
 def logs(world, resource_type: str = "voice") -> list[dict]:
-    return world.repo.list_prompt_logs(
-        world.teacher["id"], world.klass["id"], api_endpoints=endpoints_of_resource_type(resource_type)
-    )
+    return world.prompt_logs(resource_type)
 
 
 def turns(world) -> list[tuple[str, str]]:
-    """Who said what in the only Prompt Log, in its order."""
-    [log] = logs(world)
-    detail = world.repo.get_prompt_log(world.teacher["id"], world.klass["id"], log["id"])
-    return [(turn["role"], turn["content"]) for turn in detail["messages"]]
+    return world.logged_turns("voice")
 
 
 # What the log holds.

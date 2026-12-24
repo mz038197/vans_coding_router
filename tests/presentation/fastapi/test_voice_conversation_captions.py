@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from src.domain.log_resource_type import endpoints_of_resource_type
 from voice_conversation_fakes import REALTIME, VoiceWorld, response_created, response_done, wait_for
 
 SPOKEN = "（語音，沒有開字幕）"
@@ -143,12 +142,7 @@ def hold(world, *events: dict) -> dict:
 
 
 def turns(world) -> list[tuple[str, str]]:
-    """Who said what in the only Prompt Log, in its order."""
-    [log] = world.repo.list_prompt_logs(
-        world.teacher["id"], world.klass["id"], api_endpoints=endpoints_of_resource_type("voice")
-    )
-    detail = world.repo.get_prompt_log(world.teacher["id"], world.klass["id"], log["id"])
-    return [(turn["role"], turn["content"]) for turn in detail["messages"]]
+    return world.logged_turns("voice")
 
 
 # The usage and the cost. One minute costs US$0.0045.

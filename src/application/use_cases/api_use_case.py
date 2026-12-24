@@ -14,7 +14,6 @@ from src.infrastructure.logging.message_preview import (
     IMAGES_PATH,
     REALTIME_PATH,
     RESPONSES_PATH,
-    VOICE_CONVERSATION_PATH,
     WEB_FETCH_PATH,
     WEB_SEARCH_PATH,
     build_message_preview,
@@ -1346,20 +1345,25 @@ class ApiUseCase:
         except Exception:
             _logger.exception("The log of captions failed for %s", model_id)
 
-    def log_voice_conversation(
-        self, model_id: str, turns: list[dict[str, Any]], client_ip: str | None, auth_context: AuthContext
+    def log_relayed_session(
+        self,
+        api_endpoint: str,
+        model_id: str,
+        messages: list[dict[str, Any]],
+        client_ip: str | None,
+        auth_context: AuthContext,
     ) -> None:
-        """Store the Prompt Log of one conversation that ended. A failure goes only to the server log.
+        """Store the Prompt Log of one relayed session that ended. A failure goes only to the server log.
 
         Its Token Usage is not recorded here. It has no line in the request log file: that file
         keeps the words also when the sitting has its Prompt Logs switched off.
         """
         try:
             self._store_prompt_log(
-                auth_context, turns, model_id, "ok", client_ip, None, None, VOICE_CONVERSATION_PATH, None
+                auth_context, messages, model_id, "ok", client_ip, None, None, api_endpoint, None
             )
         except Exception:
-            _logger.exception("Prompt log write failed for %s on %s", model_id, VOICE_CONVERSATION_PATH)
+            _logger.exception("Prompt log write failed for %s on %s", model_id, api_endpoint)
 
     def _prepare_audio_transcriptions_fields(self, fields: dict[str, Any]) -> None:
         prepare = getattr(self.gateway, "prepare_audio_transcriptions_fields", None)

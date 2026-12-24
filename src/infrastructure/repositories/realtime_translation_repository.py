@@ -3,8 +3,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from src.domain.realtime_translation import REALTIME_TRANSLATIONS_PATH
 from src.domain.realtime_translation_usage import RealtimeTranslation
+from src.infrastructure.logging.message_preview import REALTIME_TRANSLATION_PATH
 from src.infrastructure.repositories.relayed_session_table import RelayedSessionTable, RelayedSessionTableMixin
 
 # OpenAI reports no tokens, so the Token Usage record has none.
@@ -12,7 +12,7 @@ _TABLE = RelayedSessionTable(
     name="realtime_translations",
     id_column="translation_id",
     usage_columns=("sound_seconds", "cost_usd"),
-    api_endpoint=REALTIME_TRANSLATIONS_PATH,
+    api_endpoint=REALTIME_TRANSLATION_PATH,
 )
 
 
