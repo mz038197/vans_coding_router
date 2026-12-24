@@ -205,6 +205,7 @@ def create_api_router(
     auth_use_case: AuthUseCase | None = None,
     realtime_connect: UpstreamConnect | None = None,
     realtime_prices: Mapping[str, TokenPrices] | None = None,
+    realtime_caption_prices: Mapping[str, float] | None = None,
     realtime_clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     realtime_sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
 ) -> APIRouter:
@@ -212,7 +213,12 @@ def create_api_router(
     auth = auth_use_case or AuthUseCase(api_key_repo=api_use_case.api_key_repo)
     connect = realtime_connect or _default_realtime_connect
     voice_conversations = VoiceConversationUseCase(
-        api_use_case, connect, prices=realtime_prices, clock=realtime_clock, sleep=realtime_sleep
+        api_use_case,
+        connect,
+        prices=realtime_prices,
+        caption_prices=realtime_caption_prices,
+        clock=realtime_clock,
+        sleep=realtime_sleep,
     )
 
     @router.get("/health")

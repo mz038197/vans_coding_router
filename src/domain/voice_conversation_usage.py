@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -20,6 +21,9 @@ REASON_ROUTER_ERROR = "router_error"
 REASON_ROUTER_RESTARTED = "router_restarted"
 
 _PRICE_UNIT_TOKENS = 1_000_000
+
+_CAPTION_COMPLETED = "conversation.item.input_audio_transcription.completed"
+_CAPTION_FAILED = "conversation.item.input_audio_transcription.failed"
 
 
 def end_reason(failure: Exception | None) -> str:
@@ -124,28 +128,59 @@ def _reported_tokens(usage: Any) -> tuple[ConversationTokens, bool]:
     return tokens, whole_input and whole_output and whole_cached and fits
 
 
+def _reported_seconds(usage: Any) -> float | None:
+    """The seconds of one caption. None: the report does not tell them."""
+    seconds = usage.get("seconds") if isinstance(usage, dict) else None
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+        return None
+    return float(seconds) if math.isfinite(seconds) and seconds >= 0 else None
+
+
+def _captions_are_on(session: Any) -> bool:
+    """Read the settings that OpenAI uses. `session.updated` always has all of them."""
+    for name in ("audio", "input", "transcription"):
+        session = session.get(name) if isinstance(session, dict) else None
+    return session is not None
+
+
 class VoiceConversationUsage:
     """Collects the usage of one conversation from the events of OpenAI."""
 
     def __init__(self) -> None:
         self.tokens = ConversationTokens()
-        # A response ended without a usage that the router can count.
+        self.caption_seconds = 0.0
+        # A response or a caption ended without a usage that the router can count.
         self.missing = False
         # OpenAI took the conversation. A refusal can also arrive as an `error` event or a close.
         self.begun = False
         self._open: dict[str, None] = {}
         self._done: set[str] = set()
+        self._captions_on = False
+        # The turns of the person whose caption did not come yet, and the captions that came.
+        self._open_captions: set[str] = set()
+        self._done_captions: set[tuple[str, int]] = set()
 
     @property
     def open_responses(self) -> tuple[str, ...]:
         """The ids of the answers that have not ended. With `conversation: "none"` there can be several."""
         return tuple(self._open)
 
+    @property
+    def is_awaited(self) -> bool:
+        """An answer or a caption that OpenAI has not finished still has to report its usage."""
+        return bool(self._open or self._open_captions)
+
     def collect(self, event: Mapping[str, Any]) -> bool:
         """Read one event. True: the usage changed."""
         kind = event.get("type")
         if kind != "error":
             self.begun = True
+        if kind == "session.updated":
+            self._captions_on = _captions_are_on(event.get("session"))
+        elif kind == "input_audio_buffer.committed":
+            self._expect_caption(event.get("item_id"))
+        elif kind in (_CAPTION_COMPLETED, _CAPTION_FAILED):
+            return self._collect_caption(event)
         if kind not in ("response.created", "response.done"):
             return False
         response = event.get("response")
@@ -164,6 +199,25 @@ class VoiceConversationUsage:
         tokens, whole = _reported_tokens(response.get("usage"))
         self.tokens = self.tokens.plus(tokens)
         self.missing = self.missing or not whole
+        return True
+
+    def _expect_caption(self, item_id: Any) -> None:
+        # A caption can come before the event that announces its speech. A committed turn has one part.
+        if self._captions_on and isinstance(item_id, str) and (item_id, 0) not in self._done_captions:
+            self._open_captions.add(item_id)
+
+    def _collect_caption(self, event: Mapping[str, Any]) -> bool:
+        item_id, index = event.get("item_id"), event.get("content_index")
+        if isinstance(item_id, str):
+            part = (item_id, index if isinstance(index, int) else 0)
+            if part in self._done_captions:
+                return False
+            self._done_captions.add(part)
+            self._open_captions.discard(item_id)
+        # A failed caption reports no usage, and OpenAI does not say whether it costs something.
+        seconds = _reported_seconds(event.get("usage"))
+        self.caption_seconds += seconds or 0.0
+        self.missing = self.missing or seconds is None
         return True
 
 
@@ -188,11 +242,18 @@ class VoiceConversation:
     ended_at: datetime | None = None
     end_reason: str | None = None
 
-    def with_usage(self, usage: VoiceConversationUsage, prices: TokenPrices | None) -> VoiceConversation:
+    def with_usage(
+        self, usage: VoiceConversationUsage, prices: TokenPrices | None, caption_price: float | None
+    ) -> VoiceConversation:
+        """`caption_price` is for one minute. Without captions their cost is 0, also when it is not known."""
+        minutes = usage.caption_seconds / 60
+        caption_cost = 0.0 if not minutes else None if caption_price is None else minutes * caption_price
         return replace(
             self,
             tokens=usage.tokens,
             conversation_cost_usd=None if prices is None else prices.cost_usd(usage.tokens),
+            caption_seconds=usage.caption_seconds,
+            caption_cost_usd=caption_cost,
             incomplete=usage.missing,
         )
 
