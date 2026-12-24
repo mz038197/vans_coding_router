@@ -2,6 +2,7 @@ from src.domain.decision_model import is_decision_shelf_model
 from src.domain.model_shelf import (
     LIVE_SHELF_KEY,
     REALTIME_SHELF_KEY,
+    REALTIME_TRANSCRIPTION_SHELF_KEY,
     is_image_shelf_model,
     shelf_model_ids,
     student_side_document,
@@ -80,3 +81,25 @@ def test_a_student_chat_document_leaves_out_the_realtime_shelf_and_its_field():
 def test_a_model_cannot_be_on_realtime_and_another_shelf(other):
     with pytest.raises(ValueError, match="只能屬於一個架"):
         normalize_session_chat_language_models([{"models": [{"id": REALTIME_ID, "realtimeShelf": True, other: True}]}])
+
+
+CAPTIONS_ID = "openai@gpt-live-transcribe"
+
+
+def test_captions_models_are_on_their_own_shelf_and_not_in_a_student_chat_document():
+    document = normalize_session_chat_language_models(
+        [{"models": [{"id": "openrouter@text"}, {"id": CAPTIONS_ID, "realtimeTranscriptionShelf": True}]}]
+    )
+    assert shelf_model_ids(document, REALTIME_TRANSCRIPTION_SHELF_KEY) == [CAPTIONS_ID]
+    assert shelf_model_ids(document, "speechTranscriptionShelf") == []
+    assert shelf_model_ids(document, REALTIME_SHELF_KEY) == []
+    [provider] = student_side_document(document)
+    assert [model["id"] for model in provider["models"]] == ["openrouter@text"]
+
+
+@pytest.mark.parametrize("other", ["speechTranscriptionShelf", "realtimeShelf"])
+def test_a_model_cannot_be_on_the_captions_shelf_and_another_shelf(other):
+    with pytest.raises(ValueError, match="只能屬於一個架"):
+        normalize_session_chat_language_models(
+            [{"models": [{"id": CAPTIONS_ID, "realtimeTranscriptionShelf": True, other: True}]}]
+        )

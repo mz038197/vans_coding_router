@@ -365,17 +365,15 @@ def test_a_conversation_model_in_a_sitting_without_conversations_gives_the_reaso
     assert "沒有勾選語音對話（Realtime）的模型" in error["message"]
 
 
-@pytest.mark.parametrize(
-    ("model", "intent"), [(REALTIME, "transcription"), ("openai@gpt-realtime-whisper", None), (CAPTIONS, None)]
-)
-def test_captions_in_a_sitting_without_captions_keep_their_reason(world, model, intent):
+@pytest.mark.parametrize("model", [REALTIME, "openai@gpt-realtime-whisper", CAPTIONS])
+def test_captions_in_a_sitting_without_captions_keep_their_reason(world, model):
     world.check(choice="picked")
-    with world.open(model, intent=intent) as ws:
+    with world.open(model, intent="transcription") as ws:
         _error, closed = read_failure(ws)
-    assert closed.reason == "speech_transcription_disabled"
+    assert closed.reason == "realtime_transcription_disabled"
 
 
 def test_a_model_on_the_captions_shelf_gives_captions_whatever_its_name(world):
     world.check(captions=(REALTIME,), choice="picked")
-    with world.open(REALTIME):
+    with world.open(REALTIME, intent="transcription"):
         assert world.upstream().url.endswith("?intent=transcription")

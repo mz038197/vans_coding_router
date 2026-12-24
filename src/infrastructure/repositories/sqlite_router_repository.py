@@ -258,6 +258,8 @@ class SqliteRouterRepository(RouterRepositoryBase):
             self._ensure_column(conn, "portal_sessions", "sign_in_method", "TEXT NOT NULL DEFAULT 'google'")
             # VC-279 (ADR 0116): the Google photo address. Delete after production and the owner's SQLite have both run it.
             self._ensure_column(conn, "users", "picture_url", "TEXT")
+            # ADR 0119: gpt-live-transcribe gets the captions shelf. Delete after production and the owner's SQLite have both run it.
+            self._move_live_transcribe_to_captions_shelf(conn)
 
     def _ensure_column(self, conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
         columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}

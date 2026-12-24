@@ -51,6 +51,7 @@ from src.domain.model_shelf import (
     IMAGE_SHELF_KEY,
     LIVE_SHELF_KEY,
     REALTIME_SHELF_KEY,
+    REALTIME_TRANSCRIPTION_SHELF_KEY,
     SPEECH_SHELF_KEY,
     SPEECH_TRANSCRIPTION_SHELF_KEY,
     student_side_document,
@@ -58,6 +59,7 @@ from src.domain.model_shelf import (
 )
 from src.domain.classroom_model_choice import AUTOMATIC_MODELS, choice_accepts_model, student_list_ids
 from src.domain.vcr_auto import SELECTOR_USAGE_ENDPOINT, VCR_AUTO_MODEL_ID
+from src.domain.voice_conversation import is_openai_model
 from src.domain.entities.auth import AuthContext
 from src.domain.entities.chat import ChatCompletionRequest, ChatMessage
 from src.domain.session_model_allowlist import allowlist_from_document, is_model_allowed
@@ -67,11 +69,14 @@ from src.domain.errors import (
     ImageGenerationDisabledError,
     LiveDisabledError,
     ModelNotAllowedError,
+    RealtimeTranscriptionDisabledError,
+    RealtimeTranscriptionNotSupportedError,
     SpeechTranscriptionDisabledError,
     SpeechTranscriptionNotSupportedError,
     StatefulResponsesNotSupportedError,
     TtsDisabledError,
     VoiceConversationDisabledError,
+    VoiceConversationModelNotAllowedError,
     WebFetchDisabledError,
     WebFetchUnavailableError,
     WebSearchDisabledError,
@@ -139,7 +144,7 @@ class ApiUseCase:
         if auth_context is not None and auth_context.session_id is not None:
             return self._openai_model_list(
                 student_list_ids(
-                    self._classroom_model_choice(auth_context),
+                    self.classroom_model_choice(auth_context),
                     self._text_model_ids(auth_context),
                 )
             )
@@ -451,13 +456,25 @@ class ApiUseCase:
         return self._shelf_student_list(auth_context, REALTIME_SHELF_KEY)
 
     def assert_realtime_allowed(self, auth_context: AuthContext | None, model_id: Any) -> None:
-        self._assert_shelf_allowed(auth_context, REALTIME_SHELF_KEY, model_id, VoiceConversationDisabledError)
+        choice = self.classroom_model_choice(auth_context)
+        try:
+            self._assert_shelf_allowed(
+                auth_context,
+                REALTIME_SHELF_KEY,
+                model_id,
+                lambda: VoiceConversationDisabledError(choice),
+            )
+        except ModelNotAllowedError:
+            raise VoiceConversationModelNotAllowedError(choice) from None
 
     def realtime_shelf_model_ids(self, auth_context: AuthContext | None) -> list[str]:
         return self._shelf_model_ids(auth_context, REALTIME_SHELF_KEY)
 
-    def transcription_shelf_model_ids(self, auth_context: AuthContext | None) -> list[str]:
-        return self._shelf_model_ids(auth_context, SPEECH_TRANSCRIPTION_SHELF_KEY)
+    async def realtime_transcription_models(
+        self,
+        auth_context: AuthContext | None = None,
+    ) -> dict[str, Any]:
+        return self._shelf_student_list(auth_context, REALTIME_TRANSCRIPTION_SHELF_KEY)
 
     async def decision_models(
         self,
@@ -500,7 +517,7 @@ class ApiUseCase:
         if auth_context is None or auth_context.session_id is None:
             return self._openai_model_list([])
         return self._openai_model_list(
-            student_list_ids(self._classroom_model_choice(auth_context), ids)
+            student_list_ids(self.classroom_model_choice(auth_context), ids)
         )
 
     async def audio_speech_stream(
@@ -596,7 +613,7 @@ class ApiUseCase:
             )
             return
         if self._classroom_session(auth_context) and not choice_accepts_model(
-            self._classroom_model_choice(auth_context),
+            self.classroom_model_choice(auth_context),
             model_id,
             self._text_model_ids(auth_context),
         ):
@@ -733,12 +750,24 @@ class ApiUseCase:
             SpeechTranscriptionDisabledError,
         )
 
+    def _assert_realtime_transcription_allowed(
+        self,
+        auth_context: AuthContext | None,
+        model_id: Any,
+    ) -> None:
+        self._assert_shelf_allowed(
+            auth_context,
+            REALTIME_TRANSCRIPTION_SHELF_KEY,
+            model_id,
+            RealtimeTranscriptionDisabledError,
+        )
+
     def _assert_shelf_allowed(
         self,
         auth_context: AuthContext | None,
         shelf_key: str,
         model_id: Any,
-        disabled_error: type[Exception],
+        disabled_error: Callable[[], Exception],
     ) -> None:
         if self._held_personal_key(auth_context):
             self._assert_holder_shelf(
@@ -757,7 +786,7 @@ class ApiUseCase:
         if not ids:
             raise disabled_error()
         if self._classroom_session(auth_context) and not choice_accepts_model(
-            self._classroom_model_choice(auth_context),
+            self.classroom_model_choice(auth_context),
             model_id,
             ids,
         ):
@@ -873,7 +902,7 @@ class ApiUseCase:
         """
         if self._is_personal_api_key(auth_context):
             return self._holder_template(auth_context), AUTOMATIC_MODELS
-        choice = self._classroom_model_choice(auth_context)
+        choice = self.classroom_model_choice(auth_context)
         getter = getattr(self.api_key_repo, "get_session_chat_language_models", None)
         if choice != AUTOMATIC_MODELS or not callable(getter):
             return None, choice
@@ -1191,7 +1220,7 @@ class ApiUseCase:
         self,
         shelf_ids: list[str],
         model_id: Any,
-        empty_error: type[Exception],
+        empty_error: Callable[[], Exception],
     ) -> None:
         if not shelf_ids:
             raise empty_error()
@@ -1214,7 +1243,8 @@ class ApiUseCase:
             and callable(getattr(self.api_key_repo, "get_classroom_model_choice", None))
         )
 
-    def _classroom_model_choice(self, auth_context: AuthContext | None) -> str | None:
+    def classroom_model_choice(self, auth_context: AuthContext | None) -> str | None:
+        """The Classroom Model Choice of the sitting. None: a Personal API Key, or a sitting with no choice yet."""
         if not self._classroom_session(auth_context):
             return None
         return self.api_key_repo.get_classroom_model_choice(auth_context.session_id)
@@ -1224,12 +1254,15 @@ class ApiUseCase:
         model_id: str,
         auth_context: AuthContext | None = None,
     ) -> tuple[RealtimeUpstreamTarget, Callable[[], Awaitable[None]] | None, str]:
-        self._assert_speech_transcription_allowed(auth_context, model_id)
+        self._assert_realtime_transcription_allowed(auth_context, model_id)
         if not self._use_vcr_auto_walk(model_id, auth_context):
             return self.validate_realtime_request(model_id, auth_context), None, model_id
-        model_ids = self._shelf_model_ids(auth_context, SPEECH_TRANSCRIPTION_SHELF_KEY)
+        model_ids = self._shelf_model_ids(auth_context, REALTIME_TRANSCRIPTION_SHELF_KEY)
         if not model_ids:
-            raise SpeechTranscriptionDisabledError()
+            raise RealtimeTranscriptionDisabledError()
+        model_ids = [candidate for candidate in model_ids if is_openai_model(candidate)]
+        if not model_ids:
+            raise RealtimeTranscriptionNotSupportedError()
         lease = getattr(self.gateway, "lease_realtime", None)
         if not callable(lease):
             raise SpeechTranscriptionNotSupportedError("此 gateway 不支援 realtime transcription")
@@ -1247,7 +1280,9 @@ class ApiUseCase:
         model_id: str,
         auth_context: AuthContext | None = None,
     ) -> RealtimeUpstreamTarget:
-        self._assert_speech_transcription_allowed(auth_context, model_id)
+        self._assert_realtime_transcription_allowed(auth_context, model_id)
+        if not is_openai_model(model_id):
+            raise RealtimeTranscriptionNotSupportedError()
         resolve = getattr(self.gateway, "resolve_realtime", None)
         if not callable(resolve):
             raise SpeechTranscriptionNotSupportedError(

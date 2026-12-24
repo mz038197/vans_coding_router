@@ -728,22 +728,27 @@ async def test_stream_that_already_produced_output_does_not_switch_model(tmp_pat
 
 
 @pytest.mark.asyncio
-async def test_realtime_vcr_auto_uses_the_transcription_shelf_in_order(tmp_path):
-    harness = _Harness(tmp_path, cap=1, timeout=30)
-    first = "ollama_cloud@whisper-1"
-    second = "openrouter@openai/whisper-2"
-    harness.set_models([_model(FIRST), _model(first, speechTranscriptionShelf=True), _model(second, speechTranscriptionShelf=True)])
-    held = await harness.ollama._pool.acquire()
-    try:
-        target, release, model_id = await harness.api.open_realtime(VCR_AUTO_MODEL_ID, harness.auth())
-    finally:
-        await harness.ollama._pool.release(held)
+async def test_realtime_vcr_auto_takes_one_slot_of_the_first_model_that_gives_captions(tmp_path):
+    harness = _Harness(tmp_path)
+    openai = _provider("openai")
+    harness.gateway.gateways["openai"] = openai
+    first = "openrouter@openai/gpt-transcribe"
+    second = "openai@gpt-live-transcribe"
+    harness.set_models(
+        [
+            _model(FIRST),
+            _model(first, realtimeTranscriptionShelf=True),
+            _model(second, realtimeTranscriptionShelf=True),
+        ]
+    )
+    target, release, model_id = await harness.api.open_realtime(VCR_AUTO_MODEL_ID, harness.auth())
     assert model_id == second
-    assert target.upstream_model == "openai/whisper-2"
-    assert target.provider_name == "openrouter"
-    assert harness.openrouter._pool.in_flight_snapshot() == [1]
-    await release()
+    assert target.upstream_model == "gpt-live-transcribe"
+    assert target.provider_name == "openai"
     assert harness.openrouter._pool.in_flight_snapshot() == [0]
+    assert openai._pool.in_flight_snapshot() == [1]
+    await release()
+    assert openai._pool.in_flight_snapshot() == [0]
 
 
 def test_chat_stream_unexpected_exception_hides_the_exception_text(tmp_path, caplog):

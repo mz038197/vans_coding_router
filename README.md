@@ -122,11 +122,14 @@ Supported endpoints:
 - `GET /v1/images/models`
 - `POST /v1/audio/speech` (TTS; classroom keys must name a speech-shelf Model ID, e.g. `openai@gpt-4o-mini-tts`)
 - `POST /v1/audio/transcriptions` (file STT; classroom keys must name a speech-transcription-shelf Model ID, e.g. `openai@gpt-transcribe`; `stream=true` works only with an OpenAI model: an OpenRouter model returns 400, and `vcr-auto` leaves OpenRouter models out)
-- `WS /v1/realtime?model=openai@gpt-live-transcribe` (Realtime transcription proxy; same speech-transcription shelf as file transcription)
+  - `gpt-live-transcribe` gives captions only. For a sound file, use another model, such as `openai@gpt-transcribe`.
+- `WS /v1/realtime?model=openai@gpt-live-transcribe&intent=transcription` (captions while you speak; needs a Model ID on the shelf 即時字幕, or `vcr-auto`; see "Conversation or captions" in [Voice Conversations](#voice-conversations))
+  - You must add `&intent=transcription`, also when you name a captions model. Without it, the address asks for a conversation.
   - The router starts an OpenAI transcription session with the model in the URL. A `session.update` can set the audio format, the language and more, but it cannot change the model.
   - Send audio with `input_audio_buffer.append` (24 kHz mono PCM16 by default). `gpt-live-transcribe` sends text while the audio arrives. Send `input_audio_buffer.commit` at the end of each turn to get the final text.
   - When the router refuses or loses a session, it sends an `error` event with `code` and `message`, and then closes the socket. The close reason is the same `code`.
-  - With `vcr-auto`, you must add `&intent=transcription` to get captions. Without it, `vcr-auto` asks for a conversation. See [Voice Conversations](#voice-conversations).
+  - `vcr-auto` takes the first OpenAI model of the shelf 即時字幕 that is available. It skips the models of other providers, because they cannot give captions yet.
+- `GET /v1/realtime/transcription/models` (the Model IDs of the shelf 即時字幕, for captions)
 - `WS /v1/realtime?model=openai@gpt-realtime-2.1` (talk with a realtime model by sound; needs a realtime-shelf Model ID or `vcr-auto`; see [Voice Conversations](#voice-conversations))
 - `GET /v1/realtime/models` (the realtime-shelf Model IDs for Voice Conversations)
 - `GET /v1/realtime/usage` (the estimated cost of your Voice Conversations this month)
@@ -193,27 +196,38 @@ OpenAI sends sound faster than real time. Read the events in a task of their own
 
 A browser WebSocket cannot send an `Authorization` header. The route also accepts the key in the address: `?model=vcr-auto&api_key=<key>`. The key is then a part of the address, so do not share or log that address, and do not write the key into the code of a page. A program that is not a browser can also use the header `x-api-key`.
 
-**Conversation or captions**: `/v1/realtime` does both. The address decides:
+**Conversation or captions**: `/v1/realtime` does both. Only the address decides which one you get, for `vcr-auto` and for a named Model ID. Then the router looks at the shelf of that feature. When the teacher checked no model there, the feature is off.
 
-| `model` | No `intent` | `intent=transcription` |
-|---------|-------------|------------------------|
-| A Model ID on the realtime shelf | Conversation | Refused (`voice_conversation_no_captions`) |
-| A Model ID on the speech-transcription shelf | Captions | Captions |
-| `vcr-auto` | Conversation | Captions |
+| Address | What you get | Shelf |
+|---------|--------------|-------|
+| `/v1/realtime` | Conversation | 語音對話（Realtime） |
+| `/v1/realtime` with `intent=transcription` | Captions | 即時字幕 |
+| `/v1/audio/transcriptions` | The text of a sound file | 語音轉文字（STT） |
 
-**An older program that uses `vcr-auto` for captions does not work without `&intent=transcription`.** Add it to the address. A program that names a captions model does not need it.
+**An older program that gets captions without `&intent=transcription` does not work any more.** Add it to the address, also when the program names a captions model such as `openai@gpt-live-transcribe`.
 
-Choose the address of a `vcr-auto` program in this way:
+Choose the address in this way:
 
-- **Only captions**: add `&intent=transcription`.
+- **Only captions**: add `&intent=transcription`, for example `wss://ai.vanscoding.com/v1/realtime?model=vcr-auto&intent=transcription`. With Picked Models, use a Model ID from `GET /v1/realtime/transcription/models` in place of `vcr-auto`.
 - **Only a conversation**: do not add `intent`.
 - **A conversation with captions of your words**: do not add `intent`. After the connect, turn on `audio.input.transcription` with a `session.update`, for example `{"type": "session.update", "session": {"type": "realtime", "audio": {"input": {"transcription": {}}}}}`.
 
-For `vcr-auto`, the models that the teacher checks decide only what is allowed. They do not change what the address means. When no realtime model is checked, `vcr-auto` without `intent` is refused (`voice_conversation_disabled`). It does not give captions.
+The models that the teacher checks do not change what the address means. When no realtime model is checked, an address without `intent` is refused (`voice_conversation_disabled`). It does not give captions.
+
+With `intent=transcription`, the router can refuse the start with one of these codes. The close code is 1008:
+
+| Code | Meaning |
+|------|---------|
+| `realtime_transcription_disabled` | No model is on the shelf 即時字幕 for this key |
+| `realtime_transcription_not_supported` | The model is on the shelf 即時字幕, but it is not an OpenAI model. For `vcr-auto`: the shelf has no OpenAI model |
+| `voice_conversation_no_captions` | The model is on the shelf 語音對話（Realtime）, so it cannot give only captions |
+| `model_not_allowed` | This key cannot use this model name for captions. A sitting with Automatic Models accepts only `vcr-auto`. A sitting with Picked Models accepts only the Model IDs on the shelf |
+
+Captions also use `invalid_api_key`, `upstream_busy`, `upstream_unavailable`, `upstream_error` and `realtime_proxy_error` from the table of end codes below.
 
 In a conversation, `vcr-auto` takes the first OpenAI model of the realtime shelf that is available.
 
-`GET /v1/realtime/models` answers in the OpenAI list format: `{"object": "list", "data": [{"id": "...", "object": "model"}]}`. With Picked Models it lists the checked Model IDs. With Automatic Models it lists only `vcr-auto`, also when the realtime shelf is empty. A Personal API Key gets `vcr-auto` and then its Model IDs, or an empty list.
+`GET /v1/realtime/models` answers in the OpenAI list format: `{"object": "list", "data": [{"id": "...", "object": "model"}]}`. With Picked Models it lists the checked Model IDs. With Automatic Models it lists only `vcr-auto`, also when the realtime shelf is empty. A Personal API Key gets `vcr-auto` and then its Model IDs, or an empty list. `GET /v1/realtime/transcription/models` follows the same rules for the shelf 即時字幕. It can also list a model that is not an OpenAI model. The router refuses that model for captions.
 
 **Settings**: `session.update` and `response.create` follow the same rules. `truncation` and `audio.input` are only in `session.update`.
 
@@ -257,16 +271,16 @@ A program that is connected but reads nothing gets no reason. The conversation s
 | `voice_conversation_check_failed` | 1008 | The router could not check the key and the sitting, three times in a row. Connect again later |
 | `invalid_api_key` | 1008 | At the start: the key is wrong or expired, or the sitting has not started |
 | `voice_conversation_disabled` | 1008 | At the start: no realtime model is checked for this key |
-| `model_not_allowed` | 1008 | At the start: this key cannot use this model name. A sitting with Automatic Models accepts only `vcr-auto` |
+| `model_not_allowed` | 1008 | At the start: this key cannot use this model name for a conversation. A sitting with Automatic Models accepts only `vcr-auto`. For captions, add `&intent=transcription` to the address. With Automatic Models, use `vcr-auto`. With Picked Models, use a Model ID from the shelf 即時字幕. With a Personal API Key, you can use either |
 | `voice_conversation_not_supported` | 1008 | At the start: the model is not an OpenAI model |
-| `voice_conversation_no_captions` | 1008 | At the start: `intent=transcription` with a realtime model |
+| `voice_conversation_no_captions` | 1008 | At the start: `intent=transcription` with a Model ID on the realtime shelf |
 | `voice_conversation_user_required` | 1008 | At the start: the key has no holder |
 | `upstream_busy` | 1013 | At the start: all connections of the router to OpenAI are in use. Try again later |
 | `upstream_unavailable` | 1013 | The router cannot reach OpenAI, or the connection ended |
 | `upstream_error` | 1011 | OpenAI refused or ended the conversation. `message` gives the reason |
 | `realtime_proxy_error` | 1011 | An error in the router |
 
-The router checks the key and the shelf every 15 seconds. An address that gives captions has the codes of captions, such as `speech_transcription_disabled`.
+The router checks the key and the shelf every 15 seconds. It does not do this for captions.
 
 **Usage**: there is no monthly limit. `GET /v1/realtime/usage` gives the cost of your conversations in this month (Taiwan time), over all your sittings and keys. A conversation belongs to the month of its start.
 
@@ -306,7 +320,7 @@ The audio and video go straight from the caller to OpenAI, not through the route
 
 `/v1/responses` is stateless in this router. Requests with `previous_response_id` are rejected.
 
-Image generation, Speech, and Speech Transcription for a Classroom API Key follow the Model IDs checked onto that sitting's image, speech, and speech-transcription shelves. None checked means that call is off. `GET /v1/images/models` for a Classroom API Key returns only the checked Image Generation Models. A Personal API Key follows the shelves on its holder's Router Model Template: a non-empty shelf lists `vcr-auto` first, then those Model IDs, and an empty shelf lists nothing and refuses the call. Prompt logging stays a session switch.
+Image generation, Speech, File Transcription, and captions for a Classroom API Key follow the Model IDs checked onto that sitting's image, speech, speech-transcription, and realtime-transcription (即時字幕) shelves. None checked means that call is off. `GET /v1/images/models` for a Classroom API Key returns only the checked Image Generation Models. A Personal API Key follows the shelves on its holder's Router Model Template: a non-empty shelf lists `vcr-auto` first, then those Model IDs, and an empty shelf lists nothing and refuses the call. Prompt logging stays a session switch.
 
 ## Portal Flow
 

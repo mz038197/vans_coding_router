@@ -44,7 +44,6 @@ def world(tmp_path):
     ("model", "intent", "realtime", "url"),
     [
         (REALTIME, None, (REALTIME,), CONVERSATION_URL),
-        (CAPTIONS, None, (REALTIME,), CAPTIONS_URL),
         (CAPTIONS, "transcription", (REALTIME,), CAPTIONS_URL),
         ("vcr-auto", None, (REALTIME,), CONVERSATION_URL),
         ("vcr-auto", "transcription", (REALTIME,), CAPTIONS_URL),
@@ -123,7 +122,7 @@ def test_a_key_with_no_user_gets_captions_and_no_conversation(world, fake_repo):
         for model in (REALTIME, "vcr-auto"):
             _refused(world, model, "voice_conversation_user_required", key="valid-key")
         for model in (CAPTIONS, "openai@gpt-realtime-whisper"):
-            with world.open(model, key="valid-key"):
+            with world.open(model, intent="transcription", key="valid-key"):
                 assert world.upstream().url == CAPTIONS_URL
 
 
@@ -157,14 +156,14 @@ def test_the_router_sends_its_limits_before_the_events_of_the_program(world):
     assert upstream.headers == {"Authorization": f"Bearer {OPENAI_KEY}"}
 
 
-def test_a_conversation_is_not_stored_as_a_transcription(world):
+def test_a_conversation_is_not_stored_as_a_transcription_or_a_caption(world):
     world.check(realtime=(REALTIME,), choice="picked")
     with world.open(REALTIME) as ws:
         world.upstream()
         ws.close()
         wait_for(lambda: world.slots_in_use() == 0)
-    transcriptions = endpoints_of_resource_type("transcript")
-    assert world.repo.list_prompt_logs(world.teacher["id"], world.klass["id"], api_endpoints=transcriptions) == []
+    others = endpoints_of_resource_type("transcript") + endpoints_of_resource_type("caption")
+    assert world.repo.list_prompt_logs(world.teacher["id"], world.klass["id"], api_endpoints=others) == []
 
 
 def test_vcr_auto_takes_the_first_openai_model_of_the_shelf(world):

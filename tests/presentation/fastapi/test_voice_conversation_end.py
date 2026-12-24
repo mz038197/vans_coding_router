@@ -538,7 +538,7 @@ def test_speech_without_an_answer_is_not_waited_for(world, detection):
 
 def test_captions_have_none_of_these_rules(world):
     world.check(captions=(CAPTIONS,))
-    with world.open(CAPTIONS) as first, world.open(CAPTIONS) as second:
+    with world.open(CAPTIONS, intent="transcription") as first, world.open(CAPTIONS, intent="transcription") as second:
         wait_for(lambda: len(world.openai.sockets) == 2)
         assert world.clock.waits() == []
         world.clock.advance(3600)

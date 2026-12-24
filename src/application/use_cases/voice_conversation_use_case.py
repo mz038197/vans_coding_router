@@ -27,7 +27,7 @@ from src.domain.errors import (
 )
 from src.domain.live_call import month_name, month_range
 from src.domain.vcr_auto import VCR_AUTO_MODEL_ID
-from src.domain.voice_conversation import CAPTION_MODEL_ID, is_openai_model, names_a_conversation_model
+from src.domain.voice_conversation import CAPTION_MODEL_ID, is_openai_model
 from src.domain.voice_conversation_end import (
     VoiceConversationClassEndedError,
     VoiceConversationKeyInvalidError,
@@ -62,21 +62,15 @@ class VoiceConversationUseCase:
         self._running = RunningVoiceConversations()
 
     def is_asked_for(self, model_id: str, intent: str, auth: AuthContext) -> bool:
-        """Whether this address gives a conversation. False: captions, with the rules of captions."""
-        captions = intent == TRANSCRIPTION_INTENT
-        if model_id == VCR_AUTO_MODEL_ID:
-            # Only the address decides. The shelf decides later if the conversation is allowed.
-            return not captions
-        if model_id in self._api.realtime_shelf_model_ids(auth):
-            if captions:
-                raise VoiceConversationNoCaptionsError()
+        """Whether this address gives a conversation. False: captions, with the rules of captions.
+
+        Only the address decides (ADR 0119). The shelf of that feature decides later if it is allowed.
+        """
+        if intent != TRANSCRIPTION_INTENT:
             return True
-        # On neither shelf: the name decides which feature gives the reason of the refusal.
-        return (
-            not captions
-            and names_a_conversation_model(model_id)
-            and model_id not in self._api.transcription_shelf_model_ids(auth)
-        )
+        if model_id != VCR_AUTO_MODEL_ID and model_id in self._api.realtime_shelf_model_ids(auth):
+            raise VoiceConversationNoCaptionsError(self._api.classroom_model_choice(auth))
+        return False
 
     async def run(
         self,

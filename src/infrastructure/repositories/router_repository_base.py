@@ -17,7 +17,14 @@ from src.domain.decision_model import (
     normalize_decision_model,
 )
 from src.domain.auto_tier import TierSelection, without_auto_tiers
-from src.domain.model_shelf import student_side_document, shelf_model_ids
+from src.domain.model_shelf import (
+    REALTIME_TRANSCRIPTION_SHELF_KEY,
+    SPEECH_TRANSCRIPTION_SHELF_KEY,
+    document_providers,
+    is_speech_transcription_shelf_model,
+    shelf_model_ids,
+    student_side_document,
+)
 from src.domain.class_session_in_progress import class_in_progress
 from src.domain.classroom_model_choice import (
     AUTOMATIC_MODELS,
@@ -91,6 +98,33 @@ def _check_session_window(start: datetime, end: datetime) -> None:
     """A Class Session is a start-to-end window; either end may lie in the past (ADR 0091)."""
     if end <= start:
         raise ValueError("結束時間必須晚於開始時間")
+
+
+_LIVE_TRANSCRIBE = "openai@gpt-live-transcribe"
+
+
+def _with_live_transcribe_moved(stored: str | bytes) -> str | None:
+    """The document text with gpt-live-transcribe on the captions shelf, or None when nothing can move."""
+    try:
+        text = stored.decode("utf-8") if isinstance(stored, bytes) else stored
+        document = parse_session_chat_language_models_json(text)
+        moved = False
+        for provider in document_providers(document):
+            models = provider.get("models")
+            for model in models if isinstance(models, list) else []:
+                if is_speech_transcription_shelf_model(model) and model["id"] == _LIVE_TRANSCRIBE:
+                    del model[SPEECH_TRANSCRIPTION_SHELF_KEY]
+                    model[REALTIME_TRANSCRIPTION_SHELF_KEY] = True
+                    moved = True
+        if not moved:
+            return None
+        result = dump_session_chat_language_models_json(document)
+        # A lone surrogate parses, but no database can store it again.
+        result.encode("utf-8")
+        return result
+    except (ValueError, RecursionError):
+        # A damaged document stays as it is and must not stop the start.
+        return None
 
 
 class RouterRepositoryBase(LiveCallRepositoryMixin, VoiceConversationRepositoryMixin, ABC):
@@ -524,6 +558,27 @@ class RouterRepositoryBase(LiveCallRepositoryMixin, VoiceConversationRepositoryM
             return int(row["id"])
         cur = conn.execute(self._sql(query), params)
         return int(cur.lastrowid)
+
+    def _move_live_transcribe_to_captions_shelf(self, conn: Any) -> None:
+        for table, key, column in (
+            ("class_sessions", "id", "session_chat_language_models_json"),
+            ("router_model_templates", "user_id", "document_json"),
+        ):
+            # SQLite can hold text that is not UTF-8. Read as text, one such document fails the whole query.
+            stored = f"CAST({column} AS BLOB)" if self.dialect == "sqlite" else column
+            rows = conn.execute(
+                self._sql(f"SELECT {key} AS id, {stored} AS document FROM {table} WHERE {column} LIKE ? ORDER BY {key}"),
+                (f"%{_LIVE_TRANSCRIBE}%",),
+            ).fetchall()
+            for row in rows:
+                moved = _with_live_transcribe_moved(row["document"])
+                if moved is None:
+                    continue
+                # During a deploy the old version can save the same document; its newer text wins.
+                conn.execute(
+                    self._sql(f"UPDATE {table} SET {column} = ? WHERE {key} = ? AND {stored} = ?"),
+                    (moved, row["id"], row["document"]),
+                )
 
     def _starter_template_json(self) -> str:
         from src.infrastructure.vscode.merge_chat_language_models import load_vans_template

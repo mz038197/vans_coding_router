@@ -90,7 +90,7 @@ def _wait_for(predicate, timeout: float = 1.0) -> None:
     raise AssertionError("timed out waiting for condition")
 
 
-MODEL_PATH = "/v1/realtime?model=openai@gpt-live-transcribe"
+MODEL_PATH = "/v1/realtime?model=openai@gpt-live-transcribe&intent=transcription"
 VALID_KEY = {"Authorization": "Bearer valid-key"}
 SESSION_WITH_MODEL = {
     "type": "session.update",
@@ -131,7 +131,7 @@ def test_realtime_tells_that_vs_code_did_not_fill_in_the_key(fake_repo, fake_gat
 def test_realtime_tells_why_a_model_id_is_refused(fake_repo, fake_logger):
     routing = RoutingGateway({"openai": FakeGateway("openai")})
     client, upstream = _client_with_upstream(fake_repo, routing, fake_logger)
-    with client.websocket_connect("/v1/realtime?model=nobody@x", headers=VALID_KEY) as ws:
+    with client.websocket_connect("/v1/realtime?model=openai@&intent=transcription", headers=VALID_KEY) as ws:
         error, closed = _read_failure(ws)
     assert (closed.code, closed.reason) == (1008, "invalid_model_id")
     assert error["code"] == "invalid_model_id"
@@ -282,7 +282,7 @@ def test_realtime_logs_the_transcript_when_the_provider_fails(
 def test_realtime_proxies_text_and_rewrites_model(fake_repo, fake_gateway, fake_logger):
     client, upstream = _client_with_upstream(fake_repo, fake_gateway, fake_logger)
     with client.websocket_connect(
-        "/v1/realtime?model=openai@gpt-live-transcribe",
+        "/v1/realtime?model=openai@gpt-live-transcribe&intent=transcription",
         headers={"Authorization": "Bearer valid-key"},
     ) as ws:
         ws.send_text(
@@ -296,25 +296,25 @@ def test_realtime_proxies_text_and_rewrites_model(fake_repo, fake_gateway, fake_
 
 
 def test_realtime_proxies_a_provider_without_a_capability_flag(fake_repo, fake_logger):
-    openrouter = FakeGateway("openrouter")
-    openrouter.provider = ProviderSettings(
-        name="openrouter",
-        base_url="https://openrouter.ai/api/v1",
-        api_key="sk-or",
+    openai = FakeGateway("openai")
+    openai.provider = ProviderSettings(
+        name="openai",
+        base_url="https://api.openai.com/v1",
+        api_key="sk-openai",
     )
-    routing = RoutingGateway({"ollama_cloud": FakeGateway("ollama_cloud"), "openrouter": openrouter})
+    routing = RoutingGateway({"ollama_cloud": FakeGateway("ollama_cloud"), "openai": openai})
     client, upstream = _client_with_upstream(fake_repo, routing, FakeRequestLogger())
     with client.websocket_connect(
-        "/v1/realtime?model=openrouter@gpt-live-transcribe",
+        "/v1/realtime?model=openai@gpt-live-transcribe&intent=transcription",
         headers={"Authorization": "Bearer valid-key"},
     ) as ws:
         ws.send_text('{"type":"input_audio_buffer.append"}')
         _wait_for(lambda: bool(upstream.url))
         assert upstream.url.endswith("/v1/realtime?intent=transcription")
-        assert upstream.headers["Authorization"] == "Bearer sk-or"
+        assert upstream.headers["Authorization"] == "Bearer sk-openai"
 
 
-def test_session_speech_transcription_toggle_blocks_realtime(tmp_path):
+def test_realtime_captions_need_a_model_on_their_shelf(tmp_path):
     settings = RouterSettings(
         path=str(tmp_path / "router.yaml"),
         public_url="http://testserver",
@@ -354,14 +354,13 @@ def test_session_speech_transcription_toggle_blocks_realtime(tmp_path):
     redeem = repo.redeem_invite(session["invite_code"], student["id"])
     student_key = redeem["api_key"]
 
-    assert repo.is_speech_transcription_enabled(session["id"]) is False
     with client.websocket_connect(
-        "/v1/realtime?model=openai@gpt-live-transcribe",
+        "/v1/realtime?model=openai@gpt-live-transcribe&intent=transcription",
         headers={"Authorization": f"Bearer {student_key}"},
     ) as ws:
         error, closed = _read_failure(ws)
-    assert (closed.code, closed.reason) == (1008, "speech_transcription_disabled")
-    assert error["message"] == "此課堂未開放語音轉文字（STT）"
+    assert (closed.code, closed.reason) == (1008, "realtime_transcription_disabled")
+    assert error["message"] == "沒有放即時字幕的模型，所以不能使用。課堂的模型由老師選擇。"
     assert upstream.url == ""
 
     repo.update_class_session(
@@ -375,14 +374,14 @@ def test_session_speech_transcription_toggle_blocks_realtime(tmp_path):
                     {
                         "id": "openai@gpt-live-transcribe",
                         "name": "Live",
-                        "speechTranscriptionShelf": True,
+                        "realtimeTranscriptionShelf": True,
                     }
                 ],
             }
         ],
     )
     with client.websocket_connect(
-        "/v1/realtime?model=openai@gpt-live-transcribe",
+        "/v1/realtime?model=openai@gpt-live-transcribe&intent=transcription",
         headers={"Authorization": f"Bearer {student_key}"},
     ) as ws:
         ws.send_text('{"type":"input_audio_buffer.append","audio":"AA=="}')

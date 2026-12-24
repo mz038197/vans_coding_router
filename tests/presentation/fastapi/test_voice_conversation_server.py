@@ -68,6 +68,8 @@ def _connect(world, server, model: str = REALTIME):
     sock.connect(("127.0.0.1", port))
     sock.setblocking(False)
     url = f"ws://127.0.0.1:{port}/v1/realtime?model={model}"
+    if model == CAPTIONS:
+        url += "&intent=transcription"
     headers = {"Authorization": f"Bearer {world.key}"}
     return connect(url, sock=sock, additional_headers=headers, max_queue=1, ping_interval=None, close_timeout=1)
 

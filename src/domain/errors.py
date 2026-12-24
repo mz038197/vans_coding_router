@@ -5,6 +5,8 @@ import math
 import re
 from typing import Any
 
+from src.domain.classroom_model_choice import AUTOMATIC_MODELS, PICKED_MODELS
+
 _UPSTREAM_AUTH_MESSAGE = (
     "Upstream provider authentication failed. Contact your teacher or administrator."
 )
@@ -384,6 +386,28 @@ class SpeechTranscriptionDisabledError(AppError):
         )
 
 
+class RealtimeTranscriptionDisabledError(AppError):
+    """No model is on the shelf of Realtime Transcription."""
+
+    def __init__(self, message: str = "沒有放即時字幕的模型，所以不能使用。課堂的模型由老師選擇。"):
+        super().__init__(
+            message=message,
+            status_code=403,
+            code="realtime_transcription_disabled",
+        )
+
+
+class RealtimeTranscriptionNotSupportedError(AppError):
+    """The shelf of Realtime Transcription has the model, but its provider gives no captions here."""
+
+    def __init__(self, message: str = "即時字幕目前只能用 OpenAI 的模型（openai@ 開頭）。課堂的模型由老師選擇。"):
+        super().__init__(
+            message=message,
+            status_code=400,
+            code="realtime_transcription_not_supported",
+        )
+
+
 class AudioParameterRefusedError(AppError):
     """The provider cannot take `param` of a Speech or File Transcription request (ADR 0117)."""
 
@@ -475,13 +499,31 @@ class VoiceConversationError(AppError):
         super().__init__(message=message, status_code=status_code, code=code)
 
 
+def _how_to_get_captions(choice: str | None) -> str:
+    """For a program that wanted captions. `choice` is the Classroom Model Choice; None accepts both kinds of names."""
+    model = {AUTOMATIC_MODELS: " vcr-auto", PICKED_MODELS: "「即時字幕」的模型名稱"}
+    both = " vcr-auto 或「即時字幕」的模型名稱"
+    return "如果要字幕，請在網址加 intent=transcription，模型用" + model.get(choice, both)
+
+
 class VoiceConversationDisabledError(VoiceConversationError):
-    def __init__(
-        self,
-        message: str = "沒有勾選語音對話（Realtime）的模型，所以不能開始對話。課堂的模型由老師勾選。"
-        "如果只要字幕，請用 vcr-auto 並在網址加 intent=transcription，或用字幕模型的名稱",
-    ):
-        super().__init__(message, status_code=403, code="voice_conversation_disabled")
+    def __init__(self, choice: str | None):
+        super().__init__(
+            "沒有勾選語音對話（Realtime）的模型，所以不能開始對話。課堂的模型由老師勾選。"
+            + _how_to_get_captions(choice),
+            status_code=403,
+            code="voice_conversation_disabled",
+        )
+
+
+class VoiceConversationModelNotAllowedError(VoiceConversationError):
+    def __init__(self, choice: str | None):
+        reason = (
+            "這堂課的模型選擇是「自動」，所以語音對話（Realtime）的模型只能用 vcr-auto。"
+            if choice == AUTOMATIC_MODELS
+            else "這個模型不是你可以用的語音對話（Realtime）模型，所以不能開始對話。"
+        )
+        super().__init__(reason + _how_to_get_captions(choice), status_code=403, code="model_not_allowed")
 
 
 class VoiceConversationNotSupportedError(VoiceConversationError):
@@ -490,10 +532,18 @@ class VoiceConversationNotSupportedError(VoiceConversationError):
 
 
 class VoiceConversationNoCaptionsError(VoiceConversationError):
-    def __init__(
-        self, message: str = "這個模型只能做語音對話，不能只做字幕。請拿掉網址的 intent=transcription，或改用字幕的模型"
-    ):
-        super().__init__(message, status_code=400, code="voice_conversation_no_captions")
+    def __init__(self, choice: str | None):
+        # Automatic Models refuse this model for a conversation too, so the address alone does not help.
+        what_to_do = (
+            "請把模型改成 vcr-auto。如果要對話，也要拿掉網址的 intent=transcription"
+            if choice == AUTOMATIC_MODELS
+            else "請拿掉網址的 intent=transcription，或改用字幕的模型"
+        )
+        super().__init__(
+            "這個模型只能做語音對話，不能只做字幕。" + what_to_do,
+            status_code=400,
+            code="voice_conversation_no_captions",
+        )
 
 
 class VoiceConversationUserRequiredError(VoiceConversationError):
