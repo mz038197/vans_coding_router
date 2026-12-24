@@ -145,7 +145,8 @@ def _upstream_error_message(exc: UpstreamServiceError) -> str:
 async def _default_realtime_connect(url: str, headers: dict[str, str]):
     import websockets
 
-    return await websockets.connect(url, additional_headers=headers)
+    # The default of 1 MiB ends the connection when OpenAI sends a whole recording in one event.
+    return await websockets.connect(url, additional_headers=headers, max_size=16 * 1024 * 1024)
 
 
 _REALTIME_CLOSES: tuple[tuple[type[AppError], int, str], ...] = (
