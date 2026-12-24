@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from typing import Any
 
-from contextlib import aclosing
+from contextlib import aclosing, suppress
 
 from fastapi import APIRouter, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
@@ -15,6 +15,7 @@ from src.application.use_cases.api_use_case import ApiUseCase
 from src.application.use_cases.auth_use_case import AuthUseCase
 from src.domain.errors import (
     AppError,
+    AuthenticationError,
     InvalidJsonBodyError,
     InvalidModelIdError,
     ModelNotAllowedError,
@@ -24,18 +25,24 @@ from src.domain.errors import (
     UpstreamBusyError,
     UpstreamServiceError,
 )
+from src.presentation.fastapi.auth_errors import resolve_auth_error
 from src.presentation.fastapi.auth_responses import openai_auth_error_response
 from src.presentation.fastapi.error_handlers import (
     UNEXPECTED_STUDENT_MESSAGE,
     log_operational_failure,
 )
 from src.presentation.fastapi.openai_errors import (
+    make_openai_error_body,
     openai_error_response,
     openai_stream_chat_error_bytes,
     openai_stream_error_bytes,
     openai_stream_responses_error_bytes,
 )
-from src.infrastructure.gateways.realtime_proxy import UpstreamConnect, proxy_realtime_session
+from src.infrastructure.gateways.realtime_proxy import (
+    RealtimeTranscript,
+    UpstreamConnect,
+    proxy_realtime_session,
+)
 from src.presentation.fastapi.schemas.api import (
     AudioSpeechRequestSchema,
     ChatCompletionsRequestSchema,
@@ -137,6 +144,37 @@ async def _default_realtime_connect(url: str, headers: dict[str, str]):
     import websockets
 
     return await websockets.connect(url, additional_headers=headers)
+
+
+_REALTIME_CLOSES: tuple[tuple[type[AppError], int, str], ...] = (
+    (InvalidModelIdError, 1008, "invalid_model_id"),
+    (SpeechTranscriptionDisabledError, 1008, "speech_transcription_disabled"),
+    (ModelNotAllowedError, 1008, "model_not_allowed"),
+    (SpeechTranscriptionNotSupportedError, 1008, "speech_transcription_not_supported"),
+    (UpstreamBusyError, 1013, "upstream_busy"),
+    (UpstreamServiceError, 1011, "upstream_error"),
+    (ServiceUnavailableError, 1013, "upstream_unavailable"),
+)
+
+
+def _realtime_failure(exc: AppError) -> tuple[int, str, str]:
+    """The close code, the close reason and the sentence for the user."""
+    message = _upstream_error_message(exc) if isinstance(exc, UpstreamServiceError) else exc.message
+    for error_class, close_code, reason in _REALTIME_CLOSES:
+        if isinstance(exc, error_class):
+            return close_code, reason, message
+    return 1011, "realtime_proxy_error", message
+
+
+async def _close_realtime(ws: WebSocket, close_code: int, reason: str, message: str | None = None) -> None:
+    """Close the socket. With a message, first send it as an OpenAI Realtime `error` event."""
+    # The client may be gone already. Then there is nobody to tell.
+    with suppress(RuntimeError, WebSocketDisconnect):
+        if message is not None:
+            error_type = "invalid_request_error" if close_code == 1008 else "server_error"
+            body = make_openai_error_body(message, error_type=error_type, code=reason)
+            await ws.send_json({"type": "error", **body})
+        await ws.close(code=close_code, reason=reason)
 
 
 def create_api_router(
@@ -590,58 +628,37 @@ def create_api_router(
 
     @router.websocket("/v1/realtime")
     async def realtime_proxy(ws: WebSocket, model: str = Query(default="")):
+        # Accept first: a browser cannot read why a socket closed before the accept.
+        await ws.accept()
         api_key = _extract_ws_api_key(ws) or ""
         auth_context = auth.verify_context(api_key)
         if auth_context is None:
-            await ws.close(code=1008, reason="invalid_api_key")
+            error = resolve_auth_error(api_key, api_use_case.api_key_repo) or AuthenticationError()
+            await _close_realtime(ws, 1008, "invalid_api_key", error.message)
             return
-        release = None
-        producing_model = model
         try:
             target, release, producing_model = await api_use_case.open_realtime(model, auth_context)
-        except InvalidModelIdError:
-            await ws.close(code=1008, reason="invalid_model_id")
-            return
-        except SpeechTranscriptionDisabledError:
-            await ws.close(code=1008, reason="speech_transcription_disabled")
-            return
-        except ModelNotAllowedError:
-            await ws.close(code=1008, reason="model_not_allowed")
-            return
-        except SpeechTranscriptionNotSupportedError:
-            await ws.close(code=1008, reason="speech_transcription_not_supported")
-            return
-        except UpstreamBusyError:
-            await ws.close(code=1013, reason="upstream_busy")
-            return
-        except UpstreamServiceError:
-            await ws.close(code=1011, reason="upstream_error")
-            return
-        except ServiceUnavailableError:
-            await ws.close(code=1013, reason="upstream_unavailable")
+        except AppError as exc:
+            await _close_realtime(ws, *_realtime_failure(exc))
             return
 
-        await ws.accept()
-        client_ip = _client_ip(ws)
-        transcript_text = ""
+        transcript = RealtimeTranscript()
         try:
-            transcript_text = await proxy_realtime_session(ws, target, connect=connect)
-        except WebSocketDisconnect:
-            pass
+            await proxy_realtime_session(ws, target, transcript, connect=connect)
+            await _close_realtime(ws, 1000, "")
+        except AppError as exc:
+            await _close_realtime(ws, *_realtime_failure(exc))
         except Exception:
-            try:
-                await ws.close(code=1011, reason="realtime_proxy_error")
-            except Exception:
-                pass
+            await _close_realtime(ws, 1011, "realtime_proxy_error", UNEXPECTED_STUDENT_MESSAGE)
         finally:
             if release is not None:
                 await release()
             api_use_case.log_realtime_transcription(
                 producing_model,
                 api_key,
-                client_ip,
+                _client_ip(ws),
                 auth_context,
-                transcript_text,
+                transcript.text(),
             )
 
     return router

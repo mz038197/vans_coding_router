@@ -1,9 +1,14 @@
+import json
 import time
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
+from websockets.datastructures import Headers
+from websockets.exceptions import ConnectionClosedError, InvalidStatus
+from websockets.frames import Close
+from websockets.http11 import Response
 
 from fakes import FakeLLMGateway, FakeRequestLogger
 from infrastructure.test_routing_gateway import FakeGateway
@@ -26,7 +31,7 @@ import asyncio
 class FakeUpstreamSocket:
     def __init__(self):
         self.sent: list[str | bytes] = []
-        self._outbound: asyncio.Queue[str | bytes | None] = asyncio.Queue()
+        self._outbound: asyncio.Queue[str | bytes | Exception | None] = asyncio.Queue()
         self.closed = False
         self.url = ""
         self.headers: dict[str, str] = {}
@@ -41,17 +46,26 @@ class FakeUpstreamSocket:
         item = await self._outbound.get()
         if item is None:
             raise StopAsyncIteration
+        if isinstance(item, Exception):
+            raise item
         return item
+
+    def emit(self, *items: dict | Exception | None) -> None:
+        """Queue events, then an exception for an abnormal close or None for a normal one."""
+        for item in items:
+            self._outbound.put_nowait(json.dumps(item) if isinstance(item, dict) else item)
 
     async def close(self) -> None:
         self.closed = True
         await self._outbound.put(None)
 
 
-def _client_with_upstream(fake_repo, fake_gateway, fake_logger):
+def _client_with_upstream(fake_repo, fake_gateway, fake_logger, *, connect_error: Exception | None = None):
     upstream = FakeUpstreamSocket()
 
     async def connect(url: str, headers: dict[str, str]):
+        if connect_error is not None:
+            raise connect_error
         upstream.url = url
         upstream.headers = headers
         return upstream
@@ -76,12 +90,150 @@ def _wait_for(predicate, timeout: float = 1.0) -> None:
     raise AssertionError("timed out waiting for condition")
 
 
+MODEL_PATH = "/v1/realtime?model=openai@gpt-live-transcribe"
+VALID_KEY = {"Authorization": "Bearer valid-key"}
+SESSION_WITH_MODEL = {
+    "type": "session.update",
+    "session": {
+        "type": "transcription",
+        "audio": {"input": {"transcription": {"model": "gpt-live-transcribe"}}},
+    },
+}
+
+
+def _read_failure(ws) -> tuple[dict, WebSocketDisconnect]:
+    """The `error` event that tells the reason, and the close that comes after it."""
+    event = ws.receive_json()
+    assert event["type"] == "error"
+    with pytest.raises(WebSocketDisconnect) as closed:
+        ws.receive_text()
+    return event["error"], closed.value
+
+
 def test_realtime_rejects_invalid_api_key(fake_repo, fake_gateway, fake_logger):
-    client, _upstream = _client_with_upstream(fake_repo, fake_gateway, fake_logger)
-    with pytest.raises(WebSocketDisconnect) as exc:
-        with client.websocket_connect("/v1/realtime?model=openai@gpt-live-transcribe"):
-            pass
-    assert exc.value.code == 1008
+    client, upstream = _client_with_upstream(fake_repo, fake_gateway, fake_logger)
+    with client.websocket_connect(MODEL_PATH) as ws:
+        error, closed = _read_failure(ws)
+    assert (closed.code, closed.reason) == (1008, "invalid_api_key")
+    assert error["code"] == "invalid_api_key"
+    assert error["message"]
+    assert upstream.url == ""
+
+
+def test_realtime_tells_why_a_model_id_is_refused(fake_repo, fake_logger):
+    routing = RoutingGateway({"openai": FakeGateway("openai")})
+    client, upstream = _client_with_upstream(fake_repo, routing, fake_logger)
+    with client.websocket_connect("/v1/realtime?model=nobody@x", headers=VALID_KEY) as ws:
+        error, closed = _read_failure(ws)
+    assert (closed.code, closed.reason) == (1008, "invalid_model_id")
+    assert error["code"] == "invalid_model_id"
+    assert upstream.url == ""
+
+
+def test_realtime_names_the_model_before_the_client_sends_anything(fake_repo, fake_gateway, fake_logger):
+    client, upstream = _client_with_upstream(fake_repo, fake_gateway, fake_logger)
+    with client.websocket_connect(MODEL_PATH, headers=VALID_KEY) as ws:
+        ws.send_text('{"type":"input_audio_buffer.append","audio":"AA=="}')
+        _wait_for(lambda: len(upstream.sent) == 2)
+    assert json.loads(upstream.sent[0]) == SESSION_WITH_MODEL
+    assert upstream.sent[1] == '{"type":"input_audio_buffer.append","audio":"AA=="}'
+    assert "OpenAI-Beta" not in upstream.headers
+
+
+@pytest.mark.parametrize(
+    ("close", "message"),
+    [
+        (Close(4000, "invalid_request_error.invalid_model"), "invalid_request_error.invalid_model"),
+        (Close(3000, "invalid_request_error.invalid_api_key"), "authentication failed"),
+    ],
+)
+def test_realtime_tells_why_the_provider_closed(fake_repo, fake_gateway, fake_logger, close, message):
+    client, upstream = _client_with_upstream(fake_repo, fake_gateway, fake_logger)
+    upstream.emit(ConnectionClosedError(close, None))
+    with client.websocket_connect(MODEL_PATH, headers=VALID_KEY) as ws:
+        error, closed = _read_failure(ws)
+    assert (closed.code, closed.reason) == (1011, "upstream_error")
+    assert error["code"] == "upstream_error"
+    assert message in error["message"]
+
+
+@pytest.mark.parametrize(
+    ("connect_error", "close", "message"),
+    [
+        (
+            InvalidStatus(Response(401, "Unauthorized", Headers(), b'{"error":{"message":"bad key sk-abc"}}')),
+            (1011, "upstream_error"),
+            "authentication failed",
+        ),
+        (
+            InvalidStatus(Response(429, "Too Many", Headers(), b'{"error":{"message":"quota used up"}}')),
+            (1011, "upstream_error"),
+            "quota used up",
+        ),
+        (OSError("connection refused"), (1013, "upstream_unavailable"), "unavailable"),
+        (TimeoutError(), (1013, "upstream_unavailable"), "unavailable"),
+    ],
+)
+def test_realtime_tells_why_it_cannot_connect(
+    fake_repo, fake_gateway, fake_logger, connect_error, close, message
+):
+    client, _upstream = _client_with_upstream(
+        fake_repo, fake_gateway, fake_logger, connect_error=connect_error
+    )
+    with client.websocket_connect(MODEL_PATH, headers=VALID_KEY) as ws:
+        error, closed = _read_failure(ws)
+    assert (closed.code, closed.reason) == close
+    assert message in error["message"]
+    assert "sk-abc" not in error["message"]
+
+
+def test_realtime_passes_on_events_that_arrive_before_a_failed_send(fake_repo, fake_gateway, fake_logger):
+    client, upstream = _client_with_upstream(fake_repo, fake_gateway, fake_logger)
+    close = Close(4000, "session_expired")
+
+    async def send(_message):
+        raise ConnectionClosedError(close, None)
+
+    upstream.send = send
+    upstream.emit({"type": "session.created"}, ConnectionClosedError(close, None))
+    with client.websocket_connect(MODEL_PATH, headers=VALID_KEY) as ws:
+        assert ws.receive_json() == {"type": "session.created"}
+        error, _closed = _read_failure(ws)
+    assert "session_expired" in error["message"]
+
+
+def test_realtime_closes_normally_when_the_provider_does(fake_repo, fake_gateway, fake_logger):
+    client, upstream = _client_with_upstream(fake_repo, fake_gateway, fake_logger)
+    upstream.emit(None)
+    with client.websocket_connect(MODEL_PATH, headers=VALID_KEY) as ws:
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_text()
+    assert closed.value.code == 1000
+
+
+@pytest.fixture
+def logged_transcripts(monkeypatch) -> list[str]:
+    logged: list[str] = []
+    monkeypatch.setattr(
+        ApiUseCase, "log_realtime_transcription", lambda _self, *args: logged.append(args[-1])
+    )
+    return logged
+
+
+def test_realtime_logs_the_transcript_when_the_provider_fails(
+    fake_repo, fake_gateway, fake_logger, logged_transcripts
+):
+    client, upstream = _client_with_upstream(fake_repo, fake_gateway, fake_logger)
+    close = Close(1011, "server_error")
+    upstream.emit(
+        {"type": "conversation.item.input_audio_transcription.delta", "item_id": "a", "delta": "哈囉"},
+        ConnectionClosedError(close, None),
+    )
+    with client.websocket_connect(MODEL_PATH, headers=VALID_KEY) as ws:
+        assert ws.receive_json()["delta"] == "哈囉"
+        _read_failure(ws)
+    _wait_for(lambda: bool(logged_transcripts))
+    assert logged_transcripts == ["哈囉"]
 
 
 def test_realtime_proxies_text_and_rewrites_model(fake_repo, fake_gateway, fake_logger):
@@ -94,10 +246,9 @@ def test_realtime_proxies_text_and_rewrites_model(fake_repo, fake_gateway, fake_
             '{"type":"session.update","session":{"audio":{"input":{"transcription":'
             '{"model":"openai@gpt-live-transcribe"}}}}}'
         )
-        _wait_for(lambda: bool(upstream.sent))
-        assert "openai@" not in upstream.sent[0]
-        assert "gpt-live-transcribe" in upstream.sent[0]
-        assert upstream.url.endswith("/v1/realtime?model=gpt-live-transcribe")
+        _wait_for(lambda: len(upstream.sent) == 2)
+        assert json.loads(upstream.sent[1]) == SESSION_WITH_MODEL
+        assert upstream.url.endswith("/v1/realtime?intent=transcription")
         assert upstream.headers["Authorization"] == "Bearer sk-test"
 
 
@@ -116,7 +267,7 @@ def test_realtime_proxies_a_provider_without_a_capability_flag(fake_repo, fake_l
     ) as ws:
         ws.send_text('{"type":"input_audio_buffer.append"}')
         _wait_for(lambda: bool(upstream.url))
-        assert upstream.url.endswith("/v1/realtime?model=gpt-live-transcribe")
+        assert upstream.url.endswith("/v1/realtime?intent=transcription")
         assert upstream.headers["Authorization"] == "Bearer sk-or"
 
 
@@ -161,13 +312,14 @@ def test_session_speech_transcription_toggle_blocks_realtime(tmp_path):
     student_key = redeem["api_key"]
 
     assert repo.is_speech_transcription_enabled(session["id"]) is False
-    with pytest.raises(WebSocketDisconnect) as blocked:
-        with client.websocket_connect(
-            "/v1/realtime?model=openai@gpt-live-transcribe",
-            headers={"Authorization": f"Bearer {student_key}"},
-        ):
-            pass
-    assert blocked.value.code == 1008
+    with client.websocket_connect(
+        "/v1/realtime?model=openai@gpt-live-transcribe",
+        headers={"Authorization": f"Bearer {student_key}"},
+    ) as ws:
+        error, closed = _read_failure(ws)
+    assert (closed.code, closed.reason) == (1008, "speech_transcription_disabled")
+    assert error["message"] == "此課堂未開放語音轉文字（STT）"
+    assert upstream.url == ""
 
     repo.update_class_session(
         klass["id"],
@@ -191,5 +343,5 @@ def test_session_speech_transcription_toggle_blocks_realtime(tmp_path):
         headers={"Authorization": f"Bearer {student_key}"},
     ) as ws:
         ws.send_text('{"type":"input_audio_buffer.append","audio":"AA=="}')
-        _wait_for(lambda: bool(upstream.sent))
-        assert upstream.sent[0] == '{"type":"input_audio_buffer.append","audio":"AA=="}'
+        _wait_for(lambda: len(upstream.sent) == 2)
+        assert upstream.sent[1] == '{"type":"input_audio_buffer.append","audio":"AA=="}'

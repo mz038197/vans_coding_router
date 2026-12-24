@@ -352,7 +352,7 @@ class FakeLLMGateway:
         return RealtimeUpstreamTarget(
             provider_name="openai",
             upstream_model=upstream,
-            ws_url=f"ws://upstream.test/v1/realtime?model={upstream}",
+            ws_url="ws://upstream.test/v1/realtime?intent=transcription",
             api_key="sk-test",
         )
 

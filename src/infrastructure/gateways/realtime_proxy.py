@@ -4,10 +4,13 @@ import asyncio
 import json
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Protocol
-from urllib.parse import urlencode, urlparse, urlunparse
+from urllib.parse import urlparse, urlunparse
 
 from fastapi import WebSocket
 from starlette.websockets import WebSocketDisconnect
+from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
+
+from src.domain.errors import UpstreamServiceError, UpstreamTransportError
 
 
 @dataclass(frozen=True)
@@ -29,89 +32,133 @@ class UpstreamRealtimeSocket(Protocol):
 UpstreamConnect = Callable[[str, dict[str, str]], Awaitable[UpstreamRealtimeSocket]]
 
 
-def http_base_to_realtime_ws_url(base_url: str, upstream_model: str) -> str:
+class RealtimeTranscript:
+    """The transcript text of one realtime session, for the Prompt Log."""
+
+    def __init__(self) -> None:
+        self._parts: list[str] = []
+
+    def collect(self, event_text: str) -> None:
+        _collect_transcript_delta(event_text, self._parts)
+
+    def text(self) -> str:
+        return "".join(self._parts)
+
+
+def http_base_to_realtime_ws_url(base_url: str) -> str:
+    """The transcription URL. It has no `model`: `session.update` names the model."""
     parsed = urlparse(base_url.rstrip("/"))
     scheme = "wss" if parsed.scheme == "https" else "ws"
     path = parsed.path.rstrip("/") + "/realtime"
-    query = urlencode({"model": upstream_model})
-    return urlunparse((scheme, parsed.netloc, path, "", query, ""))
+    return urlunparse((scheme, parsed.netloc, path, "", "intent=transcription", ""))
+
+
+def _session_update_naming(upstream_model: str) -> str:
+    return json.dumps(
+        {
+            "type": "session.update",
+            "session": {
+                "type": "transcription",
+                "audio": {"input": {"transcription": {"model": upstream_model}}},
+            },
+        }
+    )
 
 
 def rewrite_realtime_client_text(text: str, upstream_model: str) -> str:
+    """Keep each client `session.update` on the model that the router allowed for this session."""
     try:
         payload = json.loads(text)
     except json.JSONDecodeError:
         return text
-    if not isinstance(payload, dict):
-        return text
-    if payload.get("type") != "session.update":
+    if not isinstance(payload, dict) or payload.get("type") != "session.update":
         return text
     session = payload.get("session")
     if not isinstance(session, dict):
         return text
+    session.setdefault("type", "transcription")
+    session.pop("model", None)
     audio = session.get("audio")
-    if isinstance(audio, dict):
-        input_audio = audio.get("input")
-        if isinstance(input_audio, dict):
-            transcription = input_audio.get("transcription")
-            if isinstance(transcription, dict) and "model" in transcription:
-                transcription = dict(transcription)
-                transcription["model"] = upstream_model
-                input_audio = dict(input_audio)
-                input_audio["transcription"] = transcription
-                audio = dict(audio)
-                audio["input"] = input_audio
-                session = dict(session)
-                session["audio"] = audio
-                payload = dict(payload)
-                payload["session"] = session
-                return json.dumps(payload, ensure_ascii=False)
-    if "model" in session:
-        session = dict(session)
-        session["model"] = upstream_model
-        payload = dict(payload)
-        payload["session"] = session
-        return json.dumps(payload, ensure_ascii=False)
-    return text
+    audio_input = audio.get("input") if isinstance(audio, dict) else None
+    transcription = audio_input.get("transcription") if isinstance(audio_input, dict) else None
+    if isinstance(transcription, dict):
+        transcription["model"] = upstream_model
+    return json.dumps(payload, ensure_ascii=False)
 
 
 async def proxy_realtime_session(
     client_ws: WebSocket,
     target: RealtimeUpstreamTarget,
+    transcript: RealtimeTranscript,
     *,
     connect: UpstreamConnect,
-) -> str:
-    headers = {
-        "Authorization": f"Bearer {target.api_key}",
-        "OpenAI-Beta": "realtime=v1",
-    }
-    upstream = await connect(target.ws_url, headers)
-    transcript_parts: list[str] = []
+) -> None:
+    """Relay both ways until one side closes. `transcript` keeps its text when this raises.
+
+    Raises `UpstreamServiceError` when the provider refuses or ends the session with an error, and
+    `UpstreamTransportError` when the router cannot reach it.
+    """
+    upstream = await _connect_upstream(target, connect)
     client_task = asyncio.create_task(
         _pump_client_to_upstream(client_ws, upstream, target.upstream_model)
     )
-    upstream_task = asyncio.create_task(
-        _pump_upstream_to_client(client_ws, upstream, transcript_parts)
-    )
+    upstream_task = asyncio.create_task(_pump_upstream_to_client(client_ws, upstream, transcript))
     try:
-        done, pending = await asyncio.wait(
-            {client_task, upstream_task},
-            return_when=asyncio.FIRST_COMPLETED,
-        )
-        for task in pending:
-            task.cancel()
-        for task in done:
-            if task.cancelled():
-                continue
-            exc = task.exception()
-            if exc is not None and not isinstance(exc, WebSocketDisconnect):
-                raise exc
-    finally:
+        await asyncio.wait({client_task, upstream_task}, return_when=asyncio.FIRST_COMPLETED)
+        if client_task.done() and isinstance(client_task.exception(), ConnectionClosed):
+            # The provider closed. Pass on the events that it sent before that.
+            await upstream_task
         for task in (client_task, upstream_task):
-            if not task.done():
-                task.cancel()
-        await upstream.close()
-    return "".join(transcript_parts)
+            if task.done():
+                task.result()
+    except ConnectionClosed as exc:
+        raise _provider_closed_error(target.provider_name, exc) from exc
+    finally:
+        try:
+            await _stop_tasks(client_task, upstream_task)
+        finally:
+            await upstream.close()
+
+
+async def _stop_tasks(*tasks: asyncio.Task[None]) -> None:
+    for task in tasks:
+        task.cancel()
+    # Not `gather`: its CancelledError has no message, so an anyio cancel scope does not catch it.
+    await asyncio.wait(tasks)
+    for task in tasks:
+        if not task.cancelled():
+            task.exception()  # Marks it as read. The caller already raised the one that counts.
+
+
+async def _connect_upstream(
+    target: RealtimeUpstreamTarget, connect: UpstreamConnect
+) -> UpstreamRealtimeSocket:
+    try:
+        return await connect(target.ws_url, {"Authorization": f"Bearer {target.api_key}"})
+    except InvalidStatus as exc:
+        raise UpstreamServiceError(
+            status_code=exc.response.status_code,
+            backend=target.provider_name,
+            body=exc.response.body,
+        ) from exc
+    except (InvalidHandshake, OSError, TimeoutError) as exc:
+        raise UpstreamTransportError(
+            f"{target.provider_name} unavailable: the realtime connection failed"
+        ) from exc
+
+
+def _provider_closed_error(
+    provider_name: str, exc: ConnectionClosed
+) -> UpstreamServiceError | UpstreamTransportError:
+    if exc.rcvd is None:
+        return UpstreamTransportError(f"{provider_name} unavailable: the realtime connection was lost")
+    reason = exc.rcvd.reason or f"code {exc.rcvd.code}"
+    return UpstreamServiceError(
+        # OpenAI accepts the socket first, so a bad key arrives as a close and not as HTTP 401.
+        status_code=401 if reason.endswith("invalid_api_key") else 502,
+        backend=provider_name,
+        body=f"{provider_name} closed the realtime connection: {reason}",
+    )
 
 
 async def _pump_client_to_upstream(
@@ -120,6 +167,7 @@ async def _pump_client_to_upstream(
     upstream_model: str,
 ) -> None:
     try:
+        await upstream.send(_session_update_naming(upstream_model))
         while True:
             message = await client_ws.receive()
             msg_type = message.get("type")
@@ -136,7 +184,7 @@ async def _pump_client_to_upstream(
 async def _pump_upstream_to_client(
     client_ws: WebSocket,
     upstream: UpstreamRealtimeSocket,
-    transcript_parts: list[str],
+    transcript: RealtimeTranscript,
 ) -> None:
     try:
         async for message in upstream:
@@ -144,7 +192,7 @@ async def _pump_upstream_to_client(
                 await client_ws.send_bytes(bytes(message))
             else:
                 text = str(message)
-                _collect_transcript_delta(text, transcript_parts)
+                transcript.collect(text)
                 await client_ws.send_text(text)
     except WebSocketDisconnect:
         return
