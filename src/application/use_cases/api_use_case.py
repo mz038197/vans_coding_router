@@ -70,6 +70,7 @@ from src.domain.errors import (
     SpeechTranscriptionNotSupportedError,
     StatefulResponsesNotSupportedError,
     TtsDisabledError,
+    VoiceConversationDisabledError,
     WebFetchDisabledError,
     WebFetchUnavailableError,
     WebSearchDisabledError,
@@ -447,6 +448,9 @@ class ApiUseCase:
         auth_context: AuthContext | None = None,
     ) -> dict[str, Any]:
         return self._shelf_student_list(auth_context, REALTIME_SHELF_KEY)
+
+    def assert_realtime_allowed(self, auth_context: AuthContext | None, model_id: Any) -> None:
+        self._assert_shelf_allowed(auth_context, REALTIME_SHELF_KEY, model_id, VoiceConversationDisabledError)
 
     def realtime_shelf_model_ids(self, auth_context: AuthContext | None) -> list[str]:
         return self._shelf_model_ids(auth_context, REALTIME_SHELF_KEY)

@@ -239,10 +239,11 @@ class RoutingGateway:
     def prepare_audio_transcriptions_fields(self, fields: dict[str, Any]) -> None:
         self._resolve_audio_transcriptions_fields(fields)
 
-    async def lease_realtime(self, model_id: str, *, wait: bool):
+    async def lease_realtime(self, model_id: str, *, wait: bool, conversation: bool = False):
         """Acquire one pool slot and the realtime target for a shelf Model ID.
 
-        Returns ``(target, release)``. ``release`` returns that slot.
+        Returns ``(target, release)``. ``release`` returns that slot. The target is for
+        captions, or for a Voice Conversation when ``conversation`` is true.
         """
         provider_name, upstream_model = parse_model_id(model_id, self._known_providers())
         upstream_model = self._normalize_upstream_model(provider_name, upstream_model)
@@ -254,7 +255,7 @@ class RoutingGateway:
             raise SpeechTranscriptionNotSupportedError("此 gateway 不支援 realtime transcription")
         index = await acquire(wait=wait)
         try:
-            target = build(upstream_model, index)
+            target = build(upstream_model, index, conversation=conversation)
         except BaseException:
             await release_slot(index)
             raise

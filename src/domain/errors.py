@@ -468,6 +468,35 @@ class LiveRequestTooLargeError(LiveError):
         super().__init__(message, status_code=413, code="live_request_too_large")
 
 
+class VoiceConversationError(AppError):
+    """A refusal of a Voice Conversation. `code` is also the reason of the close."""
+
+    def __init__(self, message: str, *, status_code: int, code: str):
+        super().__init__(message=message, status_code=status_code, code=code)
+
+
+class VoiceConversationDisabledError(VoiceConversationError):
+    def __init__(self, message: str = "此課堂未開放語音對話（Realtime）"):
+        super().__init__(message, status_code=403, code="voice_conversation_disabled")
+
+
+class VoiceConversationNotSupportedError(VoiceConversationError):
+    def __init__(self, message: str = "語音對話（Realtime）目前只支援 OpenAI 的模型，請老師改勾 openai@ 開頭的模型"):
+        super().__init__(message, status_code=400, code="voice_conversation_not_supported")
+
+
+class VoiceConversationNoCaptionsError(VoiceConversationError):
+    def __init__(
+        self, message: str = "這個模型只能做語音對話，不能只做字幕。請拿掉網址的 intent=transcription，或改用字幕的模型"
+    ):
+        super().__init__(message, status_code=400, code="voice_conversation_no_captions")
+
+
+class VoiceConversationUserRequiredError(VoiceConversationError):
+    def __init__(self, message: str = "這把金鑰沒有對應的使用者，所以不能開始語音對話"):
+        super().__init__(message, status_code=403, code="voice_conversation_user_required")
+
+
 class DecisionDisabledError(AppError):
     def __init__(self, message: str = "此課堂未開放決策"):
         super().__init__(

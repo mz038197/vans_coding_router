@@ -1,0 +1,77 @@
+"""Voice Conversations (ADR 0118): who gets one at /v1/realtime, with which model, and its key pool slot."""
+
+from __future__ import annotations
+
+from typing import Awaitable, Callable
+
+from fastapi import WebSocket
+
+from src.application.use_cases.api_use_case import ApiUseCase
+from src.application.vcr_auto_walk import VcrAutoWalk
+from src.domain.entities.auth import AuthContext
+from src.domain.errors import (
+    VoiceConversationNoCaptionsError,
+    VoiceConversationNotSupportedError,
+    VoiceConversationUserRequiredError,
+)
+from src.domain.vcr_auto import VCR_AUTO_MODEL_ID
+from src.domain.voice_conversation import is_openai_model, names_a_conversation_model
+from src.infrastructure.gateways.realtime_proxy import RealtimeUpstreamTarget, UpstreamConnect, connect_upstream
+from src.infrastructure.gateways.slot_policy import wait_for_pool_slot
+from src.infrastructure.gateways.voice_conversation_relay import CloseClient, VoiceConversationRelay
+
+TRANSCRIPTION_INTENT = "transcription"
+
+
+class VoiceConversationUseCase:
+    def __init__(self, api: ApiUseCase, connect: UpstreamConnect) -> None:
+        self._api = api
+        self._connect = connect
+
+    def is_asked_for(self, model_id: str, intent: str, auth: AuthContext) -> bool:
+        """Whether this address gives a conversation. False: captions, with the rules of captions."""
+        shelf = self._api.realtime_shelf_model_ids(auth)
+        captions = intent == TRANSCRIPTION_INTENT
+        if model_id == VCR_AUTO_MODEL_ID:
+            return bool(shelf) and not captions
+        if model_id in shelf:
+            if captions:
+                raise VoiceConversationNoCaptionsError()
+            return True
+        return auth.user_id is None and not captions and names_a_conversation_model(model_id)
+
+    async def run(self, client_ws: WebSocket, model_id: str, auth: AuthContext, close_client: CloseClient) -> None:
+        """Hold one conversation until it ends. `close_client` gets the reason, also of a refusal."""
+        try:
+            target, release = await self._lease(model_id, auth)
+        except Exception as exc:
+            await close_client(exc)
+            return
+        try:
+            try:
+                upstream = await connect_upstream(target, self._connect)
+            except Exception as exc:
+                await close_client(exc)
+                return
+            await VoiceConversationRelay(client_ws, upstream, target.provider_name, close_client).run()
+        finally:
+            await release()
+
+    async def _lease(
+        self, model_id: str, auth: AuthContext
+    ) -> tuple[RealtimeUpstreamTarget, Callable[[], Awaitable[None]]]:
+        """The model that answers, with one slot of its key pool. A named model takes a slot too."""
+        if auth.user_id is None:
+            raise VoiceConversationUserRequiredError()
+        self._api.assert_realtime_allowed(auth, model_id)
+        named = [model_id] if model_id != VCR_AUTO_MODEL_ID else self._api.realtime_shelf_model_ids(auth)
+        candidates = [candidate for candidate in named if is_openai_model(candidate)]
+        if not candidates:
+            raise VoiceConversationNotSupportedError()
+
+        async def lease(candidate: str) -> tuple[RealtimeUpstreamTarget, Callable[[], Awaitable[None]]]:
+            return await self._api.gateway.lease_realtime(
+                candidate, wait=wait_for_pool_slot.get(), conversation=True
+            )
+
+        return (await VcrAutoWalk().run(candidates, lease)).value

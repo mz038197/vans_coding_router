@@ -4,7 +4,7 @@ import asyncio
 import json
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Protocol
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import urlencode, urlparse, urlunparse
 
 from fastapi import WebSocket
 from starlette.websockets import WebSocketDisconnect
@@ -32,7 +32,7 @@ class UpstreamRealtimeSocket(Protocol):
 UpstreamConnect = Callable[[str, dict[str, str]], Awaitable[UpstreamRealtimeSocket]]
 
 
-def _json_object(text: str) -> dict[str, Any]:
+def json_object(text: str) -> dict[str, Any]:
     """The JSON object in `text`, or an empty one."""
     try:
         payload = json.loads(text)
@@ -64,10 +64,19 @@ class RealtimeTranscript:
 
 def http_base_to_realtime_ws_url(base_url: str) -> str:
     """The transcription URL. It has no `model`: `session.update` names the model."""
+    return _realtime_ws_url(base_url, {"intent": "transcription"})
+
+
+def http_base_to_conversation_ws_url(base_url: str, upstream_model: str) -> str:
+    """The Voice Conversation URL. OpenAI takes the model only here, and it stays the same to the end."""
+    return _realtime_ws_url(base_url, {"model": upstream_model})
+
+
+def _realtime_ws_url(base_url: str, query: dict[str, str]) -> str:
     parsed = urlparse(base_url.rstrip("/"))
     scheme = "wss" if parsed.scheme == "https" else "ws"
     path = parsed.path.rstrip("/") + "/realtime"
-    return urlunparse((scheme, parsed.netloc, path, "", "intent=transcription", ""))
+    return urlunparse((scheme, parsed.netloc, path, "", urlencode(query), ""))
 
 
 def _session_update_naming(upstream_model: str) -> str:
@@ -84,7 +93,7 @@ def _session_update_naming(upstream_model: str) -> str:
 
 def rewrite_realtime_client_text(text: str, upstream_model: str) -> str:
     """Keep each client `session.update` on the model that the router allowed for this session."""
-    payload = _json_object(text)
+    payload = json_object(text)
     if payload.get("type") != "session.update":
         return text
     session = payload.get("session")
@@ -112,7 +121,7 @@ async def proxy_realtime_session(
     Raises `UpstreamServiceError` when the provider refuses or ends the session with an error, and
     `UpstreamTransportError` when the router cannot reach it.
     """
-    upstream = await _connect_upstream(target, connect)
+    upstream = await connect_upstream(target, connect)
     client_task = asyncio.create_task(
         _pump_client_to_upstream(client_ws, upstream, target.upstream_model)
     )
@@ -128,15 +137,15 @@ async def proxy_realtime_session(
     except ConnectionClosedOK:
         pass  # A send met a normal close. The reader ends without an error in that case too.
     except ConnectionClosed as exc:
-        raise _provider_closed_error(target.provider_name, exc) from exc
+        raise provider_closed_error(target.provider_name, exc) from exc
     finally:
         try:
-            await _stop_tasks(client_task, upstream_task)
+            await stop_tasks(client_task, upstream_task)
         finally:
             await upstream.close()
 
 
-async def _stop_tasks(*tasks: asyncio.Task[None]) -> None:
+async def stop_tasks(*tasks: asyncio.Task[None]) -> None:
     for task in tasks:
         task.cancel()
     # Not `gather`: its CancelledError has no message, so an anyio cancel scope does not catch it.
@@ -146,7 +155,7 @@ async def _stop_tasks(*tasks: asyncio.Task[None]) -> None:
             task.exception()  # Marks it as read. The caller already raised the one that counts.
 
 
-async def _connect_upstream(
+async def connect_upstream(
     target: RealtimeUpstreamTarget, connect: UpstreamConnect
 ) -> UpstreamRealtimeSocket:
     try:
@@ -163,7 +172,7 @@ async def _connect_upstream(
         ) from exc
 
 
-def _provider_closed_error(
+def provider_closed_error(
     provider_name: str, exc: ConnectionClosed
 ) -> UpstreamServiceError | UpstreamTransportError:
     if exc.rcvd is None:
@@ -197,7 +206,7 @@ async def _pump_client_to_upstream(
         return
 
 
-def _is_provider_key_error(event: dict[str, Any]) -> bool:
+def is_provider_key_error(event: dict[str, Any]) -> bool:
     error = event.get("error")
     return event.get("type") == "error" and isinstance(error, dict) and error.get("code") == "invalid_api_key"
 
@@ -213,8 +222,8 @@ async def _pump_upstream_to_client(
                 await client_ws.send_bytes(bytes(message))
             else:
                 text = str(message)
-                event = _json_object(text)
-                if _is_provider_key_error(event):
+                event = json_object(text)
+                if is_provider_key_error(event):
                     # The key is the router's. The close that follows gives the user the right sentence.
                     continue
                 transcript.collect(event)
