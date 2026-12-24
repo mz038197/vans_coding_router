@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import logging
 import runpy
 import threading
@@ -23,6 +22,8 @@ from voice_conversation_fakes import (
     TRANSLATE_NEXT,
     VoiceWorld,
     read_failure,
+    send_events,
+    translation_sound,
     wait_for,
     wait_for_timer,
 )
@@ -39,18 +40,6 @@ def world(tmp_path):
     with VoiceWorld(tmp_path) as world:
         world.check(translation=(TRANSLATE, TRANSLATE_NEXT), choice="picked")
         yield world
-
-
-def _sound(size: int, value: bytes = b"\x01") -> dict:
-    return {"type": "session.input_audio_buffer.append", "audio": base64.b64encode(value * size).decode()}
-
-
-def _send(ws, upstream, *events: dict) -> None:
-    """Send the events, and wait until OpenAI has them."""
-    before = len(upstream.sent)
-    for event in events:
-        ws.send_json(event)
-    wait_for(lambda: len(upstream.sent) == before + len(events))
 
 
 def _begun(world):
@@ -78,7 +67,7 @@ def test_the_row_follows_the_sound_every_15_seconds_and_at_the_end(world):
         assert (row["model"], row["sound_seconds"], row["cost_usd"], row["ended_at"]) == (TRANSLATE, 0, 0, None)
         assert datetime.fromisoformat(row["started_at"]) == world.clock.now
 
-        _send(ws, upstream, _sound(ONE_SECOND), _sound(ONE_SECOND // 2))
+        send_events(ws, upstream, translation_sound(ONE_SECOND), translation_sound(ONE_SECOND // 2))
         world.clock.advance(14)
         assert world.rows(TABLE)[0]["sound_seconds"] == 0
         world.clock.advance(1)
@@ -86,12 +75,12 @@ def test_the_row_follows_the_sound_every_15_seconds_and_at_the_end(world):
         assert world.rows(TABLE)[0]["cost_usd"] == pytest.approx(0.00085)
 
         wait_for_timer(world, 15)
-        _send(ws, upstream, _sound(ONE_SECOND))
+        send_events(ws, upstream, translation_sound(ONE_SECOND))
         world.clock.advance(15)
         wait_for(lambda: world.rows(TABLE)[0]["sound_seconds"] == 2.5)
 
         wait_for_timer(world, 15)
-        _send(ws, upstream, _sound(ONE_SECOND // 2))
+        send_events(ws, upstream, translation_sound(ONE_SECOND // 2))
         world.clock.advance(5)
         ws.close()
         row = _ended_row(world)
@@ -102,7 +91,7 @@ def test_the_row_follows_the_sound_every_15_seconds_and_at_the_end(world):
 
 def test_silence_costs_as_much_as_speech(world):
     with world.open_translation() as ws:
-        _send(ws, _begun(world), _sound(ONE_SECOND, b"\x00"))
+        send_events(ws, _begun(world), translation_sound(ONE_SECOND, b"\x00"))
         ws.close()
         assert _ended_row(world)["sound_seconds"] == 1
 
@@ -111,7 +100,7 @@ def test_sound_before_the_greeting_of_openai_counts_too(world):
     world.openai.greets = False
     with world.open_translation() as ws:
         upstream = world.upstream()
-        _send(ws, upstream, _sound(ONE_SECOND))
+        send_events(ws, upstream, translation_sound(ONE_SECOND))
         assert world.rows(TABLE) == []
         upstream.emit({"type": "session.created", "session": {"id": "s1"}})
         wait_for(lambda: [row["sound_seconds"] for row in world.rows(TABLE)] == [1])
@@ -120,10 +109,10 @@ def test_sound_before_the_greeting_of_openai_counts_too(world):
 def test_refused_sound_does_not_count(world):
     with world.open_translation() as ws:
         upstream = _begun(world)
-        ws.send_json({**_sound(ONE_SECOND), "extra": 1})
+        ws.send_json({**translation_sound(ONE_SECOND), "extra": 1})
         ws.send_json({"type": "session.input_audio_buffer.append", "audio": "not base64"})
         assert [ws.receive_json()["type"], ws.receive_json()["type"]] == ["error", "error"]
-        _send(ws, upstream, _sound(ONE_SECOND))
+        send_events(ws, upstream, translation_sound(ONE_SECOND))
         ws.close()
         assert _ended_row(world)["sound_seconds"] == 1
 
@@ -132,9 +121,9 @@ def test_sound_that_openai_did_not_get_does_not_count(world):
     closed = ConnectionClosedError(Close(4000, "session_expired"), None)
     with world.open_translation() as ws:
         upstream = _begun(world)
-        _send(ws, upstream, _sound(ONE_SECOND))
+        send_events(ws, upstream, translation_sound(ONE_SECOND))
         upstream.send_error = closed
-        ws.send_json(_sound(ONE_SECOND))
+        ws.send_json(translation_sound(ONE_SECOND))
         upstream.emit(closed)
         read_failure(ws)
         row = _ended_row(world)
@@ -157,11 +146,11 @@ def test_sound_in_a_send_that_the_end_stops_counts(world, monkeypatch, write_is_
     try:
         with world.open_translation() as ws:
             upstream = _begun(world)
-            _send(ws, upstream, _sound(ONE_SECOND))
+            send_events(ws, upstream, translation_sound(ONE_SECOND))
             world.clock.advance(15)
             wait_for(lambda: writes == [0, 1])
             upstream.send_hangs = True
-            _send(ws, upstream, _sound(ONE_SECOND // 2))
+            send_events(ws, upstream, translation_sound(ONE_SECOND // 2))
             # With a slow write, the router still stores 1 second when the translation ends.
             world.clock.advance(165)
             assert read_failure(ws)[0]["code"] == "realtime_translation_idle"
@@ -178,7 +167,7 @@ def test_sound_in_a_send_that_the_end_stops_counts(world, monkeypatch, write_is_
 
 def test_a_model_without_a_price_has_an_unknown_cost_and_not_0(world):
     with world.open_translation(TRANSLATE_NEXT) as ws:
-        _send(ws, _begun(world), _sound(ONE_SECOND))
+        send_events(ws, _begun(world), translation_sound(ONE_SECOND))
         ws.close()
         row = _ended_row(world)
     assert (row["model"], row["sound_seconds"], row["cost_usd"]) == (TRANSLATE_NEXT, 1, None)
@@ -197,7 +186,7 @@ def test_vcr_auto_records_the_model_that_translated(world):
 
 def test_a_session_close_is_a_normal_end(world):
     with world.open_translation() as ws:
-        _send(ws, _begun(world), _sound(ONE_SECOND), CLOSE)
+        send_events(ws, _begun(world), translation_sound(ONE_SECOND), CLOSE)
         assert ws.receive_json() == SESSION_CLOSED
         row = _ended_row(world)
     assert (row["end_reason"], row["sound_seconds"]) == ("client_close", 1)
@@ -220,7 +209,7 @@ def test_the_row_has_the_reason_when_openai_leaves(world, end, reason):
 
 def test_a_cancelled_request_still_stores_the_end(world):
     with world.open_translation() as ws:
-        _send(ws, _begun(world), _sound(ONE_SECOND))
+        send_events(ws, _begun(world), translation_sound(ONE_SECOND))
     # The test client cancels the request when the block ends.
     row = _ended_row(world)
     assert (row["end_reason"], row["sound_seconds"]) == ("client_close", 1)
@@ -248,7 +237,7 @@ def test_no_key_and_no_words_are_in_the_row(world):
 def test_a_translation_is_one_request_with_0_tokens(world, logging_on):
     world.repo.update_class_session(world.klass["id"], world.session["id"], prompt_logging_enabled=logging_on)
     with world.open_translation() as ws:
-        _send(ws, _begun(world), _sound(ONE_SECOND))
+        send_events(ws, _begun(world), translation_sound(ONE_SECOND))
         ws.close()
         assert _ended_row(world)["sound_seconds"] == 1
     (record,) = world.rows("token_usage")
@@ -264,7 +253,7 @@ def test_a_translation_that_openai_refuses_after_the_connect_never_was(world, la
     world.openai.greets = False
     with world.open_translation() as ws:
         upstream = world.upstream()
-        _send(ws, upstream, _sound(ONE_SECOND))
+        send_events(ws, upstream, translation_sound(ONE_SECOND))
         upstream.emit({"type": "error", "error": {"code": "credit_balance_exhausted", "message": "No"}}, last)
         assert ws.receive_json()["error"]["code"] == "credit_balance_exhausted"
         read_failure(ws)
@@ -290,7 +279,7 @@ def test_a_slow_database_does_not_hold_the_translation_up(world, monkeypatch):
     try:
         with world.open_translation() as ws:
             upstream = world.upstream()
-            _send(ws, upstream, _sound(ONE_SECOND))
+            send_events(ws, upstream, translation_sound(ONE_SECOND))
             upstream.emit(TEXT)
             assert ws.receive_json() == TEXT
             assert world.rows(TABLE) == []
@@ -323,7 +312,7 @@ def test_a_failed_write_loses_no_usage_and_does_not_end_the_translation(world, m
         upstream = world.upstream()
         wait_for(lambda: failures["save"] == 1)
         wait_for_timer(world, 15)
-        _send(ws, upstream, _sound(ONE_SECOND))
+        send_events(ws, upstream, translation_sound(ONE_SECOND))
         world.clock.advance(15)
         wait_for(lambda: failures["save"] == 2)
         upstream.emit(TEXT)

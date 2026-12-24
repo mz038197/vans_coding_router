@@ -33,8 +33,6 @@ class TranslationEvent(NamedTuple):
     text: str
     # The length of the sound in it, after base64. 0: it has no sound.
     sound_bytes: int
-    # Whether it turns the text of the original words on or off. None: it does not change that.
-    original_words: bool | None
 
 
 def check_translation_event(text: str | None) -> TranslationEvent:
@@ -44,7 +42,6 @@ def check_translation_event(text: str | None) -> TranslationEvent:
         checked.kind,
         checked.text,
         sound_bytes=len(_decoded(checked.event["audio"])) if checked.kind == _APPEND else 0,
-        original_words=_original_words_in(checked.event) if checked.kind == _UPDATE else None,
     )
 
 
@@ -55,11 +52,6 @@ def _with_its_main_field(event: dict[str, Any]) -> dict[str, Any]:
     if event.get("type") == _APPEND:
         return {**event, "audio": event.get("audio")}
     return event
-
-
-def _original_words_in(update: dict[str, Any]) -> bool | None:
-    settings = update["session"].get("audio", {}).get("input", {})
-    return settings["transcription"] is not None if "transcription" in settings else None
 
 
 def _decoded(audio: str) -> bytes:

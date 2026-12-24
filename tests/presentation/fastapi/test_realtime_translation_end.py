@@ -23,6 +23,8 @@ from voice_conversation_fakes import (
     TRANSLATE_NEXT,
     VoiceWorld,
     read_failure,
+    send_events,
+    translation_sound,
     wait_for,
     wait_for_timer,
 )
@@ -76,25 +78,13 @@ def _goes_on(ws, upstream) -> bool:
     return ws.receive_json() == SOUND
 
 
-def _sound(size: int, value: bytes = b"\x01") -> dict:
-    return {"type": "session.input_audio_buffer.append", "audio": base64.b64encode(value * size).decode()}
-
-
-def _send(ws, upstream, *events: dict) -> None:
-    """Send the events, and wait until OpenAI has them."""
-    before = len(upstream.sent)
-    for event in events:
-        ws.send_json(event)
-    wait_for(lambda: len(upstream.sent) == before + len(events), timeout=10)
-
-
 # 3 minutes without new translated text.
 
 
 def test_a_forgotten_translation_ends_after_3_minutes(world):
     with world.open_translation() as ws:
         upstream = _started(world)
-        _send(ws, upstream, _sound(ONE_SECOND))
+        send_events(ws, upstream, translation_sound(ONE_SECOND))
         world.clock.advance(179)
         assert _goes_on(ws, upstream)
         world.clock.advance(1)
@@ -150,7 +140,7 @@ def test_nothing_else_starts_the_3_minutes_again(world, side, event):
 def test_a_translation_ends_after_15_minutes_also_while_it_is_in_use(world):
     with world.open_translation() as ws:
         upstream = _started(world)
-        _send(ws, upstream, _sound(ONE_SECOND))
+        send_events(ws, upstream, translation_sound(ONE_SECOND))
         for _ in range(8):
             world.clock.advance(100)
             upstream.emit(TEXT)
@@ -179,9 +169,10 @@ def _sound_at_openai(upstream) -> int:
 def test_sound_that_reaches_exactly_15_minutes_is_sent_and_then_ends_the_translation(world, value):
     with world.open_translation() as ws:
         upstream = world.upstream()
-        _send(ws, upstream, *[_sound(300 * ONE_SECOND, value)] * 2, _sound(300 * ONE_SECOND - 1, value))
+        three_parts = [translation_sound(300 * ONE_SECOND, value)] * 2 + [translation_sound(300 * ONE_SECOND - 1, value)]
+        send_events(ws, upstream, *three_parts)
         assert _goes_on(ws, upstream)
-        ws.send_json(_sound(1, value))
+        ws.send_json(translation_sound(1, value))
         # No time passed on the clock.
         _assert_ended(world, ws, "realtime_translation_sound_limit", sound_seconds=900)
         assert _sound_at_openai(upstream) == 43_200_000
@@ -191,8 +182,8 @@ def test_sound_that_reaches_exactly_15_minutes_is_sent_and_then_ends_the_transla
 def test_the_sound_that_goes_over_15_minutes_is_not_sent_and_not_counted(world):
     with world.open_translation() as ws:
         upstream = world.upstream()
-        _send(ws, upstream, *[_sound(299 * ONE_SECOND)] * 3)
-        ws.send_json(_sound(3 * ONE_SECOND + 1))
+        send_events(ws, upstream, *[translation_sound(299 * ONE_SECOND)] * 3)
+        ws.send_json(translation_sound(3 * ONE_SECOND + 1))
         _assert_ended(world, ws, "realtime_translation_sound_limit", sound_seconds=897)
         assert _sound_at_openai(upstream) == 897 * ONE_SECOND
         assert world.rows(TABLE)[0]["cost_usd"] == pytest.approx(0.5083)
@@ -201,10 +192,10 @@ def test_the_sound_that_goes_over_15_minutes_is_not_sent_and_not_counted(world):
 def test_a_stopped_send_that_reaches_15_minutes_is_the_last_sound(world):
     with world.open_translation() as ws:
         upstream = _started(world)
-        _send(ws, upstream, *[_sound(300 * ONE_SECOND)] * 2)
+        send_events(ws, upstream, *[translation_sound(300 * ONE_SECOND)] * 2)
         upstream.send_hangs = True
-        _send(ws, upstream, _sound(300 * ONE_SECOND))
-        ws.send_json(_sound(ONE_SECOND))
+        send_events(ws, upstream, translation_sound(300 * ONE_SECOND))
+        ws.send_json(translation_sound(ONE_SECOND))
         world.clock.advance(180)
         wait_for(lambda: upstream.events()[-1] == CLOSE)
         wait_for_timer(world, 5)
@@ -217,9 +208,9 @@ def test_refused_sound_does_not_count_for_the_limit(world):
     with world.open_translation() as ws:
         upstream = world.upstream()
         for _ in range(4):
-            ws.send_json({**_sound(300 * ONE_SECOND), "extra": 1})
+            ws.send_json({**translation_sound(300 * ONE_SECOND), "extra": 1})
             assert ws.receive_json()["type"] == "error"
-        _send(ws, upstream, _sound(ONE_SECOND))
+        send_events(ws, upstream, translation_sound(ONE_SECOND))
         assert _goes_on(ws, upstream)
 
 
@@ -282,7 +273,7 @@ def _end_the_sitting(world) -> None:
 def test_the_router_checks_again_every_15_seconds(world, change, code):
     with world.open_translation() as ws:
         upstream = _started(world)
-        _send(ws, upstream, _sound(ONE_SECOND))
+        send_events(ws, upstream, translation_sound(ONE_SECOND))
         world.clock.advance(15)
         # The write of the row and the check.
         wait_for(lambda: world.clock.waits().count(15) == 2)
@@ -360,7 +351,7 @@ def test_a_new_translation_ends_the_old_one_of_the_same_person(world):
     personal = world.personal_key(translation=(TRANSLATE,))
     with world.open_translation() as student, world.open_translation(key=world.redeem(world.teacher["id"])) as old:
         wait_for(lambda: len(world.openai.sockets) == 2)
-        _send(old, world.upstream(1), _sound(ONE_SECOND))
+        send_events(old, world.upstream(1), translation_sound(ONE_SECOND))
         with world.open_translation(key=personal) as new:
             wait_for(lambda: len(world.openai.sockets) == 3)
             _assert_ended(world, old, "realtime_translation_replaced", sound_seconds=1, slots_in_use=2)
@@ -422,7 +413,7 @@ def test_a_new_translation_that_is_over_when_openai_takes_it_does_not_end_the_ol
                 new.close()
             else:
                 for _ in range(3):
-                    new.send_json(_sound(300 * ONE_SECOND))
+                    new.send_json(translation_sound(300 * ONE_SECOND))
             wait_for(lambda: second.events()[-1] == CLOSE, timeout=10)
             second.emit({"type": "session.created", "session": {"id": "s2"}}, TEXT, SESSION_CLOSED)
             wait_for(lambda: second.closed)

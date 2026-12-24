@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import threading
 import time
@@ -412,6 +413,19 @@ def wait_for(predicate, timeout: float = 2.0) -> None:
             return
         time.sleep(0.01)
     raise AssertionError("timed out waiting for condition")
+
+
+def translation_sound(size: int, value: bytes = b"\x01") -> dict:
+    """The event with which a program sends this many bytes of sound to a translation."""
+    return {"type": "session.input_audio_buffer.append", "audio": base64.b64encode(value * size).decode()}
+
+
+def send_events(ws, upstream: FakeRealtimeSocket, *events: dict) -> None:
+    """Send the events of the program, and wait until OpenAI has them. Minutes of sound take some seconds."""
+    before = len(upstream.sent)
+    for event in events:
+        ws.send_json(event)
+    wait_for(lambda: len(upstream.sent) == before + len(events), timeout=10)
 
 
 def response_created(response_id: str = "r1") -> dict:
