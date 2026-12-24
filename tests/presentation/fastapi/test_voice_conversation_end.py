@@ -375,6 +375,27 @@ def test_a_conversation_that_openai_refuses_after_the_connect_does_not_end_the_o
         assert [row["ended_at"] for row in world.rows()] == [None]
 
 
+def test_a_new_conversation_that_is_over_when_openai_takes_it_does_not_end_the_old_one(world):
+    with world.open(REALTIME) as old:
+        first = world.upstream()
+        assert _goes_on(old, first)
+        world.openai.greets = False
+        with world.open(REALTIME_MINI) as new:
+            wait_for(lambda: len(world.openai.sockets) == 2)
+            second = world.upstream()
+            # The end waits for the usage of this answer.
+            new.send_json({"type": "response.create"})
+            wait_for(lambda: len(second.sent) == 2)
+            new.close()
+            _wait_for_timer(world, 5)
+            second.emit({"type": "session.created", "session": {"id": "s2"}}, response_created())
+            second.emit(response_done(status="cancelled"))
+            wait_for(lambda: second.closed)
+            assert _goes_on(old, first)
+            rows = world.ended_rows()
+            assert {row["model"]: row["end_reason"] for row in rows} == {REALTIME: None, REALTIME_MINI: "client_close"}
+
+
 def test_a_new_conversation_that_never_hears_anything_ends_without_the_old_one(world):
     with world.open(REALTIME) as old:
         upstream = world.upstream()

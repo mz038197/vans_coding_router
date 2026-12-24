@@ -390,6 +390,36 @@ def test_a_refused_translation_does_not_end_the_old_one(small_world, refusal):
         wait_for(lambda: [row["ended_at"] for row in world.rows(TABLE)] == [None])
 
 
+@pytest.mark.parametrize(
+    ("ended_by", "reason"),
+    [("program", "client_close"), ("router", "realtime_translation_sound_limit")],
+)
+def test_a_new_translation_that_is_over_when_openai_takes_it_does_not_end_the_old_one(world, ended_by, reason):
+    with world.open_translation() as old:
+        first = world.upstream()
+        assert _goes_on(old, first)
+        world.openai.greets = False
+        with world.open_translation(TRANSLATE_NEXT) as new:
+            wait_for(lambda: len(world.openai.sockets) == 2)
+            second = world.upstream()
+            second.answers_session_close = False
+            if ended_by == "program":
+                new.close()
+            else:
+                for _ in range(3):
+                    new.send_json(_sound(300 * ONE_SECOND))
+            wait_for(lambda: second.events()[-1] == CLOSE, timeout=10)
+            second.emit({"type": "session.created", "session": {"id": "s2"}}, TEXT, SESSION_CLOSED)
+            wait_for(lambda: second.closed)
+            assert _goes_on(old, first)
+            assert world.slots_in_use() == 1
+            # OpenAI took the new one, so it has its records.
+            rows = world.ended_rows(table=TABLE)
+            assert {row["model"]: row["end_reason"] for row in rows} == {TRANSLATE: None, TRANSLATE_NEXT: reason}
+            assert [record["model"] for record in world.rows("token_usage")] == [TRANSLATE_NEXT]
+            assert ("assistant", "Good morning") in world.logged_turns("translation")
+
+
 def test_of_two_starts_at_the_same_moment_the_later_one_stays(small_world):
     world = small_world
     gate = world.openai.connect_gate = asyncio.Event()

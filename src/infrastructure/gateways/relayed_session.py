@@ -124,12 +124,20 @@ class RelayedSession:
         self._outbox = ProgramOutbox(self._send_to_client, watch.program_is_too_slow)
         self._telling: asyncio.Task[None] | None = None
         self._ended_as_asked = False
+        # The first of them that ends, ends the session. The end cancels the others.
+        self._holding: tuple[asyncio.Task[None], ...] = ()
+
+    @property
+    def is_ending(self) -> bool:
+        """The program left, or the router ends the session. Events of OpenAI can still arrive."""
+        return any(task.done() or task.cancelling() for task in self._holding)
 
     async def run(self) -> None:
         from_client = asyncio.create_task(self._relay_client_events())
         from_upstream = asyncio.create_task(self._relay_upstream_events())
         to_client = asyncio.create_task(self._outbox.run())
         watching = asyncio.create_task(self._watch.run())
+        self._holding = (from_client, to_client, watching)
         try:
             await self._until_the_end(from_client, from_upstream, to_client, watching)
         except Exception as exc:

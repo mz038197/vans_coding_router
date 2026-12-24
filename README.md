@@ -257,7 +257,7 @@ When the router refuses an event, it sends an `error` event with `code`, `messag
 | `voice_conversation_setting_refused` | A field, a value or an event is not allowed |
 | `voice_conversation_message_unreadable` | The message is binary or is not a JSON object |
 
-**The end**: the router ends a forgotten conversation by itself. A person has one conversation at a time, over all sittings and keys. You can start a new one at once, but it does not know the earlier one. The earlier one ends when OpenAI takes the new one. A new one that is refused changes nothing. In all the cases below, the router sends an `error` event with `code` and `message`, and then closes the socket. The close reason is the same `code`.
+**The end**: the router ends a forgotten conversation by itself. A person has one conversation at a time, over all sittings and keys. You can start a new one at once, but it does not know the earlier one. The earlier one ends when OpenAI takes the new one. A new one that is refused, or that is over before OpenAI takes it, changes nothing. In all the cases below, the router sends an `error` event with `code` and `message`, and then closes the socket. The close reason is the same `code`.
 
 **The end for a program that reads slowly**: at the end, the router drops the sound that it could not send within 1 second. So the last words of the model can be cut off. The text events still come, and then the reason. Sound that is already on its way comes before them. The router waits up to 2 minutes for your program to read all of it. After that, it drops the connection without a reason. Captions have the same 2 minutes.
 
@@ -423,7 +423,7 @@ When the router refuses an event, it sends an `error` event with `code`, `messag
 - 15 minutes of sound that you sent, with silence. A program that sends a recording faster than a person speaks gets there sooner.
 - 3 minutes without new translated text. Sound that you send does not count as use.
 
-A person has one translation at a time, over all sittings and keys. The earlier one ends when OpenAI takes the new one. A new one that is refused changes nothing. A translation and a Voice Conversation do not end each other.
+A person has one translation at a time, over all sittings and keys. The earlier one ends when OpenAI takes the new one. A new one that is refused, or that is over before OpenAI takes it, changes nothing. A translation and a Voice Conversation do not end each other.
 
 To end a translation and get its last part, send `session.close` and read until `session.closed`. The router then closes the socket with the code 1000. A program that closes the socket itself does not get the last part.
 

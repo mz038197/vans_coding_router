@@ -58,6 +58,8 @@ class RunningRelayedSession:
     # OpenAI took it. Before that, it can still refuse, and then nothing changes for the older one.
     begun: bool = False
     replaced: asyncio.Event = field(default_factory=asyncio.Event)
+    # None: there is no connection to OpenAI yet.
+    relay: RelayedSession | None = None
 
 
 @dataclass(frozen=True)
@@ -115,6 +117,7 @@ class RunningRelayedSessions:
                 await close_client(exc)
                 return
             session = connected(running, upstream)
+            running.relay = session.relay
             try:
                 await session.relay.run()
             finally:
@@ -162,7 +165,10 @@ class RunningRelayedSessions:
         """OpenAI took the session, so it ends each older one, also one that OpenAI did not take yet.
 
         A newer one that begins later ends this one. When the newer one began first, this one ends now.
+        A session that is ending already replaces nothing: nobody would have a session then.
         """
+        if session.relay is not None and session.relay.is_ending:
+            return
         session.begun = True
         running = self._by_user[session.user_id]
         newest = max(other.number for other in running if other.begun)
