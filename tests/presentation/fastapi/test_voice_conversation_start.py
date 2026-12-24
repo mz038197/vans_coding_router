@@ -196,7 +196,8 @@ def test_a_full_key_pool_refuses_one_more_conversation(tmp_path):
         world.check(realtime=(REALTIME,), choice="picked")
         with world.open(REALTIME):
             world.upstream()
-            with world.open(REALTIME) as second:
+            # Another person: a second conversation of the same one takes the place of the first.
+            with world.open(REALTIME, key=world.personal_key(realtime=(REALTIME,))) as second:
                 error, closed = read_failure(second)
             assert (closed.code, error["code"]) == (1013, "upstream_busy")
             assert world.slots_in_use() == 1

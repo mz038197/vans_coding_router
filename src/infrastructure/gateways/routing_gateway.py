@@ -13,7 +13,11 @@ from src.domain.errors import (
 from src.domain.ports.llm_gateway import LLMGatewayPort
 from src.infrastructure.config import resolve_provider_api_keys
 from src.infrastructure.gateways.copilot_compat import to_ollama_cloud_inference_id
-from src.infrastructure.gateways.realtime_proxy import RealtimeUpstreamTarget, http_base_to_realtime_ws_url
+from src.infrastructure.gateways.realtime_proxy import (
+    RealtimeUpstreamTarget,
+    http_base_to_conversation_ws_url,
+    http_base_to_realtime_ws_url,
+)
 from src.infrastructure.routing.model_id import format_model_id, parse_model_id
 
 _OLLAMA_CLOUD_PROVIDER = "ollama_cloud"
@@ -264,6 +268,19 @@ class RoutingGateway:
             await release_slot(index)
 
         return target, release
+
+    def conversation_target_with_key_of(
+        self, leased: RealtimeUpstreamTarget, model_id: str
+    ) -> RealtimeUpstreamTarget | None:
+        """The target of one more Voice Conversation on a key that is leased. None: another provider has the model."""
+        provider_name, upstream_model = parse_model_id(model_id, self._known_providers())
+        if provider_name != leased.provider_name:
+            return None
+        upstream_model = self._normalize_upstream_model(provider_name, upstream_model)
+        base_url = self.gateways[provider_name].provider.base_url
+        return replace(
+            leased, upstream_model=upstream_model, ws_url=http_base_to_conversation_ws_url(base_url, upstream_model)
+        )
 
     def resolve_realtime(self, model_id: str) -> RealtimeUpstreamTarget:
         provider_name, upstream_model = parse_model_id(model_id, self._known_providers())

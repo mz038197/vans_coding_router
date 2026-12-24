@@ -10,9 +10,15 @@ from typing import Any, Awaitable, Callable
 from anyio import CancelScope
 from fastapi import WebSocket
 
+from src.application.running_voice_conversations import (
+    PoolSlot,
+    RunningVoiceConversation,
+    RunningVoiceConversations,
+)
 from src.application.use_cases.api_use_case import ApiUseCase
 from src.application.vcr_auto_walk import VcrAutoWalk
 from src.application.voice_conversation_record import VoiceConversationRecord
+from src.application.voice_conversation_watch import VoiceConversationWatch
 from src.domain.entities.auth import AuthContext
 from src.domain.errors import (
     ServiceUnavailableError,
@@ -24,6 +30,11 @@ from src.domain.errors import (
 from src.domain.live_call import month_name, month_range
 from src.domain.vcr_auto import VCR_AUTO_MODEL_ID
 from src.domain.voice_conversation import is_openai_model, names_a_conversation_model
+from src.domain.voice_conversation_end import (
+    VoiceConversationClassEndedError,
+    VoiceConversationKeyInvalidError,
+    VoiceConversationModelRemovedError,
+)
 from src.domain.voice_conversation_usage import TokenPrices, end_reason
 from src.domain.voice_conversation_words import VoiceConversationWords
 from src.infrastructure.gateways.realtime_proxy import RealtimeUpstreamTarget, UpstreamConnect, connect_upstream
@@ -48,6 +59,7 @@ class VoiceConversationUseCase:
         self._prices = prices or {}
         self._clock = clock
         self._sleep = sleep
+        self._running = RunningVoiceConversations()
 
     def is_asked_for(self, model_id: str, intent: str, auth: AuthContext) -> bool:
         """Whether this address gives a conversation. False: captions, with the rules of captions."""
@@ -72,14 +84,19 @@ class VoiceConversationUseCase:
         model_id: str,
         auth: AuthContext,
         close_client: CloseClient,
+        *,
+        api_key: str,
         client_ip: str | None = None,
     ) -> None:
         """Hold one conversation until it ends. `close_client` gets the reason, also of a refusal."""
+        number = self._running.next_number()
         try:
-            producing_model, (target, release) = await self._lease(model_id, auth)
+            producing_model, (target, slot) = await self._lease(model_id, auth)
         except Exception as exc:
             await close_client(exc)
             return
+        conversation = RunningVoiceConversation(auth.user_id, number, target, slot)
+        self._running.add(conversation)
         record: VoiceConversationRecord | None = None
         failure: Exception | None = None
         try:
@@ -96,7 +113,15 @@ class VoiceConversationUseCase:
                 clock=self._clock,
                 sleep=self._sleep,
             )
+            self._running.begin(conversation)
             words = VoiceConversationWords()
+            usage = record.usage
+            watch = VoiceConversationWatch(
+                answering=lambda: bool(usage.open_responses),
+                check=lambda: asyncio.to_thread(self._check_again, api_key, auth, producing_model),
+                replaced=conversation.replaced,
+                sleep=self._sleep,
+            )
             relay = VoiceConversationRelay(
                 client_ws,
                 upstream,
@@ -104,8 +129,9 @@ class VoiceConversationUseCase:
                 close_client,
                 {model_id, target.upstream_model, f"{target.provider_name}@{target.upstream_model}"},
                 words,
-                usage=record.usage,
+                usage=usage,
                 usage_changed=record.usage_changed,
+                watch=watch,
                 sleep=self._sleep,
             )
             try:
@@ -118,10 +144,20 @@ class VoiceConversationUseCase:
             # A cancelled request must still store the end. The slot does not wait for the database.
             with CancelScope(shield=True):
                 try:
-                    await release()
+                    await self._running.end(conversation)
                 finally:
                     if record is not None:
                         await self._finish(record, failure)
+
+    def _check_again(self, api_key: str, auth: AuthContext, model_id: str) -> None:
+        """Raise when the running conversation is not allowed any more. It reads the database."""
+        _context, refusal = self._api.api_key_repo.verify_api_key_with_reason(api_key, record_use=False)
+        if refusal in ("expired", "not_started") and auth.session_id is not None:
+            raise VoiceConversationClassEndedError()
+        if refusal is not None:
+            raise VoiceConversationKeyInvalidError()
+        if model_id not in self._api.realtime_shelf_model_ids(auth):
+            raise VoiceConversationModelRemovedError()
 
     async def _finish(self, record: VoiceConversationRecord, failure: Exception | None) -> None:
         # OpenAI can take the connection first, and refuse the conversation then.
@@ -144,7 +180,7 @@ class VoiceConversationUseCase:
 
     async def _lease(
         self, model_id: str, auth: AuthContext
-    ) -> tuple[str, tuple[RealtimeUpstreamTarget, Callable[[], Awaitable[None]]]]:
+    ) -> tuple[str, tuple[RealtimeUpstreamTarget, PoolSlot]]:
         """The Model ID that answers, with one slot of its key pool. A named model takes a slot too."""
         if auth.user_id is None:
             raise VoiceConversationUserRequiredError()
@@ -154,10 +190,16 @@ class VoiceConversationUseCase:
         if not candidates:
             raise VoiceConversationNotSupportedError()
 
-        async def lease(candidate: str) -> tuple[RealtimeUpstreamTarget, Callable[[], Awaitable[None]]]:
-            return await self._api.gateway.lease_realtime(
-                candidate, wait=wait_for_pool_slot.get(), conversation=True
-            )
+        async def lease(candidate: str) -> tuple[RealtimeUpstreamTarget, PoolSlot]:
+            wait = wait_for_pool_slot.get()
+            if wait and (earlier := self._running.latest_of(auth.user_id)):
+                # All slots are taken, and this conversation replaces one that has a slot. It shares that
+                # slot, so it does not wait for the end of the old one, and a refusal changes nothing there.
+                target = self._api.gateway.conversation_target_with_key_of(earlier.target, candidate)
+                if target is not None:
+                    return target, earlier.slot.share()
+            target, release = await self._api.gateway.lease_realtime(candidate, wait=wait, conversation=True)
+            return target, PoolSlot(release)
 
         hit = await VcrAutoWalk().run(candidates, lease)
         return hit.model_id, hit.value

@@ -683,6 +683,7 @@ def create_api_router(
                 model,
                 auth_context,
                 lambda failure: _close_voice_conversation(ws, failure),
+                api_key=api_key,
                 client_ip=_client_ip(ws),
             )
             return

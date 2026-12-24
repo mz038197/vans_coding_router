@@ -313,7 +313,7 @@ def test_a_failed_write_loses_no_usage_and_does_not_end_the_conversation(world, 
         upstream.emit({"type": "session.updated"})
         assert ws.receive_json()["type"] == "session.updated"
         ws.close()
-        wait_for(lambda: len(world.clock.waits()) == 1)
+        wait_for(lambda: world.clock.waits() == [1])
         assert world.slots_in_use() == 0
         world.clock.advance(10)
         row = world.ended_rows()[0]

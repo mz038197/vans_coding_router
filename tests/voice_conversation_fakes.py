@@ -90,12 +90,17 @@ class FakeRealtimeSocket:
         self.sent: list[str | bytes] = []
         self.closed = False
         self.send_error: Exception | None = None
+        # OpenAI takes no more data: each later send, or the close, waits without an end.
+        self.send_hangs = False
+        self.close_hangs = False
         self._loop = asyncio.get_running_loop()
         self._outbound: asyncio.Queue[Any] = asyncio.Queue()
 
     async def send(self, message: str | bytes) -> None:
         if self.send_error is not None:
             raise self.send_error
+        if self.send_hangs:
+            await asyncio.Event().wait()
         self.sent.append(message)
 
     def __aiter__(self):
@@ -119,6 +124,8 @@ class FakeRealtimeSocket:
     async def close(self) -> None:
         # A real close waits for the network, so a cancelled request could cut it off here.
         await asyncio.sleep(0.03)
+        if self.close_hangs:
+            await asyncio.Event().wait()
         self.closed = True
         self._outbound.put_nowait(None)
 
@@ -144,6 +151,22 @@ class FakeOpenAIRealtime:
         socket = FakeRealtimeSocket(url, headers)
         self.sockets.append(socket)
         return socket
+
+
+class SlowProgram:
+    """The network of the program. While `hangs`, it takes no data, so each send of the router waits."""
+
+    def __init__(self, app):
+        self.app = app
+        self.hangs = False
+
+    async def __call__(self, scope, receive, send):
+        async def slow_send(message):
+            if self.hangs and scope["type"] == "websocket":
+                await asyncio.Event().wait()
+            await send(message)
+
+        await self.app(scope, receive, slow_send)
 
 
 def _provider(name: str, base_url: str, key: str, cap: int) -> OpenAICompatibleGateway:
@@ -210,7 +233,8 @@ class VoiceWorld:
                 realtime_sleep=self.clock.sleep,
             )
         )
-        return TestClient(app)
+        self.program = SlowProgram(app)
+        return TestClient(self.program)
 
     def __enter__(self) -> VoiceWorld:
         self.client.__enter__()
@@ -262,6 +286,10 @@ class VoiceWorld:
     def usage(self, key: str | None = None):
         """What `GET /v1/realtime/usage` answers."""
         return self.client.get("/v1/realtime/usage", headers={"Authorization": f"Bearer {key or self.key}"})
+
+    def redeem(self, user_id: int) -> str:
+        """The key of this person for the sitting."""
+        return self.repo.redeem_invite(self.session["invite_code"], user_id)["api_key"]
 
     def slots_in_use(self) -> int:
         return sum(self.openai_gateway._pool.in_flight_snapshot())

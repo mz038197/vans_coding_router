@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-from voice_conversation_fakes import CAPTIONS, REALTIME, VoiceWorld, read_failure, wait_for
+from voice_conversation_fakes import CAPTIONS, REALTIME, VoiceWorld, read_failure, response_done, wait_for
 
 CHINESE = re.compile(r"[\u4e00-\u9fff]")
 CLEAR = {"type": "input_audio_buffer.clear"}
@@ -46,6 +46,12 @@ def _speech_detection(**settings) -> dict:
     return _session(audio={"input": {"turn_detection": {"type": "server_vad", **settings}}})
 
 
+def _finish_the_answer(ws, upstream) -> None:
+    """At the end, the router waits for the usage of an answer that the program asked for."""
+    upstream.emit(response_done())
+    ws.receive_json()
+
+
 def _sent_after(world, message: dict | str | bytes, model: str = REALTIME) -> tuple[list[dict], list[dict]]:
     """Send one message, then a harmless one. What OpenAI got, and what the program got."""
     answers = []
@@ -60,6 +66,7 @@ def _sent_after(world, message: dict | str | bytes, model: str = REALTIME) -> tu
         upstream.emit({"type": "input_audio_buffer.cleared"})
         while (answer := ws.receive_json())["type"] != "input_audio_buffer.cleared":
             answers.append(answer)
+        _finish_the_answer(ws, upstream)
     # Without the router's own settings at the start and the harmless event at the end.
     return upstream.events()[1:-1], answers
 
@@ -325,6 +332,7 @@ def test_openai_gets_only_the_value_that_the_router_checked(world):
         ws.send_text(twice)
         upstream = world.upstream()
         wait_for(lambda: len(upstream.sent) == 2)
+        _finish_the_answer(ws, upstream)
     assert upstream.sent[1] == '{"type":"response.create","response":{"max_output_tokens":100}}'
 
 

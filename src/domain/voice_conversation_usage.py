@@ -135,17 +135,38 @@ class VoiceConversationUsage:
         self.begun = False
         self._open: dict[str, None] = {}
         self._done: set[str] = set()
+        # The answers that OpenAI makes, or will make, and did not announce yet: the event id of each
+        # `response.create`, and whether the person just stopped speaking.
+        self._requests: list[str | None] = []
+        self._answer_to_speech = False
+        self._answers_speech = True
+        self._speech_interrupts = True
 
     @property
     def open_responses(self) -> tuple[str, ...]:
         """The ids of the answers that have not ended. With `conversation: "none"` there can be several."""
         return tuple(self._open)
 
+    @property
+    def unsettled(self) -> bool:
+        """An answer is open, or OpenAI did not announce it yet. Its usage is still to come."""
+        return bool(self._open or self._requests or self._answer_to_speech)
+
+    def answer_requested(self, event_id: str | None) -> None:
+        """The program asks for an answer. Call it before the event goes to OpenAI."""
+        self._requests.append(event_id)
+
+    def answer_not_requested(self, event_id: str | None) -> None:
+        """OpenAI did not get the event, or refused it."""
+        if event_id in self._requests:
+            self._requests.remove(event_id)
+
     def collect(self, event: Mapping[str, Any]) -> bool:
         """Read one event. True: the usage changed."""
         kind = event.get("type")
         if kind != "error":
             self.begun = True
+        self._expect_answers(kind, event)
         if kind not in ("response.created", "response.done"):
             return False
         response = event.get("response")
@@ -154,6 +175,8 @@ class VoiceConversationUsage:
         if isinstance(response_id, str):
             if response_id in self._done:
                 return False
+            if response_id not in self._open:
+                self._answer_announced()
             if kind == "response.created":
                 self._open[response_id] = None
                 return False
@@ -165,6 +188,31 @@ class VoiceConversationUsage:
         self.tokens = self.tokens.plus(tokens)
         self.missing = self.missing or not whole
         return True
+
+    def _expect_answers(self, kind: Any, event: Mapping[str, Any]) -> None:
+        if kind == "error":
+            error = event.get("error")
+            event_id = error.get("event_id") if isinstance(error, dict) else None
+            # No id: OpenAI refused an event that had none.
+            self.answer_not_requested(event_id if isinstance(event_id, str) else None)
+        elif kind == "input_audio_buffer.speech_stopped":
+            if self._answers_speech and (self._speech_interrupts or not self._open):
+                self._answer_to_speech = True
+        elif kind in ("session.created", "session.updated"):
+            source: Any = event
+            for name in ("session", "audio", "input"):
+                source = source.get(name) if isinstance(source, dict) else None
+            if isinstance(source, dict) and "turn_detection" in source:
+                detection = source["turn_detection"]
+                settings = detection if isinstance(detection, dict) else {"create_response": False}
+                self._answers_speech = settings.get("create_response") is not False
+                self._speech_interrupts = settings.get("interrupt_response") is not False
+
+    def _answer_announced(self) -> None:
+        if self._answer_to_speech:
+            self._answer_to_speech = False
+        elif self._requests:
+            self._requests.pop(0)
 
 
 @dataclass(frozen=True)

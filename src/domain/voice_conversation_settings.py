@@ -7,7 +7,7 @@ checks the values that cost nothing, such as the name of a voice.
 from __future__ import annotations
 
 import json
-from typing import Any, Callable, Collection
+from typing import Any, Callable, Collection, NamedTuple
 
 from src.domain.voice_conversation import MAX_CONVERSATION_TOKENS, MAX_OUTPUT_TOKENS, opening_session_update
 
@@ -43,18 +43,29 @@ class ClientEventRefused(Exception):
         }
 
 
-def check_client_event(text: str | None, model_names: Collection[str]) -> str:
+class CheckedEvent(NamedTuple):
+    kind: str
+    event_id: str | None
+    # What OpenAI gets.
+    text: str
+
+
+def check_client_event(text: str | None, model_names: Collection[str]) -> CheckedEvent:
     """The event to send to OpenAI, with the limits of the router. None is a binary message.
 
     `model_names` are the names of the model in use. The result is written again from the checked
     values, so OpenAI cannot read the text in another way than the router did.
     """
     event = _read(text)
+    event_id = event.get("event_id")
+    event_id = event_id if isinstance(event_id, str) else None
     try:
-        return json.dumps(_checked_event(event, model_names), separators=(",", ":"), allow_nan=False)
+        checked = _checked_event(event, model_names)
+        return CheckedEvent(
+            checked["type"], event_id, json.dumps(checked, separators=(",", ":"), allow_nan=False)
+        )
     except ClientEventRefused as refused:
-        event_id = event.get("event_id")
-        refused.client_event_id = event_id if isinstance(event_id, str) else None
+        refused.client_event_id = event_id
         raise
     except (ValueError, RecursionError) as exc:
         # A number that is too large for JSON, or too many levels.

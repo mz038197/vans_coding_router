@@ -65,7 +65,7 @@ class VoiceConversationRecord:
         await asyncio.wait({self._writer})
         row = replace(
             self._current(),
-            incomplete=self.usage.missing or bool(self.usage.open_responses),
+            incomplete=self.usage.missing or self.usage.unsettled,
             ended_at=ended_at,
             end_reason=reason,
         )
