@@ -23,15 +23,6 @@ def is_openai_model(model_id: str) -> bool:
     return model_id.startswith(f"{_PROVIDER}@")
 
 
-def names_a_conversation_model(model_id: str) -> bool:
-    """Whether the name alone tells it, for a model that is on no shelf of the key.
-
-    `gpt-realtime-whisper` only transcribes.
-    """
-    name = model_id.rpartition("@")[2].rpartition("/")[2]
-    return name.startswith("gpt-realtime") and "whisper" not in name
-
-
 def opening_session_update() -> dict[str, Any]:
     """The router's own settings. OpenAI gets them before any event of the program."""
     return {
