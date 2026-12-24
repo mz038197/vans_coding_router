@@ -106,13 +106,13 @@ test("known, unknown, incomplete and running show together", async () => {
     student(cost(6, 0.5, { unknown: 3, incomplete: 2, running: 1 })),
   ]);
   assert.deepEqual(voice, [
-    "0.0072 另有 1 次未知",
-    "0.1000 另有 1 次未知",
-    "0.0000 另有 1 次未知",
+    "0.0072 1 次未知",
+    "0.1000 1 次未知",
+    "0.0000 1 次未知",
     "0.5000 1 次不完整",
     "未知 1 次不完整",
     "0.0000 1 次進行中",
-    "0.5000 另有 3 次未知 2 次不完整 1 次進行中",
+    "0.5000 3 次未知 2 次不完整 1 次進行中",
   ]);
 });
 
@@ -123,5 +123,14 @@ test("a very small cost does not look like 0", async () => {
 
 test("the page says that the cost is an estimate", async () => {
   const { text } = await pressUsage([student(null)]);
-  assert.ok(text.includes("語音對話金額是估計值，包含字幕費用；正式帳單以 OpenAI 為準。"), text);
+  assert.ok(text.endsWith("語音對話金額是估計值，包含字幕費用；正式帳單以 OpenAI 為準。"), text);
+});
+
+test("the page explains only the marks that the table shows", async () => {
+  const meanings = async (...costs) => {
+    const { text } = await pressUsage(costs.map((voice) => student(voice)));
+    return [...text.split("以 OpenAI 為準。")[1].matchAll(/(\S+?)：/g)].map((m) => m[1]);
+  };
+  assert.deepEqual(await meanings(cost(1, 0, { unknown: 1 })), ["未知"]);
+  assert.deepEqual(await meanings(cost(1, 0.5, { incomplete: 1 }), null, cost(1, 0.5, { running: 1 })), ["不完整", "進行中"]);
 });
