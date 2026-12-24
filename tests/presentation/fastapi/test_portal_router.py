@@ -1947,24 +1947,25 @@ def test_teacher_checks_models_onto_the_decision_shelf(tmp_path):
     assert forbidden.status_code == 403
 
 
-def _realtime_document(*realtime_ids: str) -> list[dict]:
+def _realtime_document(*realtime_ids: str, flag: str = "realtimeShelf") -> list[dict]:
     return [
         {
             "name": "VCRouter",
             "vendor": "customendpoint",
             "models": [
                 {"id": "openrouter@minimax/minimax-m3", "name": "Minimax"},
-                *({"id": model_id, "name": model_id, "realtimeShelf": True} for model_id in realtime_ids),
+                *({"id": model_id, "name": model_id, flag: True} for model_id in realtime_ids),
             ],
         }
     ]
 
 
-def _realtime_ids(document: list[dict]) -> list[str]:
-    return [model["id"] for model in document[0]["models"] if model.get("realtimeShelf") is True]
+def _realtime_ids(document: list[dict], flag: str = "realtimeShelf") -> list[str]:
+    return [model["id"] for model in document[0]["models"] if model.get(flag) is True]
 
 
-def test_a_sitting_keeps_its_realtime_shelf_in_the_saved_order(tmp_path):
+@pytest.mark.parametrize("flag", ["realtimeShelf", "realtimeTranscriptionShelf"])
+def test_a_sitting_keeps_its_realtime_shelf_in_the_saved_order(tmp_path, flag):
     client, repo, _ = _client(tmp_path)
     teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")
     klass = repo.create_class(teacher["id"], "AI 素養", None)
@@ -1974,44 +1975,45 @@ def test_a_sitting_keeps_its_realtime_shelf_in_the_saved_order(tmp_path):
         cookies=cookies,
         json={"name": "第一堂", "session_at": "2026-01-01T00:00:00+00:00", "expires_at": "2099-01-01T00:00:00+00:00"},
     ).json()
-    assert _realtime_ids(created["session_chat_language_models"]) == []
+    assert _realtime_ids(created["session_chat_language_models"], flag) == []
     url = f"/teacher/classes/{klass['id']}/sessions/{created['id']}"
     full, mini = "openai@gpt-realtime-2.1", "openai@gpt-realtime-2.1-mini"
 
     for checked in ([full, mini], [mini, full], [mini], []):
-        saved = client.patch(url, cookies=cookies, json={"session_chat_language_models": _realtime_document(*checked)})
+        saved = client.patch(url, cookies=cookies, json={"session_chat_language_models": _realtime_document(*checked, flag=flag)})
         assert saved.status_code == 200
         reopened = client.get(url, cookies=cookies).json()
-        assert _realtime_ids(reopened["session_chat_language_models"]) == checked
+        assert _realtime_ids(reopened["session_chat_language_models"], flag) == checked
         assert reopened["model_allowlist"] == ["openrouter@minimax/minimax-m3"]
 
-    two_shelves = _realtime_document(full)
+    two_shelves = _realtime_document(full, flag=flag)
     two_shelves[0]["models"][1]["speechShelf"] = True
     refused = client.patch(url, cookies=cookies, json={"session_chat_language_models": two_shelves})
     assert refused.status_code == 400
 
 
-def test_a_new_sitting_copies_the_realtime_shelf_of_the_teachers_template(tmp_path):
+@pytest.mark.parametrize("flag", ["realtimeShelf", "realtimeTranscriptionShelf"])
+def test_a_new_sitting_copies_the_realtime_shelf_of_the_teachers_template(tmp_path, flag):
     client, repo, _ = _client(tmp_path)
     teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")
     klass = repo.create_class(teacher["id"], "AI 素養", None)
     cookies = _portal_cookie(repo, teacher)
-    assert _realtime_ids(client.get("/teacher/router-model-template", cookies=cookies).json()) == []
+    assert _realtime_ids(client.get("/teacher/router-model-template", cookies=cookies).json(), flag) == []
 
     checked = ["openai@gpt-realtime-2.1-mini", "openai@gpt-realtime-2.1"]
     saved = client.put(
         "/teacher/router-model-template",
         cookies=cookies,
-        json={"router_model_template": _realtime_document(*checked)},
+        json={"router_model_template": _realtime_document(*checked, flag=flag)},
     )
     assert saved.status_code == 200
-    assert _realtime_ids(client.get("/teacher/router-model-template", cookies=cookies).json()) == checked
+    assert _realtime_ids(client.get("/teacher/router-model-template", cookies=cookies).json(), flag) == checked
     created = client.post(
         f"/teacher/classes/{klass['id']}/sessions",
         cookies=cookies,
         json={"name": "第一堂", "session_at": "2026-01-01T00:00:00+00:00", "expires_at": "2099-01-01T00:00:00+00:00"},
     )
-    assert _realtime_ids(created.json()["session_chat_language_models"]) == checked
+    assert _realtime_ids(created.json()["session_chat_language_models"], flag) == checked
 
 
 def test_chat_allowlist_does_not_drop_decision_shelf_models(tmp_path):

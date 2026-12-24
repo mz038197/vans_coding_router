@@ -215,10 +215,14 @@ def _provider(name: str, base_url: str, key: str, cap: int) -> OpenAICompatibleG
     )
 
 
-def shelf_document(*, realtime: tuple[str, ...] = (), captions: tuple[str, ...] = ()) -> list[dict]:
+def shelf_document(
+    *, realtime: tuple[str, ...] = (), captions: tuple[str, ...] = (), recordings: tuple[str, ...] = ()
+) -> list[dict]:
+    """`captions` is the shelf of Realtime Transcription, `recordings` that of File Transcription."""
     models = [{"id": "openrouter@text", "name": "Text"}]
     models += [{"id": model_id, "name": model_id, "realtimeShelf": True} for model_id in realtime]
-    models += [{"id": model_id, "name": model_id, "speechTranscriptionShelf": True} for model_id in captions]
+    models += [{"id": model_id, "name": model_id, "realtimeTranscriptionShelf": True} for model_id in captions]
+    models += [{"id": model_id, "name": model_id, "speechTranscriptionShelf": True} for model_id in recordings]
     return [{"name": "VCRouter", "vendor": "customendpoint", "models": models}]
 
 
@@ -278,20 +282,27 @@ class VoiceWorld:
         self.client.__exit__(*args)
 
     def check(
-        self, *, realtime: tuple[str, ...] = (), captions: tuple[str, ...] = (), choice: str | None = None
+        self,
+        *,
+        realtime: tuple[str, ...] = (),
+        captions: tuple[str, ...] = (),
+        recordings: tuple[str, ...] = (),
+        choice: str | None = None,
     ) -> None:
         """Set the models of the sitting. The choice fits the test: `automatic` takes only `vcr-auto`."""
         self.repo.update_class_session(
             self.klass["id"],
             self.session["id"],
-            session_chat_language_models=shelf_document(realtime=realtime, captions=captions),
+            session_chat_language_models=shelf_document(realtime=realtime, captions=captions, recordings=recordings),
         )
         if choice is not None:
             self.repo.update_class_session(self.klass["id"], self.session["id"], classroom_model_choice=choice)
 
-    def personal_key(self, *, realtime: tuple[str, ...] = (), captions: tuple[str, ...] = ()) -> str:
+    def personal_key(
+        self, *, realtime: tuple[str, ...] = (), captions: tuple[str, ...] = (), recordings: tuple[str, ...] = ()
+    ) -> str:
         self.repo.save_router_model_template(
-            self.teacher["id"], shelf_document(realtime=realtime, captions=captions)
+            self.teacher["id"], shelf_document(realtime=realtime, captions=captions, recordings=recordings)
         )
         return self.repo.issue_long_lived_key(self.teacher["id"])
 

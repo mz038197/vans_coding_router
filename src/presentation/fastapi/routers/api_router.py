@@ -24,8 +24,8 @@ from src.domain.errors import (
     InvalidJsonBodyError,
     InvalidModelIdError,
     ModelNotAllowedError,
+    RealtimeTranscriptionDisabledError,
     ServiceUnavailableError,
-    SpeechTranscriptionDisabledError,
     SpeechTranscriptionNotSupportedError,
     UpstreamBusyError,
     UpstreamServiceError,
@@ -158,7 +158,7 @@ async def _default_realtime_connect(url: str, headers: dict[str, str]):
 
 _REALTIME_CLOSES: tuple[tuple[type[AppError], int, str], ...] = (
     (InvalidModelIdError, 1008, "invalid_model_id"),
-    (SpeechTranscriptionDisabledError, 1008, "speech_transcription_disabled"),
+    (RealtimeTranscriptionDisabledError, 1008, "realtime_transcription_disabled"),
     (ModelNotAllowedError, 1008, "model_not_allowed"),
     (SpeechTranscriptionNotSupportedError, 1008, "speech_transcription_not_supported"),
     (UpstreamBusyError, 1013, "upstream_busy"),
@@ -499,6 +499,10 @@ def create_api_router(
     @router.get("/v1/realtime/models")
     async def realtime_models(request: Request):
         return await _for_key_holder(request, api_use_case.realtime_models)
+
+    @router.get("/v1/realtime/transcription/models")
+    async def realtime_transcription_models(request: Request):
+        return await _for_key_holder(request, api_use_case.realtime_transcription_models)
 
     @router.get("/v1/realtime/usage")
     async def realtime_usage(request: Request):

@@ -372,7 +372,7 @@ def test_captions_in_a_sitting_without_captions_keep_their_reason(world, model, 
     world.check(choice="picked")
     with world.open(model, intent=intent) as ws:
         _error, closed = read_failure(ws)
-    assert closed.reason == "speech_transcription_disabled"
+    assert closed.reason == "realtime_transcription_disabled"
 
 
 def test_a_model_on_the_captions_shelf_gives_captions_whatever_its_name(world):

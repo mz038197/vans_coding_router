@@ -314,7 +314,7 @@ def test_realtime_proxies_a_provider_without_a_capability_flag(fake_repo, fake_l
         assert upstream.headers["Authorization"] == "Bearer sk-or"
 
 
-def test_session_speech_transcription_toggle_blocks_realtime(tmp_path):
+def test_realtime_captions_need_a_model_on_their_shelf(tmp_path):
     settings = RouterSettings(
         path=str(tmp_path / "router.yaml"),
         public_url="http://testserver",
@@ -354,14 +354,13 @@ def test_session_speech_transcription_toggle_blocks_realtime(tmp_path):
     redeem = repo.redeem_invite(session["invite_code"], student["id"])
     student_key = redeem["api_key"]
 
-    assert repo.is_speech_transcription_enabled(session["id"]) is False
     with client.websocket_connect(
         "/v1/realtime?model=openai@gpt-live-transcribe",
         headers={"Authorization": f"Bearer {student_key}"},
     ) as ws:
         error, closed = _read_failure(ws)
-    assert (closed.code, closed.reason) == (1008, "speech_transcription_disabled")
-    assert error["message"] == "此課堂未開放語音轉文字（STT）"
+    assert (closed.code, closed.reason) == (1008, "realtime_transcription_disabled")
+    assert error["message"] == "沒有放即時字幕的模型，所以不能使用。課堂的模型由老師選擇。"
     assert upstream.url == ""
 
     repo.update_class_session(
@@ -375,7 +374,7 @@ def test_session_speech_transcription_toggle_blocks_realtime(tmp_path):
                     {
                         "id": "openai@gpt-live-transcribe",
                         "name": "Live",
-                        "speechTranscriptionShelf": True,
+                        "realtimeTranscriptionShelf": True,
                     }
                 ],
             }
