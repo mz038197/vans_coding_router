@@ -43,6 +43,7 @@ def test_resource_types_are_listed_in_order_with_their_glossary_labels():
         ("decision", "決策"),
         ("image", "生圖"),
         ("transcript", "語音轉文字（STT）"),
+        ("caption", "即時字幕"),
         ("voice", "語音對話"),
         ("speech", "文字轉語音（TTS）"),
         ("embedding", "嵌入"),
@@ -54,8 +55,12 @@ def test_text_covers_chat_completions_and_responses():
     assert endpoints_of_resource_type("text") == ("/v1/chat/completions", "/v1/responses")
 
 
-def test_transcript_covers_the_upload_and_the_realtime_stream():
-    assert endpoints_of_resource_type("transcript") == ("/v1/audio/transcriptions", "/v1/realtime")
+def test_transcript_covers_only_the_upload():
+    assert endpoints_of_resource_type("transcript") == ("/v1/audio/transcriptions",)
+
+
+def test_captions_have_a_type_of_their_own():
+    assert endpoints_of_resource_type("caption") == ("/v1/realtime",)
 
 
 def test_voice_conversations_have_an_endpoint_of_their_own():
