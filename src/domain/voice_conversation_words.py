@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from typing import Any
 
@@ -49,23 +48,13 @@ class VoiceConversationWords:
         self._order: list[str] = []
         # The items that OpenAI placed and did not delete. The others are only in the log.
         self._in_conversation: set[str] = set()
-        self._requests = 0
         self._reported = False
 
     def hear(self, event: dict[str, Any]) -> None:
-        """An event of OpenAI."""
+        """An event of OpenAI. It confirms each item that the program adds, and the router refuses
+        the `input` of a `response.create`, so the events of the program hold no other words."""
         try:
             self._hear(event)
-        except Exception as exc:
-            self._report(exc)
-
-    def send(self, text: str) -> None:
-        """An event of the program that goes to OpenAI.
-
-        OpenAI confirms each new conversation item, but not the `input` of a `response.create`.
-        """
-        try:
-            self._send(json.loads(text))
         except Exception as exc:
             self._report(exc)
 
@@ -105,14 +94,6 @@ class VoiceConversationWords:
             self._turn(event["item_id"], "assistant").fill(event["content_index"], event["transcript"])
         elif kind == "response.output_text.done":
             self._turn(event["item_id"], "assistant").fill(event["content_index"], event["text"])
-
-    def _send(self, event: Any) -> None:
-        if not isinstance(event, dict) or event.get("type") != "response.create":
-            return
-        response = event.get("response")
-        for item in (response.get("input") or []) if isinstance(response, dict) else []:
-            self._requests += 1
-            self._read_item(f"request {self._requests}", item)
 
     def _turn(self, item_id: str, role: str) -> _Turn:
         """The turn of this item. A new one goes to the end until OpenAI tells its place."""

@@ -148,33 +148,17 @@ def test_an_interrupted_answer_keeps_the_text_that_came(world):
 
 
 def test_text_that_the_program_sends_is_on_the_side_of_the_person(world):
-    in_response = {
-        "type": "response.create",
-        "response": {
-            "conversation": "none",
-            "input": [
-                message("x", "user", {"type": "input_text", "text": "只問這一次"}, {"type": "input_audio", "audio": SOUND}),
-                {"type": "item_reference", "id": "t1"},
-            ],
-        },
-    }
+    refused = message("bad", "user", {"type": "input_text", "text": "被拒絕"})
     hold(
         world,
-        added(message("t1", "user", {"type": "input_text", "text": "用打字的問題"}), None),
-        says("a1", "回答"),
-        # OpenAI refused another item, so it never becomes a part of the conversation.
+        added(message("t1", "user", {"type": "input_text", "text": "用打字的問題"}, {"type": "input_audio"}), None),
+        # OpenAI refused the other item, so it never becomes a part of the conversation.
         {"type": "error", "error": {"code": "invalid_value"}},
-        sent=(
-            in_response,
-            {
-                "type": "conversation.item.create",
-                "item": message("bad", "user", {"type": "input_text", "text": "被拒絕"}),
-            },
-        ),
+        # A response outside the conversation.
+        says("a1", "回答"),
+        sent=({"type": "conversation.item.create", "item": refused},),
     )
-    assert sorted(turns(world)) == sorted(
-        [("user", f"只問這一次\n{SPOKEN}"), ("user", "用打字的問題"), ("assistant", "回答")]
-    )
+    assert turns(world) == [("user", f"用打字的問題\n{SPOKEN}"), ("assistant", "回答")]
 
 
 def test_a_function_call_and_its_result_are_one_short_line_each(world):
@@ -285,8 +269,7 @@ def test_events_of_a_strange_shape_do_not_end_the_conversation(world):
         {"type": ["x"]},
         added(message("u1", "user", {"type": "input_text", "text": "half \ud800 emoji"}), None),
     ]
-    sent = ({"type": "response.create", "response": 1}, {"type": "response.create", "response": {"input": [7]}})
-    hold(world, *strange, sent=sent)
+    hold(world, *strange)
     assert turns(world) == [("user", "half ? emoji")]
 
 

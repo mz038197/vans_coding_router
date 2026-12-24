@@ -39,7 +39,12 @@ class VoiceConversationUseCase:
             if captions:
                 raise VoiceConversationNoCaptionsError()
             return True
-        return auth.user_id is None and not captions and names_a_conversation_model(model_id)
+        # On neither shelf: the name decides which feature gives the reason of the refusal.
+        return (
+            not captions
+            and names_a_conversation_model(model_id)
+            and model_id not in self._api.transcription_shelf_model_ids(auth)
+        )
 
     async def run(
         self,
@@ -61,9 +66,12 @@ class VoiceConversationUseCase:
             except Exception as exc:
                 await close_client(exc)
                 return
+            model_names = {model_id, target.upstream_model, f"{target.provider_name}@{target.upstream_model}"}
             words = VoiceConversationWords()
             try:
-                await VoiceConversationRelay(client_ws, upstream, target.provider_name, close_client, words).run()
+                await VoiceConversationRelay(
+                    client_ws, upstream, target.provider_name, close_client, model_names, words
+                ).run()
             finally:
                 # No await here, so a cancelled request cannot cut it off.
                 self._api.log_voice_conversation(producing_model, words.turns(), client_ip, auth)
