@@ -753,6 +753,39 @@ def test_postgres_live_calls_count_per_user_and_month_and_keep_their_seconds_aft
     assert repo.get_live_call("missing") is None
 
 
+def test_postgres_class_usage_has_the_cost_of_voice_conversations(postgres_repo):
+    repo = postgres_repo
+    teacher, student_id, klass, context = _usage_world(repo)
+    second = repo.create_class_session(klass["id"], teacher["id"], "第二堂")["id"]
+
+    def usage() -> tuple[dict | None, dict[int, dict | None]]:
+        row = next(r for r in repo.class_usage(teacher["id"], klass["id"]) if r["user_id"] == student_id)
+        return row["voice_conversations"], {s["session_id"]: s["voice_conversations"] for s in row["sessions"]}
+
+    assert usage() == (None, {context.session_id: None, second: None})
+
+    ended = VoiceConversation(
+        conversation_id="ended", user_id=student_id, class_id=klass["id"], session_id=context.session_id,
+        model="openai@gpt-realtime-2.1", started_at=datetime(2026, 12, 24, 4, tzinfo=UTC),
+        conversation_cost_usd=0.25, caption_cost_usd=0.5, incomplete=True,
+        ended_at=datetime(2026, 12, 24, 5, tzinfo=UTC), end_reason="client_close",
+    )
+    repo.finish_voice_conversation(ended, counts_as_request=True)
+    repo.save_voice_conversation(
+        replace(ended, conversation_id="running", session_id=second, conversation_cost_usd=None, incomplete=False)
+    )
+    repo.save_voice_conversation(replace(ended, conversation_id="personal", class_id=None, session_id=None))
+    first_cost = {"conversations": 1, "known_usd": 0.75, "unknown": 0, "incomplete": 1, "running": 0}
+    second_cost = {"conversations": 1, "known_usd": 0.5, "unknown": 1, "incomplete": 0, "running": 1}
+    assert usage() == (
+        {"conversations": 2, "known_usd": 1.25, "unknown": 1, "incomplete": 1, "running": 1},
+        {context.session_id: first_cost, second: second_cost},
+    )
+
+    repo.delete_prompt_logs_for_users([student_id])
+    assert usage() == (None, {context.session_id: None, second: None})
+
+
 def test_postgres_voice_conversations_keep_their_usage(postgres_repo):
     repo = postgres_repo
     start = datetime(2026, 12, 19, 4, 0, tzinfo=UTC)
