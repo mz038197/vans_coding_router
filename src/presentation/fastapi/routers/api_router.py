@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from contextlib import aclosing, suppress
+from functools import partial
 
 from fastapi import APIRouter, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
@@ -43,6 +44,7 @@ from src.presentation.fastapi.openai_errors import (
     openai_stream_error_bytes,
     openai_stream_responses_error_bytes,
 )
+from src.infrastructure.gateways.program_farewell import close_socket, say_goodbye
 from src.infrastructure.gateways.realtime_proxy import (
     RealtimeTranscript,
     UpstreamConnect,
@@ -174,7 +176,9 @@ def _realtime_failure(exc: AppError) -> tuple[int, str, str]:
     return 1011, "realtime_proxy_error", message
 
 
-async def _close_realtime(ws: WebSocket, close_code: int, reason: str, message: str | None = None) -> None:
+async def _close_realtime(
+    ws: WebSocket, close_code: int, reason: str, message: str | None = None, *, answer_by: float | None = None
+) -> None:
     """Close the socket. With a message, first send it as an OpenAI Realtime `error` event."""
     # The client may be gone already. Then there is nobody to tell.
     with suppress(RuntimeError, WebSocketDisconnect):
@@ -182,21 +186,25 @@ async def _close_realtime(ws: WebSocket, close_code: int, reason: str, message: 
             error_type = "invalid_request_error" if close_code == 1008 else "server_error"
             body = make_openai_error_body(message, error_type=error_type, code=reason)
             await ws.send_json({"type": "error", **body})
-        await ws.close(code=close_code, reason=reason)
+        await close_socket(ws, close_code, reason, answer_by)
 
 
-async def _close_voice_conversation(ws: WebSocket, failure: Exception | None) -> None:
+async def _close_voice_conversation(
+    ws: WebSocket, failure: Exception | None, answer_by: float | None = None
+) -> None:
     """Close the socket of a Voice Conversation. The operator sees more of the failure than the student."""
     if failure is None:
-        await _close_realtime(ws, 1000, "")
+        await _close_realtime(ws, 1000, "", answer_by=answer_by)
         return
     expected = isinstance(failure, AppError)
     if not expected or isinstance(failure, (UpstreamServiceError, ServiceUnavailableError)):
         log_operational_failure("WS", ws.url.path, failure)
     if expected:
-        await _close_realtime(ws, *_realtime_failure(failure))
+        await _close_realtime(ws, *_realtime_failure(failure), answer_by=answer_by)
     else:
-        await _close_realtime(ws, 1011, "realtime_proxy_error", UNEXPECTED_STUDENT_MESSAGE)
+        await _close_realtime(
+            ws, 1011, "realtime_proxy_error", UNEXPECTED_STUDENT_MESSAGE, answer_by=answer_by
+        )
 
 
 def create_api_router(
@@ -688,7 +696,7 @@ def create_api_router(
                 ws,
                 model,
                 auth_context,
-                lambda failure: _close_voice_conversation(ws, failure),
+                partial(_close_voice_conversation, ws),
                 api_key=api_key,
                 client_ip=_client_ip(ws),
             )
@@ -700,13 +708,17 @@ def create_api_router(
             return
 
         transcript = RealtimeTranscript()
+        end: tuple[int, str] | tuple[int, str, str] = (1000, "")
         try:
-            await proxy_realtime_session(ws, target, transcript, connect=connect)
-            await _close_realtime(ws, 1000, "")
-        except AppError as exc:
-            await _close_realtime(ws, *_realtime_failure(exc))
-        except Exception:
-            await _close_realtime(ws, 1011, "realtime_proxy_error", UNEXPECTED_STUDENT_MESSAGE)
+            try:
+                await proxy_realtime_session(ws, target, transcript, connect=connect)
+            except AppError as exc:
+                end = _realtime_failure(exc)
+            except Exception:
+                end = (1011, "realtime_proxy_error", UNEXPECTED_STUDENT_MESSAGE)
+            await say_goodbye(
+                ws, lambda answer_by: _close_realtime(ws, *end, answer_by=answer_by), realtime_sleep
+            )
         finally:
             if release is not None:
                 await release()

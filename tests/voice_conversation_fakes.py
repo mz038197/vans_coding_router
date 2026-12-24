@@ -169,19 +169,34 @@ class SlowProgram:
     def __init__(self, app):
         self.app = app
         self.hangs = False
-        self.waiting_sends = 0
+        # Only the first connection hangs, so that a second program can go on.
+        self.only_the_first_hangs = False
+        self._connections = 0
+        # What the router tries to send now.
+        self.waiting: list[dict] = []
         self.most_waiting_sends = 0
 
+    @property
+    def waiting_sends(self) -> int:
+        return len(self.waiting)
+
     async def __call__(self, scope, receive, send):
+        number = self._connections
+        if scope["type"] == "websocket":
+            self._connections += 1
+
+        def hangs() -> bool:
+            return scope["type"] == "websocket" and self.hangs and not (self.only_the_first_hangs and number)
+
         async def slow_send(message):
-            if scope["type"] == "websocket" and self.hangs:
-                self.waiting_sends += 1
+            if hangs():
+                self.waiting.append(message)
                 self.most_waiting_sends = max(self.most_waiting_sends, self.waiting_sends)
                 try:
-                    while self.hangs:
+                    while hangs():
                         await asyncio.sleep(0.005)
                 finally:
-                    self.waiting_sends -= 1
+                    self.waiting.remove(message)
             await send(message)
 
         await self.app(scope, receive, slow_send)

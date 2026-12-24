@@ -10,15 +10,16 @@ from typing import Any, Awaitable, Callable, Collection, Coroutine, Protocol
 
 from anyio import CancelScope
 from fastapi import WebSocket
-from starlette.websockets import WebSocketDisconnect
+from starlette.websockets import WebSocketDisconnect, WebSocketState
 from websockets.exceptions import ConnectionClosed
 
 from src.domain.errors import UpstreamServiceError, UpstreamTransportError
 from src.domain.voice_conversation import opening_session_update
-from src.domain.voice_conversation_end import CLOSE_WAIT_SECONDS
+from src.domain.voice_conversation_end import CLOSE_WAIT_SECONDS, LAST_SOUND_SECONDS
 from src.domain.voice_conversation_settings import ClientEventRefused, check_client_event
 from src.domain.voice_conversation_usage import LAST_USAGE_WAIT_SECONDS, VoiceConversationUsage
 from src.domain.voice_conversation_words import VoiceConversationWords
+from src.infrastructure.gateways.program_farewell import say_goodbye
 from src.infrastructure.gateways.program_outbox import ProgramOutbox
 from src.infrastructure.gateways.realtime_proxy import (
     UpstreamRealtimeSocket,
@@ -28,8 +29,16 @@ from src.infrastructure.gateways.realtime_proxy import (
     stop_tasks,
 )
 
-# Tells the program why the conversation ended, and closes its socket. None: it ended normally.
-CloseClient = Callable[[Exception | None], Coroutine[Any, Any, None]]
+_SOUND = "response.output_audio.delta"
+
+
+class CloseClient(Protocol):
+    def __call__(self, failure: Exception | None, answer_by: float | None = None) -> Coroutine[Any, Any, None]:
+        """Tell the program why the conversation ended, and close its socket. No failure: it ended normally.
+
+        `answer_by`: the time of the event loop until which the program can read what is on its way.
+        """
+
 
 # The connections that take longer to close than the end of their conversation.
 _closing: set[asyncio.Task[None]] = set()
@@ -57,8 +66,8 @@ class Watch(Protocol):
 class VoiceConversationRelay:
     """Relays the events of both sides until one side ends, and then ends the other side.
 
-    `run` never raises the reason of the end: the program gets it through `close_client`, and `failure`
-    has it after that. None: the program left.
+    `run` never raises the reason of the end: `failure` has it after that. None: the program left.
+    The program gets the reason through `close_client`. `run` does not wait for that: `program_told` does.
     """
 
     def __init__(
@@ -95,6 +104,7 @@ class VoiceConversationRelay:
         # Each `response.create`: the id that OpenAI gets, and the id that the program chose.
         self._request_ids: dict[str, str | None] = {}
         self._upstream_event_seen = asyncio.Event()
+        self._telling: asyncio.Task[None] | None = None
 
     async def run(self) -> None:
         from_client = asyncio.create_task(self._relay_client_events())
@@ -110,6 +120,11 @@ class VoiceConversationRelay:
             with CancelScope(shield=True):
                 await self._end(self.failure, from_client, from_upstream, to_client, watching)
 
+    async def program_told(self) -> None:
+        """Wait until the program has the reason of the end, or until the router gave up."""
+        if self._telling is not None:
+            await self._telling
+
     async def _until_the_end(
         self,
         from_client: asyncio.Task[None],
@@ -120,12 +135,6 @@ class VoiceConversationRelay:
         """Return when the program leaves. Raise the reason in all other cases."""
         await self._first_end(from_client, from_upstream, to_client, watching)
         if from_upstream.done():
-            # The program still gets the events that came before the end, also when it reads slowly.
-            all_sent = asyncio.create_task(self._outbox.all_sent())
-            try:
-                await self._first_end(from_client, all_sent, to_client, watching)
-            finally:
-                await stop_tasks(all_sent)
             from_upstream.result()
         if from_client.done() and from_client.exception() is None:
             return
@@ -151,41 +160,63 @@ class VoiceConversationRelay:
     ) -> None:
         """The one end of each conversation, whoever ended it. Upstream events still arrive until the last step.
 
-        Each step has a time limit: neither side can hold it up. The program hears the reason at the
-        same time as the router asks for the last usage, because an open answer still costs money.
+        Each step has a time limit: OpenAI cannot hold it up, and it does not wait for the program at all.
+        The program hears the reason at the same time as the router asks for the last usage, because an
+        open answer still costs money.
         """
-        await stop_tasks(from_client, to_client, watching)
-        self._outbox.close()
-        closing_client = asyncio.create_task(self._close_client(failure))
-        told = asyncio.create_task(self._within_close_wait(closing_client, then_stop=True))
+        await stop_tasks(from_client, watching)
+        self._outbox.take_no_more()
+        self._telling = asyncio.create_task(self._tell_program(failure, to_client))
         try:
             await self._get_last_usage(from_upstream)
         finally:
             try:
                 await stop_tasks(from_upstream)
             finally:
-                try:
-                    await self._close_upstream()
-                finally:
-                    await told
+                await self._close_upstream()
 
-    async def _within_close_wait(self, task: asyncio.Task[None], *, then_stop: bool) -> None:
-        timeout = asyncio.ensure_future(self._sleep(CLOSE_WAIT_SECONDS))
+    async def _tell_program(self, failure: Exception | None, to_client: asyncio.Task[None]) -> None:
+        async def tell(answer_by: float) -> None:
+            await self._send_last_events(to_client)
+            await self._close_client(failure, answer_by)
+
+        if self._client_ws.client_state == WebSocketState.DISCONNECTED:
+            self._outbox.close()
         try:
-            await asyncio.wait({task, timeout}, return_when=asyncio.FIRST_COMPLETED)
+            await say_goodbye(self._client_ws, tell, self._sleep)
         finally:
-            await stop_tasks(timeout)
-        if task.done():
-            task.result()
-        elif then_stop:
-            await stop_tasks(task)
+            # First, because a cancelled request can cut off the await.
+            self._outbox.close()
+            await stop_tasks(to_client)
+
+    async def _send_last_events(self, to_client: asyncio.Task[None]) -> None:
+        """A program that keeps up gets all of them. A slow one gets all but the sound."""
+        if to_client.done():
+            return  # It failed, so nothing can be sent.
+        all_sent = asyncio.create_task(self._outbox.all_sent())
+        # A program that keeps up needs no timer.
+        await asyncio.sleep(0)
+        if not all_sent.done():
+            timeout = asyncio.ensure_future(self._sleep(LAST_SOUND_SECONDS))
+            try:
+                await asyncio.wait({all_sent, timeout, to_client}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                await stop_tasks(all_sent, timeout)
+        await stop_tasks(to_client)
+        await self._outbox.send_all_but_sound()
 
     async def _close_upstream(self) -> None:
         """A close that takes long goes on in the background: a cancelled one would leave the connection open."""
         closing = asyncio.create_task(self._upstream.close())
         _closing.add(closing)
         closing.add_done_callback(_forget_closed)
-        await self._within_close_wait(closing, then_stop=False)
+        timeout = asyncio.ensure_future(self._sleep(CLOSE_WAIT_SECONDS))
+        try:
+            await asyncio.wait({closing, timeout}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            await stop_tasks(timeout)
+        if closing.done():
+            closing.result()
 
     async def _get_last_usage(self, from_upstream: asyncio.Task[None]) -> None:
         """Cancel the answers that are open or about to start, and wait a short time for their usage and
@@ -261,7 +292,7 @@ class VoiceConversationRelay:
                 self._watch.openai_sent(event.get("type"))
                 self._upstream_event_seen.set()
                 self._words.hear(event)
-                self._outbox.put(self._with_id_of_program(event, text))
+                self._outbox.put(self._with_id_of_program(event, text), is_sound=event.get("type") == _SOUND)
         except ConnectionClosed as exc:
             raise provider_closed_error(self._provider_name, exc) from exc
         raise UpstreamTransportError("OpenAI 結束了這次對話，請重新開始")

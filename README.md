@@ -189,7 +189,7 @@ asyncio.run(main())
 
 To speak in place of the text, send the microphone sound with `input_audio_buffer.append` (base64, 24 kHz mono PCM16 by default). OpenAI detects the end of your speech and answers by itself. When you speak during an answer, OpenAI stops the answer. Your program must then stop its own playback.
 
-OpenAI sends sound faster than real time. Read the events in a task of their own, also while your program plays the sound. The router keeps up to 8 MB (about 2 minutes of sound) for a program that reads slowly. If you read only as fast as you play, connect with `ping_timeout=None`: by default, the `websockets` package ends a connection itself when a pong is 20 seconds late.
+OpenAI sends sound faster than real time. Read the events in a task of their own, also while your program plays the sound. The router keeps up to 8 MB (about 2 minutes of sound) for a program that reads slowly. If you read only as fast as you play, connect with `ping_timeout=None`. By default, the `websockets` package ends a connection itself when a pong is 20 seconds late.
 
 A browser WebSocket cannot send an `Authorization` header. The route also accepts the key in the address: `?model=vcr-auto&api_key=<key>`. The key is then a part of the address, so do not share or log that address, and do not write the key into the code of a page. A program that is not a browser can also use the header `x-api-key`.
 
@@ -230,14 +230,18 @@ When the router refuses an event, it sends an `error` event with `code`, `messag
 | `voice_conversation_setting_refused` | A field, a value or an event is not allowed |
 | `voice_conversation_message_unreadable` | The message is binary or is not a JSON object |
 
-**The end**: the router ends a forgotten conversation by itself. A person has one conversation at a time, over all sittings and keys. You can start a new one at once, but it does not know the earlier one. The earlier one ends when OpenAI takes the new one. A new one that is refused changes nothing. In all the cases below, the router sends an `error` event with `code` and `message`, and then closes the socket. The close reason is the same `code`. A program that takes no data gets neither of them in time: the router waits 5 seconds for it at the end. A program that does not answer a ping for 120 seconds loses its connection without an `error` event (close code 1011).
+**The end**: the router ends a forgotten conversation by itself. A person has one conversation at a time, over all sittings and keys. You can start a new one at once, but it does not know the earlier one. The earlier one ends when OpenAI takes the new one. A new one that is refused changes nothing. In all the cases below, the router sends an `error` event with `code` and `message`, and then closes the socket. The close reason is the same `code`.
+
+**The end for a program that reads slowly**: at the end, the router drops the sound that it could not send within 1 second. So the last words of the model can be cut off. The text events still come, and then the reason. Sound that is already on its way comes before them. The router waits up to 2 minutes for your program to read all of it. After that, it drops the connection without a reason. Captions have the same 2 minutes.
+
+A program that is connected but reads nothing gets no reason. The conversation still ends by the rules of 3 minutes, 15 minutes or 8 MB. A program that vanished does not answer the pings of the router. Its connection ends 120 seconds after such a ping, or by the same rules when unread sound still waits.
 
 | Code | Close code | Meaning |
 |------|------------|---------|
 | `voice_conversation_idle` | 1008 | 3 minutes without activity. Activity is: you start or stop speaking, your program sends `input_audio_buffer.commit`, `conversation.item.create` or `response.create`, or the model answers. Sound without speech is not activity, and neither is one speech that goes on for 3 minutes without a pause |
 | `voice_conversation_time_limit` | 1008 | 15 minutes from the start, also during an answer |
 | `voice_conversation_replaced` | 1008 | You started a newer conversation, and OpenAI took it |
-| `voice_conversation_too_slow` | 1008 | Your program reads too slowly: more than 8 MB of events wait for it, or less when many programs are slow at the same time |
+| `voice_conversation_too_slow` | 1008 | Your program reads too slowly: more than 8 MB of events (about 2 minutes of sound) wait for it. The limit is lower when many programs are slow at the same time |
 | `voice_conversation_class_ended` | 1008 | The sitting ended, or its start moved to later |
 | `voice_conversation_key_invalid` | 1008 | The key does not work any more |
 | `voice_conversation_model_removed` | 1008 | The teacher unchecked the model in use |
@@ -262,7 +266,7 @@ The router checks the key and the shelf every 15 seconds. An address that gives 
 | `month` | The month, such as `2026-12` |
 | `estimated_cost_usd` | The estimate in US dollars, with captions. It is null when the only costs are unknown |
 | `has_unknown_cost` | `true`: a model or its captions have no price in the router, so the estimate leaves a part out |
-| `has_incomplete_usage` | `true`: the usage of an answer or a caption is missing, or the router cannot be sure that it has all of it, so the real cost can be higher |
+| `has_incomplete_usage` | `true`: the usage of an answer or a caption is missing, or the router cannot be sure that it is complete. The real cost can be higher |
 
 The bill of OpenAI is the final one. The router stores no sound. It stores the text of both sides as a Prompt Log when the sitting has Prompt Logs on, and always for a Personal API Key. Without captions, your spoken words are not in it.
 
@@ -312,7 +316,7 @@ Image generation, Speech, and Speech Transcription for a Classroom API Key follo
 
 ```bash
 uv sync --frozen
-uv run uvicorn app:app --host 0.0.0.0 --port 8080 --ws-ping-timeout 120
+uv run uvicorn app:app --host 0.0.0.0 --port 8080 --ws src.presentation.fastapi.websocket_protocol:PatientWebSocketProtocol --ws-ping-timeout 120
 ```
 
 Note: **local dev defaults to SQLite** (`~/.vans_coding_router/router.db`). When `DATABASE_URL` is set (production on Neon), the app uses **PostgreSQL**. Optional local Postgres verification:
@@ -320,5 +324,5 @@ Note: **local dev defaults to SQLite** (`~/.vans_coding_router/router.db`). When
 ```powershell
 docker compose up -d
 $env:DATABASE_URL = "postgresql://vcr:vcr@localhost:5432/vans_coding_router"
-uv run uvicorn app:app --reload --ws-ping-timeout 120
+uv run uvicorn app:app --reload --ws src.presentation.fastapi.websocket_protocol:PatientWebSocketProtocol --ws-ping-timeout 120
 ```

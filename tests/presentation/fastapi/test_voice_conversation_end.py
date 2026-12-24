@@ -191,8 +191,6 @@ def test_a_program_that_takes_no_data_does_not_hold_the_conversation(world):
         wait_for(lambda: _cancels(upstream) == ["r1", "r2"])
         upstream.emit(response_done("r1", status="cancelled"), response_done("r2", status="cancelled"))
         wait_for(lambda: upstream.closed)
-        _wait_for_timer(world, 5)
-        world.clock.advance(5)
         row = world.ended_rows()[0]
         assert (row["end_reason"], row["output_audio_tokens"], row["incomplete"]) == (
             "voice_conversation_time_limit", 182, 0,

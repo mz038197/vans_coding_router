@@ -99,6 +99,7 @@ class VoiceConversationUseCase:
         self._running.add(conversation)
         record: VoiceConversationRecord | None = None
         failure: Exception | None = None
+        relay: VoiceConversationRelay | None = None
         try:
             try:
                 upstream = await connect_upstream(target, self._connect)
@@ -156,6 +157,9 @@ class VoiceConversationUseCase:
                 finally:
                     if record is not None:
                         await record.finish(end_reason(failure))
+            # The conversation is over. A slow program can still need some time for the reason.
+            if relay is not None:
+                await relay.program_told()
 
     def _check_again(self, api_key: str, auth: AuthContext, model_id: str) -> None:
         """Raise when the running conversation is not allowed any more. It reads the database."""

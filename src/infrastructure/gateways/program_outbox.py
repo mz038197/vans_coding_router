@@ -29,23 +29,28 @@ class ProgramOutbox:
     def __init__(self, send: Callable[[str], Awaitable[None]], too_slow: Callable[[], None]) -> None:
         self._send = send
         self._too_slow = too_slow
-        self._events: deque[str] = deque()
+        # Each event, and whether it is sound.
+        self._events: deque[tuple[str, bool]] = deque()
+        # It stays here when `run` is cancelled in the middle of a send.
+        self._in_send: tuple[str, bool] | None = None
         # With the event that is in `send` now.
         self._size = 0
         self._closed = False
+        self._takes_sound = True
         self._added = asyncio.Event()
         self._empty = asyncio.Event()
         self._empty.set()
 
-    def put(self, text: str) -> None:
-        """It never waits. When the program is too far behind, it drops everything and says so."""
-        if self._closed:
+    def put(self, text: str, *, is_sound: bool = False) -> None:
+        """It never waits. When the program is too far behind, it drops the sound and says so."""
+        if self._closed or (is_sound and not self._takes_sound):
             return
         if self._size and self._is_too_much(len(text)):
-            self.close()
+            self._drop_sound()
             self._too_slow()
-            return
-        self._events.append(text)
+            if is_sound or self._is_too_much(len(text)):
+                return
+        self._events.append((text, is_sound))
         self._resize(len(text))
         self._empty.clear()
         self._added.set()
@@ -55,25 +60,48 @@ class ProgramOutbox:
         while True:
             await self._added.wait()
             self._added.clear()
-            while self._events:
-                text = self._events.popleft()
-                await self._send(text)
-                if not self._closed:
-                    self._resize(-len(text))
-                # A send that does not wait would keep the other conversations waiting.
-                await asyncio.sleep(0)
-            self._empty.set()
+            await self._send_waiting()
+
+    def take_no_more(self) -> None:
+        """What waits stays, and nothing comes after it."""
+        self._closed = True
 
     async def all_sent(self) -> None:
         """Also returns when nobody takes the events any more."""
         await self._empty.wait()
 
+    async def send_all_but_sound(self) -> None:
+        """Send the last events, after the task of `run` was cancelled."""
+        if self._in_send is not None:
+            self._events.appendleft(self._in_send)
+            self._in_send = None
+        self._drop_sound()
+        await self._send_waiting()
+
     def close(self) -> None:
         """Drop what still waits, and take nothing more."""
         self._closed = True
         self._events.clear()
+        self._in_send = None
         self._resize(-self._size)
         self._empty.set()
+
+    async def _send_waiting(self) -> None:
+        while self._events:
+            self._in_send = event = self._events.popleft()
+            await self._send(event[0])
+            # `close` during the send already took the size away.
+            if self._in_send is not None:
+                self._in_send = None
+                self._resize(-len(event[0]))
+            # A send that does not wait would keep the other conversations waiting.
+            await asyncio.sleep(0)
+        self._empty.set()
+
+    def _drop_sound(self) -> None:
+        self._takes_sound = False
+        self._resize(-sum(len(text) for text, is_sound in self._events if is_sound))
+        self._events = deque(event for event in self._events if not event[1])
 
     def _is_too_much(self, more: int) -> bool:
         size = self._size + more

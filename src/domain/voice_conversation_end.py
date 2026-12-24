@@ -12,8 +12,13 @@ CHECK_WAIT_SECONDS = 10
 # One short failure of the database must not end the conversations of a whole class. After this many
 # checks without an answer, the router does not know that the conversation is still allowed, and ends it.
 UNANSWERED_CHECKS = 3
-# A program, or OpenAI, that takes no more data cannot hold up the end for longer than this.
+# An OpenAI that takes no more data cannot hold up the end for longer than this.
 CLOSE_WAIT_SECONDS = 5
+# A program that plays while it reads gets the reason of the end after the sound that is already on its
+# way. The conversation at OpenAI has ended by then, so this wait costs nothing.
+REASON_WAIT_SECONDS = 2 * 60
+# A program that keeps up takes its last events in this time. After it, the waiting sound is dropped.
+LAST_SOUND_SECONDS = 1
 
 # What the person does, as OpenAI hears it, and the answers of the model.
 _ACTIVITY_FROM_OPENAI = frozenset(
