@@ -1,5 +1,6 @@
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+import json
 import sqlite3
 
 import pytest
@@ -17,6 +18,14 @@ from src.infrastructure.config import AuthSettings, DatabaseSettings, PromptLogS
 from src.infrastructure.repositories.sqlite_router_repository import SqliteRouterRepository
 from src.infrastructure.vscode.merge_chat_language_models import load_vans_template
 from tests.infrastructure.fresh_schema_snapshot import SHARED_TABLE_COLUMNS
+from tests.infrastructure.live_transcribe_move_documents import (
+    DAMAGED_TEXTS,
+    MOVED_DOCUMENT,
+    NOTHING_TO_MOVE,
+    OLD_DOCUMENT,
+    PARTLY_DAMAGED_MOVED,
+    PARTLY_DAMAGED_TEXT,
+)
 
 
 def _settings(tmp_path) -> RouterSettings:
@@ -1322,3 +1331,103 @@ def test_voice_conversations_keep_their_usage(tmp_path):
     # Only "mine" adds a record. A row that lost its person cannot have one.
     assert token_usage() == [counted]
     assert repo.voice_conversation_cost(student, *december) == VoiceConversationCost(1, 0.5, 0, 1)
+
+
+def _store_document_texts(repo: SqliteRouterRepository, texts: list) -> tuple[list[int], list[int]]:
+    """Write each text as it is, as the document of one sitting and of one Router Model Template."""
+    sessions, teachers = [], []
+    for index, text in enumerate(texts):
+        teacher = repo.upsert_google_user(f"teacher{index}@school.edu", "Teacher")
+        klass = repo.create_class(teacher["id"], f"C{index}", None)
+        sitting = repo.create_class_session(klass["id"], teacher["id"], "Week 1")
+        with sqlite3.connect(repo.db_path) as conn:
+            conn.execute(
+                "UPDATE class_sessions SET session_chat_language_models_json = ? WHERE id = ?", (text, sitting["id"])
+            )
+            conn.execute("DELETE FROM router_model_templates WHERE user_id = ?", (teacher["id"],))
+            # The template column is NOT NULL, so an empty text stands for a missing document.
+            conn.execute(
+                "INSERT INTO router_model_templates(user_id, document_json, updated_at) VALUES (?, ?, 'before')",
+                (teacher["id"], text or ""),
+            )
+        sessions.append(sitting["id"])
+        teachers.append(teacher["id"])
+    return sessions, teachers
+
+
+def _stored_document_texts(path: str) -> tuple[list, list]:
+    with sqlite3.connect(path) as conn:
+        sittings = conn.execute(
+            "SELECT session_chat_language_models_json AS text FROM class_sessions ORDER BY id"
+        ).fetchall()
+        templates = conn.execute("SELECT document_json AS text FROM router_model_templates ORDER BY user_id").fetchall()
+    return [row[0] for row in sittings], [row[0] for row in templates]
+
+
+def test_a_start_moves_the_captions_model_to_its_own_shelf_in_sittings_and_templates(tmp_path):
+    settings = _settings(tmp_path)
+    repo = SqliteRouterRepository(settings.database.path, settings)
+    [session_id], [teacher_id] = _store_document_texts(repo, [json.dumps(OLD_DOCUMENT, ensure_ascii=False)])
+
+    reopened = SqliteRouterRepository(settings.database.path, settings)
+
+    assert reopened.get_session_chat_language_models(session_id) == MOVED_DOCUMENT
+    assert reopened.get_router_model_template(teacher_id) == MOVED_DOCUMENT
+
+
+def test_a_second_start_writes_nothing_after_the_move(tmp_path):
+    settings = _settings(tmp_path)
+    repo = SqliteRouterRepository(settings.database.path, settings)
+    _store_document_texts(repo, [json.dumps(OLD_DOCUMENT, ensure_ascii=False)])
+    SqliteRouterRepository(settings.database.path, settings)
+    moved = _stored_document_texts(settings.database.path)
+    assert json.loads(moved[0][0]) == MOVED_DOCUMENT
+
+    with sqlite3.connect(settings.database.path) as watcher:
+        # data_version changes when another connection writes to the file.
+        before = watcher.execute("PRAGMA data_version").fetchone()
+        SqliteRouterRepository(settings.database.path, settings)
+        assert watcher.execute("PRAGMA data_version").fetchone() == before
+
+    assert _stored_document_texts(settings.database.path) == moved
+
+
+def test_a_start_writes_nothing_when_the_captions_model_is_not_on_the_file_transcription_shelf(tmp_path):
+    settings = _settings(tmp_path)
+    repo = SqliteRouterRepository(settings.database.path, settings)
+    texts = [json.dumps(document) for document in NOTHING_TO_MOVE]
+    _store_document_texts(repo, texts)
+
+    with sqlite3.connect(settings.database.path) as watcher:
+        # data_version changes when another connection writes to the file.
+        before = watcher.execute("PRAGMA data_version").fetchone()
+        SqliteRouterRepository(settings.database.path, settings)
+        assert watcher.execute("PRAGMA data_version").fetchone() == before
+
+    assert _stored_document_texts(settings.database.path) == (texts, texts)
+
+
+def test_a_start_keeps_damaged_documents_and_still_moves_the_others(tmp_path):
+    settings = _settings(tmp_path)
+    repo = SqliteRouterRepository(settings.database.path, settings)
+    old = json.dumps(OLD_DOCUMENT)
+    _store_document_texts(repo, [old, None, *DAMAGED_TEXTS, old])
+
+    SqliteRouterRepository(settings.database.path, settings)
+
+    sittings, templates = _stored_document_texts(settings.database.path)
+    assert sittings[1:-1] == [None, *DAMAGED_TEXTS]
+    assert templates[1:-1] == ["", *DAMAGED_TEXTS]
+    for text in (sittings[0], sittings[-1], templates[0], templates[-1]):
+        assert json.loads(text) == MOVED_DOCUMENT
+
+
+def test_a_start_moves_a_good_entry_next_to_damaged_parts(tmp_path):
+    settings = _settings(tmp_path)
+    repo = SqliteRouterRepository(settings.database.path, settings)
+    [session_id], [teacher_id] = _store_document_texts(repo, [PARTLY_DAMAGED_TEXT])
+
+    reopened = SqliteRouterRepository(settings.database.path, settings)
+
+    assert reopened.get_session_chat_language_models(session_id) == PARTLY_DAMAGED_MOVED
+    assert reopened.get_router_model_template(teacher_id) == PARTLY_DAMAGED_MOVED
