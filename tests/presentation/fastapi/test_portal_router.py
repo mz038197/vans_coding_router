@@ -1964,7 +1964,7 @@ def _realtime_ids(document: list[dict], flag: str = "realtimeShelf") -> list[str
     return [model["id"] for model in document[0]["models"] if model.get(flag) is True]
 
 
-@pytest.mark.parametrize("flag", ["realtimeShelf", "realtimeTranscriptionShelf"])
+@pytest.mark.parametrize("flag", ["realtimeShelf", "realtimeTranscriptionShelf", "realtimeTranslationShelf"])
 def test_a_sitting_keeps_its_realtime_shelf_in_the_saved_order(tmp_path, flag):
     client, repo, _ = _client(tmp_path)
     teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")
@@ -1992,7 +1992,7 @@ def test_a_sitting_keeps_its_realtime_shelf_in_the_saved_order(tmp_path, flag):
     assert refused.status_code == 400
 
 
-@pytest.mark.parametrize("flag", ["realtimeShelf", "realtimeTranscriptionShelf"])
+@pytest.mark.parametrize("flag", ["realtimeShelf", "realtimeTranscriptionShelf", "realtimeTranslationShelf"])
 def test_a_new_sitting_copies_the_realtime_shelf_of_the_teachers_template(tmp_path, flag):
     client, repo, _ = _client(tmp_path)
     teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")
