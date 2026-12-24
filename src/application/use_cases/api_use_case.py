@@ -52,6 +52,7 @@ from src.domain.model_shelf import (
     LIVE_SHELF_KEY,
     REALTIME_SHELF_KEY,
     REALTIME_TRANSCRIPTION_SHELF_KEY,
+    REALTIME_TRANSLATION_SHELF_KEY,
     SPEECH_SHELF_KEY,
     SPEECH_TRANSCRIPTION_SHELF_KEY,
     student_side_document,
@@ -475,6 +476,12 @@ class ApiUseCase:
         auth_context: AuthContext | None = None,
     ) -> dict[str, Any]:
         return self._shelf_student_list(auth_context, REALTIME_TRANSCRIPTION_SHELF_KEY)
+
+    async def realtime_translation_models(
+        self,
+        auth_context: AuthContext | None = None,
+    ) -> dict[str, Any]:
+        return self._shelf_student_list(auth_context, REALTIME_TRANSLATION_SHELF_KEY)
 
     async def decision_models(
         self,
