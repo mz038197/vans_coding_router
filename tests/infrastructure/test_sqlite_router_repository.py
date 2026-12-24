@@ -1422,6 +1422,31 @@ def test_a_start_keeps_damaged_documents_and_still_moves_the_others(tmp_path):
         assert json.loads(text) == MOVED_DOCUMENT
 
 
+def test_a_start_keeps_a_document_with_invalid_utf8_and_still_moves_the_others(tmp_path):
+    settings = _settings(tmp_path)
+    repo = SqliteRouterRepository(settings.database.path, settings)
+    old = json.dumps(OLD_DOCUMENT, ensure_ascii=False)
+    # Without the bad byte, this document would move.
+    damaged = old.encode("utf-8").replace(b"VCRouter", b"VCRouter\xff")
+    sessions, teachers = _store_document_texts(repo, [old, "", old])
+    columns = (
+        ("class_sessions", "id", "session_chat_language_models_json", sessions),
+        ("router_model_templates", "user_id", "document_json", teachers),
+    )
+    with sqlite3.connect(settings.database.path) as conn:
+        for table, key, column, ids in columns:
+            conn.execute(f"UPDATE {table} SET {column} = CAST(? AS TEXT) WHERE {key} = ?", (damaged, ids[1]))
+
+    SqliteRouterRepository(settings.database.path, settings)
+
+    with sqlite3.connect(settings.database.path) as conn:
+        for table, key, column, _ in columns:
+            rows = conn.execute(f"SELECT typeof({column}), CAST({column} AS BLOB) FROM {table} ORDER BY {key}").fetchall()
+            assert [row[0] for row in rows] == ["text"] * 3
+            assert rows[1][1] == damaged
+            assert json.loads(rows[0][1]) == json.loads(rows[2][1]) == MOVED_DOCUMENT
+
+
 def test_a_start_moves_a_good_entry_next_to_damaged_parts(tmp_path):
     settings = _settings(tmp_path)
     repo = SqliteRouterRepository(settings.database.path, settings)

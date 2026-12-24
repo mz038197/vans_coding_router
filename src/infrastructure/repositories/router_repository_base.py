@@ -103,9 +103,10 @@ def _check_session_window(start: datetime, end: datetime) -> None:
 _LIVE_TRANSCRIBE = "openai@gpt-live-transcribe"
 
 
-def _with_live_transcribe_moved(text: str) -> str | None:
+def _with_live_transcribe_moved(stored: str | bytes) -> str | None:
     """The document text with gpt-live-transcribe on the captions shelf, or None when nothing can move."""
     try:
+        text = stored.decode("utf-8") if isinstance(stored, bytes) else stored
         document = parse_session_chat_language_models_json(text)
         moved = False
         for provider in document_providers(document):
@@ -563,8 +564,10 @@ class RouterRepositoryBase(LiveCallRepositoryMixin, VoiceConversationRepositoryM
             ("class_sessions", "id", "session_chat_language_models_json"),
             ("router_model_templates", "user_id", "document_json"),
         ):
+            # SQLite can hold text that is not UTF-8. Read as text, one such document fails the whole query.
+            stored = f"CAST({column} AS BLOB)" if self.dialect == "sqlite" else column
             rows = conn.execute(
-                self._sql(f"SELECT {key} AS id, {column} AS document FROM {table} WHERE {column} LIKE ? ORDER BY {key}"),
+                self._sql(f"SELECT {key} AS id, {stored} AS document FROM {table} WHERE {column} LIKE ? ORDER BY {key}"),
                 (f"%{_LIVE_TRANSCRIBE}%",),
             ).fetchall()
             for row in rows:
@@ -573,7 +576,7 @@ class RouterRepositoryBase(LiveCallRepositoryMixin, VoiceConversationRepositoryM
                     continue
                 # During a deploy the old version can save the same document; its newer text wins.
                 conn.execute(
-                    self._sql(f"UPDATE {table} SET {column} = ? WHERE {key} = ? AND {column} = ?"),
+                    self._sql(f"UPDATE {table} SET {column} = ? WHERE {key} = ? AND {stored} = ?"),
                     (moved, row["id"], row["document"]),
                 )
 
