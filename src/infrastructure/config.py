@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 import math
 import os
 import re
@@ -8,6 +8,8 @@ from urllib.parse import urlparse
 from typing import Any
 
 import yaml
+
+from src.domain.voice_conversation_usage import TokenPrices
 
 
 @dataclass(frozen=True)
@@ -60,7 +62,7 @@ class LiveSettings:
     video_minute_rate: float = LIVE_VIDEO_MINUTE_RATE
 
 
-def _live_number(name: str, value: Any, *, minimum: float = 0) -> float:
+def _config_number(name: str, value: Any, *, minimum: float = 0) -> float:
     try:
         number = float("nan") if isinstance(value, bool) else float(value)
     except (TypeError, ValueError):
@@ -75,12 +77,12 @@ def _parse_live_settings(raw: dict[str, Any] | None) -> LiveSettings:
 
     def limit(key: str) -> float | None:
         value = data.get(key)
-        return None if value is None else _live_number(f"live.{key}", value)
+        return None if value is None else _config_number(f"live.{key}", value)
 
     return LiveSettings(
         monthly_minutes_per_user=limit("monthly_minutes_per_user"),
         monthly_minutes_site=limit("monthly_minutes_site"),
-        video_minute_rate=_live_number(
+        video_minute_rate=_config_number(
             "live.video_minute_rate", data.get("video_minute_rate", LIVE_VIDEO_MINUTE_RATE), minimum=1
         ),
     )
@@ -89,12 +91,61 @@ def _parse_live_settings(raw: dict[str, Any] | None) -> LiveSettings:
 def _live_env_overrides(live: LiveSettings) -> LiveSettings:
     def limit(name: str, current: float | None) -> float | None:
         value = (os.getenv(name) or "").strip()
-        return _live_number(name, value) if value else current
+        return _config_number(name, value) if value else current
 
     return replace(
         live,
         monthly_minutes_per_user=limit("LIVE_MONTHLY_MINUTES_PER_USER", live.monthly_minutes_per_user),
         monthly_minutes_site=limit("LIVE_MONTHLY_MINUTES_SITE", live.monthly_minutes_site),
+    )
+
+
+@dataclass(frozen=True)
+class RealtimeSettings:
+    """The prices of Voice Conversations by Model ID (ADR 0118). A model that is not here has an unknown cost."""
+
+    prices: dict[str, TokenPrices] = field(default_factory=dict)
+    # US dollars for one minute of the person's speech.
+    caption_prices: dict[str, float] = field(default_factory=dict)
+
+
+def _known_fields(name: str, value: Any, known: tuple[str, ...]) -> dict[str, Any]:
+    """The mapping, or an error. A misspelled price must not become an unknown cost without a word."""
+    data = {} if value is None else value
+    if not isinstance(data, dict):
+        raise ValueError(f"{name} must be a mapping")
+    for key in data:
+        if key not in known:
+            raise ValueError(f"{name}.{key} is not a known field")
+    return data
+
+
+def _by_model_id(name: str, value: Any) -> dict[str, Any]:
+    data = {} if value is None else value
+    if not isinstance(data, dict):
+        raise ValueError(f"{name} must be a mapping")
+    for key in data:
+        provider, _, model = str(key).partition("@")
+        if not provider or not model:
+            raise ValueError(f"{name}.{key} must be a Model ID, such as openai@gpt-realtime-2.1")
+    return data
+
+
+def _parse_realtime_settings(raw: Any) -> RealtimeSettings:
+    data = _known_fields("realtime", raw, ("prices", "caption_prices"))
+    kinds = tuple(kind.name for kind in fields(TokenPrices))
+    prices = {}
+    for model_id, item in _by_model_id("realtime.prices", data.get("prices")).items():
+        name = f"realtime.prices.{model_id}"
+        given = _known_fields(name, item, kinds)
+        prices[model_id] = TokenPrices(**{kind: _config_number(f"{name}.{kind}", given.get(kind)) for kind in kinds})
+    captions = _by_model_id("realtime.caption_prices", data.get("caption_prices"))
+    return RealtimeSettings(
+        prices=prices,
+        caption_prices={
+            model_id: _config_number(f"realtime.caption_prices.{model_id}", price)
+            for model_id, price in captions.items()
+        },
     )
 
 
@@ -307,6 +358,7 @@ class RouterSettings:
     web_search: WebSearchSettings = field(default_factory=WebSearchSettings)
     key_check: KeyCheckSettings = field(default_factory=KeyCheckSettings)
     live: LiveSettings = field(default_factory=LiveSettings)
+    realtime: RealtimeSettings = field(default_factory=RealtimeSettings)
     oauth: OAuthSettings = field(default_factory=OAuthSettings)
 
 
@@ -389,6 +441,7 @@ def load_router_settings(path: str | None = None) -> RouterSettings:
         ),
         key_check=_parse_key_check_settings(data.get("key_check")),
         live=_parse_live_settings(data.get("live")),
+        realtime=_parse_realtime_settings(data.get("realtime")),
         oauth=_parse_oauth_settings(data.get("oauth")),
     ))
 
@@ -458,6 +511,7 @@ def _apply_env_overrides(settings: RouterSettings) -> RouterSettings:
         web_search=settings.web_search,
         key_check=settings.key_check,
         live=_live_env_overrides(settings.live),
+        realtime=settings.realtime,
         oauth=settings.oauth,
     )
 
@@ -491,6 +545,7 @@ def apply_runtime_settings(base: RouterSettings, overrides: dict[str, str]) -> R
         web_search=base.web_search,
         key_check=base.key_check,
         live=base.live,
+        realtime=base.realtime,
         oauth=base.oauth,
     )
 
