@@ -53,7 +53,10 @@ class VoiceConversationUseCase:
             except Exception as exc:
                 await close_client(exc)
                 return
-            await VoiceConversationRelay(client_ws, upstream, target.provider_name, close_client).run()
+            model_names = {model_id, target.upstream_model, f"{target.provider_name}@{target.upstream_model}"}
+            await VoiceConversationRelay(
+                client_ws, upstream, target.provider_name, close_client, model_names
+            ).run()
         finally:
             await release()
 
