@@ -201,15 +201,15 @@ A browser WebSocket cannot send an `Authorization` header. The route also accept
 | A Model ID on the speech-transcription shelf | Captions | Captions |
 | `vcr-auto` | Conversation | Captions |
 
-What do you want?
+**An older program that uses `vcr-auto` for captions does not work without `&intent=transcription`.** Add it to the address. A program that names a captions model does not need it.
+
+Choose the address of a `vcr-auto` program in this way:
 
 - **Only captions**: add `&intent=transcription`.
 - **Only a conversation**: do not add `intent`.
 - **A conversation with captions of your words**: do not add `intent`. After the connect, turn on `audio.input.transcription` with a `session.update`, for example `{"type": "session.update", "session": {"type": "realtime", "audio": {"input": {"transcription": {}}}}}`.
 
-The models that the teacher checks decide only what is allowed. They do not change what an address means. When no realtime model is checked, `vcr-auto` without `intent` is refused (`voice_conversation_disabled`). It does not give captions.
-
-**An older program that uses `vcr-auto` for captions does not work without `&intent=transcription`.** Add it to the address. A program that names a captions model does not need it.
+For `vcr-auto`, the models that the teacher checks decide only what is allowed. They do not change what the address means. When no realtime model is checked, `vcr-auto` without `intent` is refused (`voice_conversation_disabled`). It does not give captions.
 
 In a conversation, `vcr-auto` takes the first OpenAI model of the realtime shelf that is available.
 
