@@ -43,55 +43,63 @@ class VoiceConversationRecord:
         self._caption_price = caption_price
         self._clock = clock
         self._sleep = sleep
+        self._auth = auth
+        self._model_id = model_id
+        # None: OpenAI did not take the conversation. Then it has no row, because it never was.
+        self._row: VoiceConversation | None = None
+        self._changed = asyncio.Event()
+        self._ending = False
+        self._writer: asyncio.Task[None] | None = None
+
+    def begin(self) -> None:
+        """OpenAI took the conversation. Each event with a usage comes after this moment."""
         self._row = VoiceConversation(
             conversation_id=uuid.uuid4().hex,
-            user_id=auth.user_id,
-            class_id=auth.class_id,
-            session_id=auth.session_id,
-            model=model_id,
-            started_at=clock(),
+            user_id=self._auth.user_id,
+            class_id=self._auth.class_id,
+            session_id=self._auth.session_id,
+            model=self._model_id,
+            started_at=self._clock(),
         )
-        self._changed = asyncio.Event()
         self._changed.set()  # The first write makes the row.
-        self._ending = False
-        self._writer = asyncio.create_task(self._write_changes())
+        self._writer = asyncio.create_task(self._write_changes(self._row))
 
     def usage_changed(self) -> None:
         self._changed.set()
 
-    async def finish(self, reason: str, *, counts_as_request: bool) -> None:
+    async def finish(self, reason: str) -> None:
         """Store the end. It never raises for the database."""
+        if self._row is None or self._writer is None:
+            return
         ended_at = self._clock()
         self._ending = True
         self._changed.set()
         await asyncio.wait({self._writer})
         row = replace(
-            self._current(),
+            self._with_usage(self._row),
             incomplete=self.usage.missing or self.usage.is_awaited,
             ended_at=ended_at,
             end_reason=reason,
         )
         for wait in (*_LAST_WRITE_RETRY_SECONDS, None):
             try:
-                await asyncio.to_thread(
-                    self._repo.finish_voice_conversation, row, counts_as_request=counts_as_request
-                )
+                await asyncio.to_thread(self._repo.finish_voice_conversation, row, counts_as_request=True)
                 return
             except Exception:
                 logger.exception("The end of a Voice Conversation was not stored")
             if wait is not None:
                 await self._sleep(wait)
 
-    async def _write_changes(self) -> None:
+    async def _write_changes(self, row: VoiceConversation) -> None:
         while True:
             await self._changed.wait()
             if self._ending:
                 return
             self._changed.clear()
             try:
-                await asyncio.to_thread(self._repo.save_voice_conversation, self._current())
+                await asyncio.to_thread(self._repo.save_voice_conversation, self._with_usage(row))
             except Exception:
                 logger.exception("The usage of a Voice Conversation was not stored")
 
-    def _current(self) -> VoiceConversation:
-        return self._row.with_usage(self.usage, self._prices, self._caption_price)
+    def _with_usage(self, row: VoiceConversation) -> VoiceConversation:
+        return row.with_usage(self.usage, self._prices, self._caption_price)

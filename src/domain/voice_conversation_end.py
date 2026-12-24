@@ -90,3 +90,12 @@ class VoiceConversationCheckFailedError(VoiceConversationError):
             status_code=503,
             code="voice_conversation_check_failed",
         )
+
+
+class VoiceConversationTooSlowError(VoiceConversationError):
+    def __init__(self) -> None:
+        super().__init__(
+            "你的程式收資料太慢，還沒收的聲音累積太多，所以語音對話結束了。請讓程式一邊播放一邊繼續收，再重新連線",
+            status_code=408,
+            code="voice_conversation_too_slow",
+        )

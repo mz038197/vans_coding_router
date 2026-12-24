@@ -54,6 +54,13 @@ class CheckedEvent(NamedTuple):
     # What OpenAI gets.
     text: str
 
+    def with_event_id(self, event_id: str) -> CheckedEvent:
+        return self._replace(event_id=event_id, text=_as_text({**json.loads(self.text), "event_id": event_id}))
+
+
+def _as_text(event: dict[str, Any]) -> str:
+    return json.dumps(event, separators=(",", ":"), allow_nan=False)
+
 
 def check_client_event(text: str | None, model_names: Collection[str]) -> CheckedEvent:
     """The event to send to OpenAI, with the limits of the router. None is a binary message.
@@ -66,9 +73,7 @@ def check_client_event(text: str | None, model_names: Collection[str]) -> Checke
     event_id = event_id if isinstance(event_id, str) else None
     try:
         checked = _checked_event(event, model_names)
-        return CheckedEvent(
-            checked["type"], event_id, json.dumps(checked, separators=(",", ":"), allow_nan=False)
-        )
+        return CheckedEvent(checked["type"], event_id, _as_text(checked))
     except ClientEventRefused as refused:
         refused.client_event_id = event_id
         raise

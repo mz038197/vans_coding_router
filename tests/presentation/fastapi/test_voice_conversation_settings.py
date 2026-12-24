@@ -68,7 +68,12 @@ def _sent_after(world, message: dict | str | bytes, model: str = REALTIME) -> tu
             answers.append(answer)
         _finish_the_answer(ws, upstream)
     # Without the router's own settings at the start and the harmless event at the end.
-    return upstream.events()[1:-1], answers
+    sent = upstream.events()[1:-1]
+    for event in sent:
+        # The router gives each request for an answer an id of its own.
+        if event["type"] == "response.create":
+            assert event.pop("event_id").startswith("vcr_")
+    return sent, answers
 
 
 def _assert_refused(world, message: dict | str | bytes, param: str | None) -> dict:
@@ -333,7 +338,7 @@ def test_openai_gets_only_the_value_that_the_router_checked(world):
         upstream = world.upstream()
         wait_for(lambda: len(upstream.sent) == 2)
         _finish_the_answer(ws, upstream)
-    assert upstream.sent[1] == '{"type":"response.create","response":{"max_output_tokens":100}}'
+    assert upstream.sent[1].startswith('{"type":"response.create","response":{"max_output_tokens":100},"event_id":"vcr_')
 
 
 def test_a_broken_character_does_not_end_the_conversation(world):

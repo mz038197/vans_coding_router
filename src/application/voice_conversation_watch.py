@@ -18,6 +18,7 @@ from src.domain.voice_conversation_end import (
     VoiceConversationIdleError,
     VoiceConversationReplacedError,
     VoiceConversationTooLongError,
+    VoiceConversationTooSlowError,
     is_activity_from_openai,
     is_activity_of_program,
 )
@@ -43,6 +44,7 @@ class VoiceConversationWatch:
         self._replaced = replaced
         self._sleep = sleep
         self._active = asyncio.Event()
+        self._too_slow = asyncio.Event()
 
     def program_sent(self, kind: str) -> None:
         if is_activity_of_program(kind):
@@ -52,11 +54,20 @@ class VoiceConversationWatch:
         if is_activity_from_openai(kind):
             self._active.set()
 
+    def program_is_too_slow(self) -> None:
+        self._too_slow.set()
+
     async def run(self) -> None:
         """Always ends with the reason why the router ends the conversation."""
         rules = [
             asyncio.create_task(rule())
-            for rule in (self._until_replaced, self._until_refused, self._until_too_long, self._until_idle)
+            for rule in (
+                self._until_replaced,
+                self._until_refused,
+                self._until_too_long,
+                self._until_too_slow,
+                self._until_idle,
+            )
         ]
         try:
             await asyncio.wait(rules, return_when=asyncio.FIRST_COMPLETED)
@@ -69,6 +80,10 @@ class VoiceConversationWatch:
     async def _until_replaced(self) -> None:
         await self._replaced.wait()
         raise VoiceConversationReplacedError()
+
+    async def _until_too_slow(self) -> None:
+        await self._too_slow.wait()
+        raise VoiceConversationTooSlowError()
 
     async def _until_too_long(self) -> None:
         await self._sleep(LONGEST_SECONDS)

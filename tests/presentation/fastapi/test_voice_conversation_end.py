@@ -7,6 +7,8 @@ import re
 import threading
 
 import pytest
+from websockets.exceptions import ConnectionClosedError
+from websockets.frames import Close
 
 from voice_conversation_fakes import (
     CAPTIONS,
@@ -182,7 +184,7 @@ def test_a_program_that_takes_no_data_does_not_hold_the_conversation(world):
         upstream = world.upstream()
         _wait_for_timer(world, 900, 180)
         world.program.hangs = True
-        # The router hangs in the send of the first event, so it does not read the second one yet.
+        # The router reads OpenAI to the end, although the program takes nothing.
         upstream.emit(response_created("r1"), response_created("r2"))
         wait_for(lambda: 180 not in world.clock.waits())
         world.clock.advance(900)
@@ -353,6 +355,56 @@ def test_a_refused_conversation_does_not_end_the_old_one(small_world, refusal):
         assert world.slots_in_use() == 1
 
 
+@pytest.mark.parametrize("code", ["invalid_api_key", "model_not_found", None])
+def test_a_conversation_that_openai_refuses_after_the_connect_does_not_end_the_old_one(small_world, code):
+    world = small_world
+    with world.open(REALTIME) as old:
+        upstream = world.upstream()
+        assert _goes_on(old, upstream)
+        world.openai.greets = False
+        with world.open(REALTIME) as new:
+            wait_for(lambda: len(world.openai.sockets) == 2)
+            refusing = world.upstream()
+            if code is not None:
+                refusing.emit({"type": "error", "error": {"code": code, "message": "No"}})
+            if code == "model_not_found":
+                assert new.receive_json()["error"]["code"] == code
+            refusing.emit(ConnectionClosedError(Close(4000, "refused"), None))
+            read_failure(new)
+            wait_for(lambda: refusing.closed)
+        assert _goes_on(old, upstream)
+        assert world.slots_in_use() == 1
+        assert [row["ended_at"] for row in world.rows()] == [None]
+
+
+def test_a_new_conversation_that_never_hears_anything_ends_without_the_old_one(world):
+    with world.open(REALTIME) as old:
+        upstream = world.upstream()
+        _wait_for_timer(world, 180)
+        world.openai.greets = False
+        with world.open(REALTIME) as silent:
+            wait_for(lambda: world.clock.waits().count(180) == 2)
+            world.clock.advance(100)
+            old.send_json({"type": "input_audio_buffer.commit"})
+            _wait_for_timer(world, 80, 180)
+            world.clock.advance(80)
+            assert read_failure(silent)[0]["code"] == "voice_conversation_idle"
+        assert _goes_on(old, upstream)
+        assert len(world.rows()) == 1
+
+
+def test_a_silent_conversation_does_not_stay_next_to_a_newer_one(world):
+    world.openai.greets = False
+    with world.open(REALTIME) as silent:
+        first = world.upstream()
+        world.openai.greets = True
+        with world.open(REALTIME) as new:
+            wait_for(lambda: len(world.openai.sockets) == 2)
+            assert read_failure(silent)[0]["code"] == "voice_conversation_replaced"
+            wait_for(lambda: first.closed)
+            assert _goes_on(new, world.upstream())
+
+
 def test_a_new_conversation_takes_over_the_only_slot(small_world):
     world = small_world
     with world.open(REALTIME) as old:
@@ -444,10 +496,32 @@ def test_a_request_that_openai_refused_is_not_waited_for(world, event_id):
         upstream = world.upstream()
         ws.send_json({"type": "response.create", **({"event_id": event_id} if event_id else {})})
         wait_for(lambda: upstream.events()[-1]["type"] == "response.create")
-        upstream.emit({"type": "error", "error": {"message": "No", "event_id": event_id}})
-        ws.receive_json()
+        error = {"message": "不行", "event_id": upstream.events()[-1].get("event_id")}
+        upstream.emit({"type": "error", "event_id": "e1", "error": error})
+        # The program gets the id that it chose, and never the one of the router.
+        assert ws.receive_json() == {
+            "type": "error", "event_id": "e1", "error": {"message": "不行", "event_id": event_id},
+        }
         ws.close()
         assert world.ended_rows()[0]["incomplete"] == 0
+
+
+@pytest.mark.parametrize("event_id", [None, "the same"])
+def test_an_error_about_another_event_does_not_hide_the_missing_usage(world, event_id):
+    """Without an id of its own for each request, the router cannot tell what OpenAI refused."""
+    chosen = {"event_id": event_id} if event_id else {}
+    with world.open(REALTIME) as ws:
+        upstream = world.upstream()
+        ws.send_json({"type": "response.cancel", **chosen})
+        ws.send_json({"type": "response.create", **chosen})
+        wait_for(lambda: upstream.events()[-1]["type"] == "response.create")
+        error = {"type": "error", "error": {"message": "Nothing to cancel", "event_id": event_id}}
+        upstream.emit(error)
+        assert ws.receive_json() == error
+        ws.close()
+        wait_for(lambda: world.clock.waits() == [5])
+        world.clock.advance(5)
+        assert world.ended_rows()[0]["incomplete"] == 1
 
 
 @pytest.mark.parametrize("detection", [None, {"type": "server_vad", "create_response": False}])

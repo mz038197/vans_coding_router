@@ -44,6 +44,9 @@ PRICES = {
 CAPTION_PRICES = {"openai@gpt-transcribe": 0.0045}
 
 
+# OpenAI sends this first in each conversation that it takes. `VoiceWorld.open` hides it from the test.
+GREETING = json.dumps({"type": "session.created", "session": {"id": "the greeting of the fake"}})
+
 REAL_SECONDS_LIMIT = 10
 
 
@@ -144,6 +147,8 @@ class FakeOpenAIRealtime:
         # The router waits in the connect until the test sets this back to None.
         self.connect_gate: asyncio.Event | None = None
         self.connects = 0
+        # False: OpenAI takes the connection and says nothing, or refuses with the events of the test.
+        self.greets = True
 
     async def connect(self, url: str, headers: dict[str, str]) -> FakeRealtimeSocket:
         self.connects += 1
@@ -153,6 +158,8 @@ class FakeOpenAIRealtime:
             raise self.connect_error
         socket = FakeRealtimeSocket(url, headers)
         self.sockets.append(socket)
+        if self.greets and "intent=transcription" not in url:
+            socket.emit(GREETING)
         return socket
 
 
@@ -162,11 +169,19 @@ class SlowProgram:
     def __init__(self, app):
         self.app = app
         self.hangs = False
+        self.waiting_sends = 0
+        self.most_waiting_sends = 0
 
     async def __call__(self, scope, receive, send):
         async def slow_send(message):
-            if self.hangs and scope["type"] == "websocket":
-                await asyncio.Event().wait()
+            if scope["type"] == "websocket" and self.hangs:
+                self.waiting_sends += 1
+                self.most_waiting_sends = max(self.most_waiting_sends, self.waiting_sends)
+                try:
+                    while self.hangs:
+                        await asyncio.sleep(0.005)
+                finally:
+                    self.waiting_sends -= 1
             await send(message)
 
         await self.app(scope, receive, slow_send)
@@ -268,9 +283,17 @@ class VoiceWorld:
     def open(self, model: str, *, intent: str | None = None, key: str | None = None):
         """The student's program connects. Use the result as a context manager."""
         query = f"model={model}" + (f"&intent={intent}" if intent else "")
-        return self.client.websocket_connect(
+        program = self.client.websocket_connect(
             f"/v1/realtime?{query}", headers={"Authorization": f"Bearer {key or self.key}"}
         )
+        receive = program.receive
+
+        def receive_after_the_greeting():
+            message = receive()
+            return receive() if message.get("text") == GREETING else message
+
+        program.receive = receive_after_the_greeting
+        return program
 
     def upstream(self, index: int = -1) -> FakeRealtimeSocket:
         """The connection to OpenAI, after the router sent its first event there."""

@@ -21,8 +21,6 @@ from src.application.voice_conversation_record import VoiceConversationRecord
 from src.application.voice_conversation_watch import VoiceConversationWatch
 from src.domain.entities.auth import AuthContext
 from src.domain.errors import (
-    ServiceUnavailableError,
-    UpstreamServiceError,
     VoiceConversationNoCaptionsError,
     VoiceConversationNotSupportedError,
     VoiceConversationUserRequiredError,
@@ -116,7 +114,12 @@ class VoiceConversationUseCase:
                 clock=self._clock,
                 sleep=self._sleep,
             )
-            self._running.begin(conversation)
+
+            def begun() -> None:
+                # OpenAI can accept the connection and refuse then, so the connect alone proves nothing.
+                record.begin()
+                self._running.begin(conversation)
+
             words = VoiceConversationWords()
             usage = record.usage
             watch = VoiceConversationWatch(
@@ -133,6 +136,7 @@ class VoiceConversationUseCase:
                 {model_id, target.upstream_model, f"{target.provider_name}@{target.upstream_model}"},
                 words,
                 usage=usage,
+                begun=begun,
                 usage_changed=record.usage_changed,
                 watch=watch,
                 sleep=self._sleep,
@@ -142,7 +146,8 @@ class VoiceConversationUseCase:
             finally:
                 failure = relay.failure
                 # No await here, so a cancelled request cannot cut it off.
-                self._api.log_voice_conversation(producing_model, words.turns(), client_ip, auth)
+                if usage.begun:
+                    self._api.log_voice_conversation(producing_model, words.turns(), client_ip, auth)
         finally:
             # A cancelled request must still store the end. The slot does not wait for the database.
             with CancelScope(shield=True):
@@ -150,7 +155,7 @@ class VoiceConversationUseCase:
                     await self._running.end(conversation)
                 finally:
                     if record is not None:
-                        await self._finish(record, failure)
+                        await record.finish(end_reason(failure))
 
     def _check_again(self, api_key: str, auth: AuthContext, model_id: str) -> None:
         """Raise when the running conversation is not allowed any more. It reads the database."""
@@ -161,11 +166,6 @@ class VoiceConversationUseCase:
             raise VoiceConversationKeyInvalidError()
         if model_id not in self._api.realtime_shelf_model_ids(auth):
             raise VoiceConversationModelRemovedError()
-
-    async def _finish(self, record: VoiceConversationRecord, failure: Exception | None) -> None:
-        # OpenAI can take the connection first, and refuse the conversation then.
-        refused = isinstance(failure, (UpstreamServiceError, ServiceUnavailableError)) and not record.usage.begun
-        await record.finish(end_reason(failure), counts_as_request=not refused)
 
     async def usage(self, auth: AuthContext | None) -> dict[str, Any]:
         """The cost of the holder's conversations in this Taiwan month, over all sittings and keys."""

@@ -254,17 +254,27 @@ def test_a_refused_conversation_is_not_a_request(world):
         read_failure(ws)
         wait_for(lambda: world.slots_in_use() == 0)
     assert world.rows() == []
-    # OpenAI can also take the connection first and refuse then.
-    world.openai.connect_error = None
-    with world.open(REALTIME) as ws:
-        world.upstream().emit(
-            {"type": "error", "error": {"code": "credit_balance_exhausted", "message": "No credit"}},
-            ConnectionClosedError(Close(4000, "credit_balance_exhausted"), None),
-        )
-        ws.receive_json()
-        read_failure(ws)
-        assert world.ended_rows()[0]["end_reason"] == "upstream_error"
     assert world.rows("token_usage") == []
+
+
+@pytest.mark.parametrize("code", ["invalid_api_key", "credit_balance_exhausted", None])
+def test_a_conversation_that_openai_refuses_after_the_connect_never_was(world, code):
+    """Its model has no price, so a row would show the student an unknown cost."""
+    world.openai.greets = False
+    with world.open(REALTIME_MINI) as ws:
+        upstream = world.upstream()
+        # The program already asked for an answer.
+        ws.send_json({"type": "response.create"})
+        wait_for(lambda: len(upstream.sent) == 2)
+        if code is not None:
+            upstream.emit({"type": "error", "error": {"code": code, "message": "No"}})
+        if code == "credit_balance_exhausted":
+            assert ws.receive_json()["error"]["code"] == code
+        upstream.emit(ConnectionClosedError(Close(4000, code or "refused"), None))
+        assert read_failure(ws)[0]["code"] == "upstream_error"
+        wait_for(lambda: world.slots_in_use() == 0)
+    assert world.rows() == world.rows("token_usage") == []
+    assert world.usage().json()["has_unknown_cost"] is False
 
 
 # The database is slow or away.

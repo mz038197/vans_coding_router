@@ -37,6 +37,7 @@ class RunningVoiceConversation:
     number: int
     target: RealtimeUpstreamTarget
     slot: PoolSlot
+    # OpenAI took it. Before that, it can still refuse, and then nothing changes for the older one.
     begun: bool = False
     replaced: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -59,12 +60,15 @@ class RunningVoiceConversations:
         self._by_user.setdefault(conversation.user_id, []).append(conversation)
 
     def begin(self, conversation: RunningVoiceConversation) -> None:
-        """The conversation passed all its checks. Of all that did, only the newest one stays."""
+        """OpenAI took the conversation, so it ends each older one, also one that OpenAI did not take yet.
+
+        A newer one that begins later ends this one. When the newer one began first, this one ends now.
+        """
         conversation.begun = True
-        begun = [other for other in self._by_user[conversation.user_id] if other.begun]
-        newest = max(begun, key=lambda other: other.number)
-        for other in begun:
-            if other is not newest:
+        running = self._by_user[conversation.user_id]
+        newest = max(other.number for other in running if other.begun)
+        for other in running:
+            if other.number < newest:
                 other.replaced.set()
 
     async def end(self, conversation: RunningVoiceConversation) -> None:

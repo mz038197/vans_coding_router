@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 from contextlib import suppress
 from typing import Any, Awaitable, Callable, Collection, Coroutine, Protocol
 
@@ -18,6 +19,7 @@ from src.domain.voice_conversation_end import CLOSE_WAIT_SECONDS
 from src.domain.voice_conversation_settings import ClientEventRefused, check_client_event
 from src.domain.voice_conversation_usage import LAST_USAGE_WAIT_SECONDS, VoiceConversationUsage
 from src.domain.voice_conversation_words import VoiceConversationWords
+from src.infrastructure.gateways.program_outbox import ProgramOutbox
 from src.infrastructure.gateways.realtime_proxy import (
     UpstreamRealtimeSocket,
     is_provider_key_error,
@@ -46,6 +48,8 @@ class Watch(Protocol):
 
     def openai_sent(self, kind: object) -> None: ...
 
+    def program_is_too_slow(self) -> None: ...
+
     async def run(self) -> None:
         """Always ends with the reason."""
 
@@ -67,6 +71,7 @@ class VoiceConversationRelay:
         words: VoiceConversationWords,
         *,
         usage: VoiceConversationUsage,
+        begun: Callable[[], None],
         usage_changed: Callable[[], None],
         watch: Watch,
         sleep: Callable[[float], Awaitable[Any]],
@@ -79,53 +84,69 @@ class VoiceConversationRelay:
         self._words = words
         # The names that the program can use for the model of this conversation.
         self._model_names = model_names
-        self._client_listens = True
         self._usage = usage
+        # Called one time, at the first event that shows that OpenAI took the conversation.
+        self._begun = begun
         self._usage_changed = usage_changed
         self._watch = watch
         self._sleep = sleep
-        # The send of an OpenAI event to the program. The end stops it, so that a program that takes no
-        # more data does not keep the router from the last usage.
-        self._passing_on: CancelScope | None = None
+        # Only the outbox writes to the program, until the end. So a slow program holds up nothing else.
+        self._outbox = ProgramOutbox(self._send_to_client, watch.program_is_too_slow)
+        # Each `response.create`: the id that OpenAI gets, and the id that the program chose.
+        self._request_ids: dict[str, str | None] = {}
         self._upstream_event_seen = asyncio.Event()
 
     async def run(self) -> None:
         from_client = asyncio.create_task(self._relay_client_events())
         from_upstream = asyncio.create_task(self._relay_upstream_events())
+        to_client = asyncio.create_task(self._outbox.run())
         watching = asyncio.create_task(self._watch.run())
         try:
-            await self._until_the_end(from_client, from_upstream, watching)
+            await self._until_the_end(from_client, from_upstream, to_client, watching)
         except Exception as exc:
             self.failure = exc
         finally:
             # A cancelled request must still end the conversation at OpenAI.
             with CancelScope(shield=True):
-                await self._end(self.failure, from_client, from_upstream, watching)
+                await self._end(self.failure, from_client, from_upstream, to_client, watching)
 
     async def _until_the_end(
         self,
         from_client: asyncio.Task[None],
         from_upstream: asyncio.Task[None],
+        to_client: asyncio.Task[None],
         watching: asyncio.Task[None],
     ) -> None:
         """Return when the program leaves. Raise the reason in all other cases."""
-        await asyncio.wait({from_client, from_upstream, watching}, return_when=asyncio.FIRST_COMPLETED)
-        if from_client.done() and isinstance(from_client.exception(), ConnectionClosed):
-            # A send met a closed connection. The other task still passes on the last events, and knows why.
-            await asyncio.wait({from_upstream, watching}, return_when=asyncio.FIRST_COMPLETED)
+        await self._first_end(from_client, from_upstream, to_client, watching)
         if from_upstream.done():
+            # The program still gets the events that came before the end, also when it reads slowly.
+            all_sent = asyncio.create_task(self._outbox.all_sent())
+            try:
+                await self._first_end(from_client, all_sent, to_client, watching)
+            finally:
+                await stop_tasks(all_sent)
             from_upstream.result()
         if from_client.done() and from_client.exception() is None:
             return
         if watching.done():
             watching.result()
+        if to_client.done():
+            to_client.result()
         from_client.result()
+
+    async def _first_end(self, from_client: asyncio.Task[None], *others: asyncio.Task[None]) -> None:
+        await asyncio.wait({from_client, *others}, return_when=asyncio.FIRST_COMPLETED)
+        if from_client.done() and isinstance(from_client.exception(), ConnectionClosed):
+            # A send met a closed connection. The task that reads OpenAI knows why.
+            await asyncio.wait(others, return_when=asyncio.FIRST_COMPLETED)
 
     async def _end(
         self,
         failure: Exception | None,
         from_client: asyncio.Task[None],
         from_upstream: asyncio.Task[None],
+        to_client: asyncio.Task[None],
         watching: asyncio.Task[None],
     ) -> None:
         """The one end of each conversation, whoever ended it. Upstream events still arrive until the last step.
@@ -133,10 +154,8 @@ class VoiceConversationRelay:
         Each step has a time limit: neither side can hold it up. The program hears the reason at the
         same time as the router asks for the last usage, because an open answer still costs money.
         """
-        await stop_tasks(from_client, watching)
-        self._client_listens = False
-        if self._passing_on is not None:
-            self._passing_on.cancel()
+        await stop_tasks(from_client, to_client, watching)
+        self._outbox.close()
         closing_client = asyncio.create_task(self._close_client(failure))
         told = asyncio.create_task(self._within_close_wait(closing_client, then_stop=True))
         try:
@@ -207,16 +226,21 @@ class VoiceConversationRelay:
             try:
                 checked = check_client_event(message.get("text"), self._model_names)
             except ClientEventRefused as refused:
-                await self._send_to_client(json.dumps(refused.as_event()))
+                self._outbox.put(json.dumps(refused.as_event()))
                 continue
             self._watch.program_sent(checked.kind)
-            if checked.kind == "response.create":
-                self._usage.answer_requested(checked.event_id)
-            try:
+            if checked.kind != "response.create":
                 await self._upstream.send(checked.text)
+                continue
+            # Always an id of the router: a program can choose none, or the same one for several events.
+            # Then an error of OpenAI would not tell whether it is about this request.
+            request_id = f"vcr_{uuid.uuid4().hex}"
+            self._request_ids[request_id] = checked.event_id
+            self._usage.answer_requested(request_id)
+            try:
+                await self._upstream.send(checked.with_event_id(request_id).text)
             except ConnectionClosed:
-                if checked.kind == "response.create":
-                    self._usage.answer_not_requested(checked.event_id)
+                self._usage.answer_not_requested(request_id)
                 raise
 
     async def _relay_upstream_events(self) -> None:
@@ -228,22 +252,31 @@ class VoiceConversationRelay:
                 if is_provider_key_error(event):
                     # The key is the router's. This failure gives the program a sentence without it.
                     raise UpstreamServiceError(status_code=401, backend=self._provider_name, body=None)
-                if self._usage.collect(event):
+                had_begun = self._usage.begun
+                usage_changed = self._usage.collect(event)
+                if self._usage.begun and not had_begun:
+                    self._begun()
+                if usage_changed:
                     self._usage_changed()
                 self._watch.openai_sent(event.get("type"))
                 self._upstream_event_seen.set()
                 self._words.hear(event)
-                with CancelScope() as self._passing_on:
-                    await self._send_to_client(text)
+                self._outbox.put(self._with_id_of_program(event, text))
         except ConnectionClosed as exc:
             raise provider_closed_error(self._provider_name, exc) from exc
         raise UpstreamTransportError("OpenAI 結束了這次對話，請重新開始")
 
+    def _with_id_of_program(self, event: dict[str, Any], text: str) -> str:
+        """An error about a `response.create` names the id of the router. The program gets its own one, or null."""
+        error = event.get("error")
+        request_id = error.get("event_id") if event.get("type") == "error" and isinstance(error, dict) else None
+        if not isinstance(request_id, str) or request_id not in self._request_ids:
+            return text
+        return json.dumps({**event, "error": {**error, "event_id": self._request_ids[request_id]}})
+
     async def _send_to_client(self, text: str) -> None:
-        if not self._client_listens:
-            return
         try:
             await self._client_ws.send_text(text)
         except (RuntimeError, WebSocketDisconnect):
-            # The program left. The other task sees that too, and ends the conversation.
-            self._client_listens = False
+            # The program left. The task that reads from it sees that too, and ends the conversation.
+            self._outbox.close()

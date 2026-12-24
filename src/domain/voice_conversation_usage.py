@@ -157,7 +157,7 @@ class VoiceConversationUsage:
         self._done: set[str] = set()
         # The answers that OpenAI makes, or will make, and did not announce yet: the event id of each
         # `response.create`, and whether the person just stopped speaking.
-        self._requests: list[str | None] = []
+        self._requests: list[str] = []
         self._answer_to_speech = False
         self._answers_speech = True
         self._speech_interrupts = True
@@ -176,11 +176,12 @@ class VoiceConversationUsage:
         """The usage of an answer or a caption is still to come, also of an answer that is not announced yet."""
         return bool(self._open or self._requests or self._answer_to_speech or self._open_captions)
 
-    def answer_requested(self, event_id: str | None) -> None:
-        """The program asks for an answer. Call it before the event goes to OpenAI."""
+    def answer_requested(self, event_id: str) -> None:
+        """The program asks for an answer. Call it before the event goes to OpenAI, with an id that is
+        only for this request."""
         self._requests.append(event_id)
 
-    def answer_not_requested(self, event_id: str | None) -> None:
+    def answer_not_requested(self, event_id: str) -> None:
         """OpenAI did not get the event, or refused it."""
         if event_id in self._requests:
             self._requests.remove(event_id)
@@ -222,9 +223,10 @@ class VoiceConversationUsage:
     def _expect_answers(self, kind: Any, event: Mapping[str, Any]) -> None:
         if kind == "error":
             error = event.get("error")
-            event_id = error.get("event_id") if isinstance(error, dict) else None
-            # No id: OpenAI refused an event that had none.
-            self.answer_not_requested(event_id if isinstance(event_id, str) else None)
+            # Each request has an id. An error without one is about something else, or OpenAI does not say
+            # what it is about: then the request stays, because a lost usage must leave a mark.
+            if isinstance(error, dict):
+                self.answer_not_requested(error.get("event_id"))
         elif kind == "input_audio_buffer.speech_stopped":
             if self._answers_speech and (self._speech_interrupts or not self._open):
                 self._answer_to_speech = True
