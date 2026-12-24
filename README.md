@@ -453,7 +453,7 @@ In all the cases below, the router sends an `error` event with `code` and `messa
 
 The router checks the key and the shelf every 15 seconds. A program that reads slowly at the end follows the rules of a Voice Conversation: the router can drop sound, and waits up to 2 minutes for the program to read the rest.
 
-**Usage**: there is no monthly limit. The router estimates the cost from the length of the sound that it sends to OpenAI, with silence, and the [price for one minute](#configuration). The usage table of a class in the Portal has a column 即時口譯 with the minutes and the estimated cost in US dollars. `GET /v1/realtime/usage` does not include translations. The text of the original words costs extra (about US$0.017 for one minute of sound in a test on 2026-12-25), and the estimate does not include it. The bill of OpenAI is the final one.
+**Usage**: there is no monthly limit. The router estimates the cost from the length of the sound that it sends to OpenAI, with silence, and the [price for one minute](#configuration). The usage table of a class in the Portal has a column 即時口譯 with the minutes and the estimated cost in US dollars. `GET /v1/realtime/usage` does not include translations. The text of the original words costs extra: about US$0.017 for one minute of sound in a test on 2026-12-25. The estimate does not include this cost. The bill of OpenAI is the final one.
 
 The router stores no sound. It stores the translated text as a Prompt Log when the sitting has Prompt Logs on, and always for a Personal API Key. The original words are in it only when you turned them on.
 
