@@ -6,6 +6,7 @@ from typing import Any
 from contextlib import aclosing, suppress
 from functools import partial
 
+from anyio import CancelScope
 from fastapi import APIRouter, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
@@ -714,29 +715,33 @@ def create_api_router(
 
         transcript = RealtimeTranscript()
         end: tuple[int, str] | tuple[int, str, str] = (1000, "")
-        try:
-            async with CaptionSender(ws) as to_client:
+        async with CaptionSender(ws) as to_client:
+            try:
+                await proxy_realtime_session(ws, to_client, target, transcript, connect=connect)
+            except AppError as exc:
+                end = _realtime_failure(exc)
+            except Exception:
+                end = (1011, "realtime_proxy_error", UNEXPECTED_STUDENT_MESSAGE)
+            finally:
+                # The captions are over. The log and the slot do not wait for a slow program.
                 try:
-                    await proxy_realtime_session(ws, to_client, target, transcript, connect=connect)
-                except AppError as exc:
-                    end = _realtime_failure(exc)
-                except Exception:
-                    end = (1011, "realtime_proxy_error", UNEXPECTED_STUDENT_MESSAGE)
+                    # No await before it, so a cancelled request cannot cut it off.
+                    api_use_case.log_realtime_transcription(
+                        producing_model,
+                        api_key,
+                        _client_ip(ws),
+                        auth_context,
+                        transcript.text(),
+                    )
+                finally:
+                    if release is not None:
+                        with CancelScope(shield=True):
+                            await release()
 
-                async def tell(answer_by: float) -> None:
-                    await to_client.send_the_rest()
-                    await _close_realtime(ws, *end, answer_by=answer_by)
+            async def tell(answer_by: float) -> None:
+                await to_client.send_the_rest()
+                await _close_realtime(ws, *end, answer_by=answer_by)
 
-                await say_goodbye(ws, tell, realtime_sleep)
-        finally:
-            if release is not None:
-                await release()
-            api_use_case.log_realtime_transcription(
-                producing_model,
-                api_key,
-                _client_ip(ws),
-                auth_context,
-                transcript.text(),
-            )
+            await say_goodbye(ws, tell, realtime_sleep)
 
     return router

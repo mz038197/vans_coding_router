@@ -407,6 +407,54 @@ def test_captions_that_wait_do_not_hold_up_the_2_minutes(world):
         _assert_captions_ended(world, upstream)
 
 
+@pytest.mark.parametrize("then", ["reads", "leaves", "is cancelled", "does nothing"])
+def test_the_log_and_the_slot_of_captions_do_not_wait_for_the_program(world, then):
+    """One time each, whatever the program does during the wait for the reason."""
+    world.check(captions=(CAPTIONS,), choice="automatic")
+    with world.open("vcr-auto", intent="transcription") as ws:
+        upstream = world.upstream()
+        assert world.slots_in_use() == 1
+        _captions_wait_and_openai_closes(world, upstream)
+        _assert_captions_ended(world, upstream)
+        assert world.program.hangs
+        if then == "reads":
+            world.program.hangs = False
+            assert [ws.receive_json() for _ in range(3)] == [_caption(1), _caption(2), _caption(3)]
+            assert read_failure(ws)[0]["code"] == "upstream_error"
+        elif then == "leaves":
+            ws.close()
+        elif then == "does nothing":
+            world.clock.advance(120)
+            _wait_for_timer(world, 5)
+            world.clock.advance(5)
+        if then != "is cancelled":
+            wait_for(lambda: world.clock.waits() == [])
+    wait_for(lambda: world.clock.waits() == [])
+    _assert_captions_ended(world, upstream)
+
+
+def test_captions_that_a_cancelled_request_ends_are_logged_and_give_their_slot_back(world):
+    world.check(captions=(CAPTIONS,), choice="automatic")
+    with world.open("vcr-auto", intent="transcription") as ws:
+        world.upstream().emit(_caption(1))
+        assert ws.receive_json() == _caption(1)
+    # The test client cancels the request when the block ends.
+    wait_for(lambda: len(world.rows("prompt_logs")) == 1 and world.slots_in_use() == 0)
+    assert "第 1 句" in str(world.rows("prompt_logs"))
+
+
+def test_the_program_learns_the_reason_when_the_log_of_captions_fails(world, monkeypatch):
+    def fail(*_args, **_kwargs):
+        raise OSError("the disk is full")
+
+    world.check(captions=(CAPTIONS,), choice="automatic")
+    monkeypatch.setattr(world.api.logger, "log_validation_result", fail)
+    with world.open("vcr-auto", intent="transcription") as ws:
+        world.upstream().emit(OPENAI_CLOSES)
+        assert read_failure(ws)[0]["code"] == "upstream_error"
+        wait_for(lambda: world.slots_in_use() == 0)
+
+
 def test_captions_that_wait_come_before_the_reason(world):
     with world.open(CAPTIONS) as ws:
         upstream = world.upstream()

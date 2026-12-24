@@ -1263,15 +1263,19 @@ class ApiUseCase:
         auth_context: AuthContext | None,
         transcript_text: str,
     ) -> None:
-        self._log_transcription_request(
-            {"model": model_id},
-            "realtime",
-            api_key,
-            client_ip,
-            auth_context,
-            transcript_text=transcript_text,
-            api_endpoint=REALTIME_PATH,
-        )
+        """Log captions that ended. A failure goes only to the server log: the program still needs its reason."""
+        try:
+            self._log_transcription_request(
+                {"model": model_id},
+                "realtime",
+                api_key,
+                client_ip,
+                auth_context,
+                transcript_text=transcript_text,
+                api_endpoint=REALTIME_PATH,
+            )
+        except Exception:
+            _logger.exception("The log of captions failed for %s", model_id)
 
     def log_voice_conversation(
         self, model_id: str, turns: list[dict[str, Any]], client_ip: str | None, auth_context: AuthContext
