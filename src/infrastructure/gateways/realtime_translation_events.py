@@ -13,6 +13,7 @@ from src.domain.client_event_rules import ClientEventRefused
 from src.domain.errors import UpstreamTransportError
 from src.domain.realtime_translation import LAST_TRANSLATION_WAIT_SECONDS, opening_session_update
 from src.domain.realtime_translation_settings import CLOSE, check_translation_event
+from src.domain.realtime_translation_words import RealtimeTranslationWords
 from src.infrastructure.gateways.relayed_session import SendToOpenAI, ToProgram
 
 _CLOSED = "session.closed"
@@ -25,7 +26,8 @@ class RealtimeTranslationEvents:
     openai_left = "OpenAI 結束了這次口譯，請重新開始"
     last_events_seconds = LAST_TRANSLATION_WAIT_SECONDS
 
-    def __init__(self) -> None:
+    def __init__(self, words: RealtimeTranslationWords) -> None:
+        self._words = words
         # The program or the router asked OpenAI to end the session.
         self._close_asked = False
         self._closed = asyncio.Event()
@@ -44,6 +46,7 @@ class RealtimeTranslationEvents:
         return None
 
     def from_openai(self, event: dict[str, Any], text: str) -> ToProgram:
+        self._words.hear(event)
         kind = event.get("type")
         if kind == _CLOSED:
             if not self._close_asked:

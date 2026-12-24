@@ -20,6 +20,7 @@ from src.application.use_cases.api_use_case import ApiUseCase
 from src.domain.entities.auth import AuthContext
 from src.domain.errors import RealtimeTranslationNotSupportedError, RealtimeTranslationUserRequiredError
 from src.domain.realtime_translation import RealtimeTranslationTooSlowError
+from src.domain.realtime_translation_words import RealtimeTranslationWords
 from src.infrastructure.gateways.realtime_proxy import (
     UpstreamConnect,
     UpstreamRealtimeSocket,
@@ -27,6 +28,7 @@ from src.infrastructure.gateways.realtime_proxy import (
 )
 from src.infrastructure.gateways.realtime_translation_events import RealtimeTranslationEvents
 from src.infrastructure.gateways.relayed_session import CloseClient, RelayedSession
+from src.infrastructure.logging.message_preview import REALTIME_TRANSLATION_PATH
 
 
 class RealtimeTranslationUseCase:
@@ -50,6 +52,7 @@ class RealtimeTranslationUseCase:
         close_client: CloseClient,
         *,
         log_failure: Callable[[Exception], None],
+        client_ip: str | None = None,
     ) -> None:
         """Hold one translation until it ends. `close_client` gets the reason, also of a refusal.
 
@@ -57,16 +60,24 @@ class RealtimeTranslationUseCase:
         """
 
         def connected(running: RunningRelayedSession, upstream: UpstreamRealtimeSocket) -> ConnectedSession:
+            words = RealtimeTranslationWords()
+
+            def ended(_failure: Exception | None) -> None:
+                if words.begun:
+                    self._api.log_relayed_session(
+                        REALTIME_TRANSLATION_PATH, running.lease.model_id, words.messages(), client_ip, auth
+                    )
+
             relay = RelayedSession(
                 client_ws,
                 upstream,
                 running.lease.target.provider_name,
                 close_client,
-                RealtimeTranslationEvents(),
+                RealtimeTranslationEvents(words),
                 watch=SlowProgramWatch(RealtimeTranslationTooSlowError),
                 sleep=self._sleep,
             )
-            return ConnectedSession(relay)
+            return ConnectedSession(relay, ended)
 
         await self._running.run(
             auth.user_id,

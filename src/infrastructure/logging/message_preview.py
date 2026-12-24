@@ -213,6 +213,7 @@ WEB_FETCH_PATH = "/v1/fetch"
 REALTIME_PATH = "/v1/realtime"
 # Not a real address: Voice Conversations use /v1/realtime too, but that name means captions in a log.
 VOICE_CONVERSATION_PATH = "/v1/realtime/conversation"
+REALTIME_TRANSLATION_PATH = "/v1/realtime/translations"
 RESPONSE_LOG_MAX_CHARS = 131_072
 LOG_TRUNCATED_SUFFIX = "...[log truncated]"
 TOOL_CALLS_ONLY_LABEL = "[僅 tool_calls]"

@@ -44,6 +44,7 @@ def test_resource_types_are_listed_in_order_with_their_glossary_labels():
         ("image", "生圖"),
         ("transcript", "語音轉文字（STT）"),
         ("caption", "即時字幕"),
+        ("translation", "即時口譯"),
         ("voice", "語音對話"),
         ("speech", "文字轉語音（TTS）"),
         ("embedding", "嵌入"),
@@ -65,6 +66,10 @@ def test_captions_have_a_type_of_their_own():
 
 def test_voice_conversations_have_an_endpoint_of_their_own():
     assert endpoints_of_resource_type("voice") == ("/v1/realtime/conversation",)
+
+
+def test_realtime_translations_have_a_type_of_their_own():
+    assert endpoints_of_resource_type("translation") == ("/v1/realtime/translations",)
 
 
 def test_an_unknown_resource_type_is_refused():
