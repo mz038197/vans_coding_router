@@ -1,4 +1,11 @@
-from src.domain.errors import ApiKeyExpiredError, ApiKeyNotStartedError, AppError, AuthenticationError, WrongCredentialTypeError
+from src.domain.errors import (
+    ApiKeyExpiredError,
+    ApiKeyNotStartedError,
+    AppError,
+    AuthenticationError,
+    UnresolvedApiKeyPlaceholderError,
+    WrongCredentialTypeError,
+)
 from src.domain.ports.api_key_repository import ApiKeyRepositoryPort
 from src.infrastructure.auth.client_api_key import classify_client_api_key, normalize_api_key
 

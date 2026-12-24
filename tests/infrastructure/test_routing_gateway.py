@@ -317,7 +317,7 @@ def test_routing_gateway_resolve_realtime(monkeypatch, audio_gateway: RoutingGat
     )
     target = audio_gateway.resolve_realtime("openai@gpt-live-transcribe")
     assert target.upstream_model == "gpt-live-transcribe"
-    assert target.ws_url == "wss://api.openai.com/v1/realtime?model=gpt-live-transcribe"
+    assert target.ws_url == "wss://api.openai.com/v1/realtime?intent=transcription"
     assert target.api_key == "sk-from-env"
 
 

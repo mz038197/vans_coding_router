@@ -116,7 +116,7 @@ class OpenAICompatibleGateway:
         return RealtimeUpstreamTarget(
             provider_name=self.provider.name,
             upstream_model=upstream_model,
-            ws_url=http_base_to_realtime_ws_url(self.provider.base_url, upstream_model),
+            ws_url=http_base_to_realtime_ws_url(self.provider.base_url),
             api_key=pool.key_at(index),
         )
 
