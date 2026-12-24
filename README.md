@@ -257,7 +257,7 @@ When the router refuses an event, it sends an `error` event with `code`, `messag
 | `voice_conversation_setting_refused` | A field, a value or an event is not allowed |
 | `voice_conversation_message_unreadable` | The message is binary or is not a JSON object |
 
-**The end**: the router ends a forgotten conversation by itself. A person has one conversation at a time, over all sittings and keys. You can start a new one at once, but it does not know the earlier one. The earlier one ends when OpenAI takes the new one. A new one that is refused, or that is over before OpenAI takes it, changes nothing. In all the cases below, the router sends an `error` event with `code` and `message`, and then closes the socket. The close reason is the same `code`.
+**The end**: the router ends a forgotten conversation by itself. A person has one conversation at a time, over all sittings and keys. You can start a new one at once, but it does not know the earlier one. The earlier one ends when OpenAI takes the new one. A new one that is refused changes nothing. The same is true when the router already sees that the new one is over at the time that OpenAI takes it. In all the cases below, the router sends an `error` event with `code` and `message`, and then closes the socket. The close reason is the same `code`.
 
 **The end for a program that reads slowly**: at the end, the router drops the sound that it could not send within 1 second. So the last words of the model can be cut off. The text events still come, and then the reason. Sound that is already on its way comes before them. The router waits up to 2 minutes for your program to read all of it. After that, it drops the connection without a reason. Captions have the same 2 minutes.
 
@@ -413,8 +413,8 @@ When the router refuses an event, it sends an `error` event with `code`, `messag
 **Limits**:
 
 - You cannot choose the voice. It follows the voice of the speaker.
-- When you speak the target language, there can be no translated sound. After 3 minutes without translated text, the translation ends.
-- The router does not convert Chinese text. A translation into Chinese can be in simplified or in traditional characters, as OpenAI sends it.
+- When you speak the target language, there can be no translation. In a test on 2026-12-25, English into English gave no text, and only silence. After 3 minutes without translated text, the translation ends.
+- The router does not convert Chinese text. A translation into Chinese (`zh`) can be in simplified or in traditional characters, as OpenAI sends it. In a test on 2026-12-25 it was simplified. OpenAI refuses `zh-TW` and `zh-Hant`.
 - One translation has one target language. Two people who speak two languages cannot use one translation for both directions.
 
 **The end**: a translation ends by itself at the first of these limits. You can connect again at once.
@@ -423,7 +423,7 @@ When the router refuses an event, it sends an `error` event with `code`, `messag
 - 15 minutes of sound that you sent, with silence. A program that sends a recording faster than a person speaks gets there sooner.
 - 3 minutes without new translated text. Sound that you send does not count as use.
 
-A person has one translation at a time, over all sittings and keys. The earlier one ends when OpenAI takes the new one. A new one that is refused, or that is over before OpenAI takes it, changes nothing. A translation and a Voice Conversation do not end each other.
+A person has one translation at a time, over all sittings and keys. The earlier one ends when OpenAI takes the new one. A new one that is refused changes nothing. The same is true when the router already sees that the new one is over at the time that OpenAI takes it. A translation and a Voice Conversation do not end each other.
 
 To end a translation and get its last part, send `session.close` and read until `session.closed`. The router then closes the socket with the code 1000. A program that closes the socket itself does not get the last part.
 
@@ -453,7 +453,7 @@ In all the cases below, the router sends an `error` event with `code` and `messa
 
 The router checks the key and the shelf every 15 seconds. A program that reads slowly at the end follows the rules of a Voice Conversation: the router can drop sound, and waits up to 2 minutes for the program to read the rest.
 
-**Usage**: there is no monthly limit. The router estimates the cost from the length of the sound that it sends to OpenAI, with silence, and the [price for one minute](#configuration). The usage table of a class in the Portal has a column 即時口譯 with the minutes and the estimated cost in US dollars. `GET /v1/realtime/usage` does not include translations. The bill of OpenAI is the final one.
+**Usage**: there is no monthly limit. The router estimates the cost from the length of the sound that it sends to OpenAI, with silence, and the [price for one minute](#configuration). The usage table of a class in the Portal has a column 即時口譯 with the minutes and the estimated cost in US dollars. `GET /v1/realtime/usage` does not include translations. The text of the original words costs extra (about US$0.017 for one minute of sound in a test on 2026-12-25), and the estimate does not include it. The bill of OpenAI is the final one.
 
 The router stores no sound. It stores the translated text as a Prompt Log when the sitting has Prompt Logs on, and always for a Personal API Key. The original words are in it only when you turned them on.
 
