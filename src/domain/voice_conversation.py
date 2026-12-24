@@ -19,7 +19,7 @@ CAPTION_MODEL_ID = f"{_PROVIDER}@{CAPTION_MODEL}"
 
 
 def is_openai_model(model_id: str) -> bool:
-    """VC-515 adds OpenRouter. Until then only OpenAI can hold a Voice Conversation."""
+    """Only OpenAI gives captions (ADR 0119), and until VC-515 only OpenAI can hold a Voice Conversation."""
     return model_id.startswith(f"{_PROVIDER}@")
 
 

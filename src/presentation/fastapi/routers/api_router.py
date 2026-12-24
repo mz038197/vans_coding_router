@@ -25,6 +25,7 @@ from src.domain.errors import (
     InvalidModelIdError,
     ModelNotAllowedError,
     RealtimeTranscriptionDisabledError,
+    RealtimeTranscriptionNotSupportedError,
     ServiceUnavailableError,
     SpeechTranscriptionNotSupportedError,
     UpstreamBusyError,
@@ -159,6 +160,7 @@ async def _default_realtime_connect(url: str, headers: dict[str, str]):
 _REALTIME_CLOSES: tuple[tuple[type[AppError], int, str], ...] = (
     (InvalidModelIdError, 1008, "invalid_model_id"),
     (RealtimeTranscriptionDisabledError, 1008, "realtime_transcription_disabled"),
+    (RealtimeTranscriptionNotSupportedError, 1008, "realtime_transcription_not_supported"),
     (ModelNotAllowedError, 1008, "model_not_allowed"),
     (SpeechTranscriptionNotSupportedError, 1008, "speech_transcription_not_supported"),
     (UpstreamBusyError, 1013, "upstream_busy"),

@@ -59,6 +59,7 @@ from src.domain.model_shelf import (
 )
 from src.domain.classroom_model_choice import AUTOMATIC_MODELS, choice_accepts_model, student_list_ids
 from src.domain.vcr_auto import SELECTOR_USAGE_ENDPOINT, VCR_AUTO_MODEL_ID
+from src.domain.voice_conversation import is_openai_model
 from src.domain.entities.auth import AuthContext
 from src.domain.entities.chat import ChatCompletionRequest, ChatMessage
 from src.domain.session_model_allowlist import allowlist_from_document, is_model_allowed
@@ -69,6 +70,7 @@ from src.domain.errors import (
     LiveDisabledError,
     ModelNotAllowedError,
     RealtimeTranscriptionDisabledError,
+    RealtimeTranscriptionNotSupportedError,
     SpeechTranscriptionDisabledError,
     SpeechTranscriptionNotSupportedError,
     StatefulResponsesNotSupportedError,
@@ -1250,6 +1252,9 @@ class ApiUseCase:
         model_ids = self._shelf_model_ids(auth_context, REALTIME_TRANSCRIPTION_SHELF_KEY)
         if not model_ids:
             raise RealtimeTranscriptionDisabledError()
+        model_ids = [candidate for candidate in model_ids if is_openai_model(candidate)]
+        if not model_ids:
+            raise RealtimeTranscriptionNotSupportedError()
         lease = getattr(self.gateway, "lease_realtime", None)
         if not callable(lease):
             raise SpeechTranscriptionNotSupportedError("此 gateway 不支援 realtime transcription")
@@ -1268,6 +1273,8 @@ class ApiUseCase:
         auth_context: AuthContext | None = None,
     ) -> RealtimeUpstreamTarget:
         self._assert_realtime_transcription_allowed(auth_context, model_id)
+        if not is_openai_model(model_id):
+            raise RealtimeTranscriptionNotSupportedError()
         resolve = getattr(self.gateway, "resolve_realtime", None)
         if not callable(resolve):
             raise SpeechTranscriptionNotSupportedError(

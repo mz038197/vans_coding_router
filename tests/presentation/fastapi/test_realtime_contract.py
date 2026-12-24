@@ -131,7 +131,7 @@ def test_realtime_tells_that_vs_code_did_not_fill_in_the_key(fake_repo, fake_gat
 def test_realtime_tells_why_a_model_id_is_refused(fake_repo, fake_logger):
     routing = RoutingGateway({"openai": FakeGateway("openai")})
     client, upstream = _client_with_upstream(fake_repo, routing, fake_logger)
-    with client.websocket_connect("/v1/realtime?model=nobody@x", headers=VALID_KEY) as ws:
+    with client.websocket_connect("/v1/realtime?model=openai@", headers=VALID_KEY) as ws:
         error, closed = _read_failure(ws)
     assert (closed.code, closed.reason) == (1008, "invalid_model_id")
     assert error["code"] == "invalid_model_id"
@@ -296,22 +296,22 @@ def test_realtime_proxies_text_and_rewrites_model(fake_repo, fake_gateway, fake_
 
 
 def test_realtime_proxies_a_provider_without_a_capability_flag(fake_repo, fake_logger):
-    openrouter = FakeGateway("openrouter")
-    openrouter.provider = ProviderSettings(
-        name="openrouter",
-        base_url="https://openrouter.ai/api/v1",
-        api_key="sk-or",
+    openai = FakeGateway("openai")
+    openai.provider = ProviderSettings(
+        name="openai",
+        base_url="https://api.openai.com/v1",
+        api_key="sk-openai",
     )
-    routing = RoutingGateway({"ollama_cloud": FakeGateway("ollama_cloud"), "openrouter": openrouter})
+    routing = RoutingGateway({"ollama_cloud": FakeGateway("ollama_cloud"), "openai": openai})
     client, upstream = _client_with_upstream(fake_repo, routing, FakeRequestLogger())
     with client.websocket_connect(
-        "/v1/realtime?model=openrouter@gpt-live-transcribe",
+        "/v1/realtime?model=openai@gpt-live-transcribe",
         headers={"Authorization": "Bearer valid-key"},
     ) as ws:
         ws.send_text('{"type":"input_audio_buffer.append"}')
         _wait_for(lambda: bool(upstream.url))
         assert upstream.url.endswith("/v1/realtime?intent=transcription")
-        assert upstream.headers["Authorization"] == "Bearer sk-or"
+        assert upstream.headers["Authorization"] == "Bearer sk-openai"
 
 
 def test_realtime_captions_need_a_model_on_their_shelf(tmp_path):
