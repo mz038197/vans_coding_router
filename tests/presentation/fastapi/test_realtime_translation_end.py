@@ -76,16 +76,29 @@ def _goes_on(ws, upstream) -> bool:
     return ws.receive_json() == SOUND
 
 
+def _sound(size: int, value: bytes = b"\x01") -> dict:
+    return {"type": "session.input_audio_buffer.append", "audio": base64.b64encode(value * size).decode()}
+
+
+def _send(ws, upstream, *events: dict) -> None:
+    """Send the events, and wait until OpenAI has them."""
+    before = len(upstream.sent)
+    for event in events:
+        ws.send_json(event)
+    wait_for(lambda: len(upstream.sent) == before + len(events), timeout=10)
+
+
 # 3 minutes without new translated text.
 
 
 def test_a_forgotten_translation_ends_after_3_minutes(world):
     with world.open_translation() as ws:
         upstream = _started(world)
+        _send(ws, upstream, _sound(ONE_SECOND))
         world.clock.advance(179)
         assert _goes_on(ws, upstream)
         world.clock.advance(1)
-        _assert_ended(world, ws, "realtime_translation_idle")
+        _assert_ended(world, ws, "realtime_translation_idle", sound_seconds=1)
         assert upstream.events()[-1] == CLOSE
         assert upstream.closed
         wait_for(lambda: world.clock.waits() == [])
@@ -137,6 +150,7 @@ def test_nothing_else_starts_the_3_minutes_again(world, side, event):
 def test_a_translation_ends_after_15_minutes_also_while_it_is_in_use(world):
     with world.open_translation() as ws:
         upstream = _started(world)
+        _send(ws, upstream, _sound(ONE_SECOND))
         for _ in range(8):
             world.clock.advance(100)
             upstream.emit(TEXT)
@@ -146,7 +160,7 @@ def test_a_translation_ends_after_15_minutes_also_while_it_is_in_use(world):
         world.clock.advance(99)
         assert _goes_on(ws, upstream)
         world.clock.advance(1)
-        _assert_ended(world, ws, "realtime_translation_time_limit")
+        _assert_ended(world, ws, "realtime_translation_time_limit", sound_seconds=1)
         # A new one can start at once.
         with world.open_translation() as again:
             wait_for(lambda: len(world.openai.sockets) == 2)
@@ -154,18 +168,6 @@ def test_a_translation_ends_after_15_minutes_also_while_it_is_in_use(world):
 
 
 # 15 minutes of sound.
-
-
-def _sound(size: int, value: bytes = b"\x01") -> dict:
-    return {"type": "session.input_audio_buffer.append", "audio": base64.b64encode(value * size).decode()}
-
-
-def _send(ws, upstream, *events: dict) -> None:
-    """Send the events, and wait until OpenAI has them."""
-    before = len(upstream.sent)
-    for event in events:
-        ws.send_json(event)
-    wait_for(lambda: len(upstream.sent) == before + len(events), timeout=10)
 
 
 def _sound_at_openai(upstream) -> int:
@@ -265,13 +267,15 @@ def _end_the_sitting(world) -> None:
 def test_the_router_checks_again_every_15_seconds(world, change, code):
     with world.open_translation() as ws:
         upstream = _started(world)
+        _send(ws, upstream, _sound(ONE_SECOND))
         world.clock.advance(15)
-        wait_for_timer(world, 15)
+        # The write of the row and the check.
+        wait_for(lambda: world.clock.waits().count(15) == 2)
         change(world)
         world.clock.advance(14)
         assert _goes_on(ws, upstream)
         world.clock.advance(1)
-        _assert_ended(world, ws, code)
+        _assert_ended(world, ws, code, sound_seconds=1)
 
 
 def test_vcr_auto_is_checked_with_the_model_that_translates(world):
@@ -341,9 +345,10 @@ def test_a_new_translation_ends_the_old_one_of_the_same_person(world):
     personal = world.personal_key(translation=(TRANSLATE,))
     with world.open_translation() as student, world.open_translation(key=world.redeem(world.teacher["id"])) as old:
         wait_for(lambda: len(world.openai.sockets) == 2)
+        _send(old, world.upstream(1), _sound(ONE_SECOND))
         with world.open_translation(key=personal) as new:
             wait_for(lambda: len(world.openai.sockets) == 3)
-            _assert_ended(world, old, "realtime_translation_replaced", slots_in_use=2)
+            _assert_ended(world, old, "realtime_translation_replaced", sound_seconds=1, slots_in_use=2)
             assert _goes_on(new, world.upstream(2))
             assert _goes_on(student, world.upstream(0))
 
@@ -382,7 +387,7 @@ def test_a_refused_translation_does_not_end_the_old_one(small_world, refusal):
             read_failure(new)
         assert _goes_on(old, upstream)
         wait_for(lambda: world.slots_in_use() == 1)
-        assert [row["ended_at"] for row in world.rows(TABLE)] == [None]
+        wait_for(lambda: [row["ended_at"] for row in world.rows(TABLE)] == [None])
 
 
 def test_of_two_starts_at_the_same_moment_the_later_one_stays(small_world):
@@ -411,4 +416,5 @@ def test_a_translation_and_a_voice_conversation_do_not_end_each_other(world, tra
             wait_for(lambda: len(world.openai.sockets) == 2)
             assert _goes_on(second, world.upstream(1))
             assert _goes_on(first, world.upstream(0))
-            assert len(world.rows(TABLE)) == len(world.rows()) == 1
+            wait_for(lambda: len(world.rows(TABLE)) == len(world.rows()) == 1)
+            assert [row["ended_at"] for row in world.rows(TABLE) + world.rows()] == [None, None]

@@ -11,7 +11,7 @@ from fastapi import WebSocket
 
 from src.application.realtime_translation_record import RealtimeTranslationRecord
 from src.application.relayed_session_lease import lease_openai_model
-from src.application.relayed_session_watch import RelayedSessionWatch, refusal_now
+from src.application.relayed_session_watch import watch_running_session
 from src.application.running_relayed_sessions import (
     ConnectedSession,
     Lease,
@@ -79,19 +79,14 @@ class RealtimeTranslationUseCase:
                 sleep=self._sleep,
             )
             words = RealtimeTranslationWords()
-            watch = RelayedSessionWatch(
+            watch = watch_running_session(
                 "Realtime Translation",
                 END_REASONS,
-                check=lambda: asyncio.to_thread(
-                    refusal_now,
-                    self._api.api_key_repo,
-                    api_key,
-                    auth,
-                    producing_model,
-                    self._api.realtime_translation_shelf_model_ids,
-                    END_REASONS,
-                ),
-                replaced=running.replaced,
+                running,
+                self._api.api_key_repo,
+                api_key,
+                auth,
+                self._api.realtime_translation_shelf_model_ids,
                 sleep=self._sleep,
             )
 

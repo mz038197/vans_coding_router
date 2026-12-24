@@ -7,6 +7,7 @@ import logging
 from collections.abc import Awaitable, Callable, Collection
 from typing import Any
 
+from src.application.running_relayed_sessions import RunningRelayedSession
 from src.domain.entities.auth import AuthContext
 from src.domain.ports.router_repository import RouterRepositoryPort
 from src.domain.relayed_session_end import (
@@ -22,7 +23,7 @@ from src.infrastructure.gateways.realtime_proxy import stop_tasks
 logger = logging.getLogger(__name__)
 
 
-def refusal_now(
+def _refusal_now(
     repo: RouterRepositoryPort,
     api_key: str,
     auth: AuthContext,
@@ -149,3 +150,28 @@ class RelayedSessionWatch:
         finally:
             if check is not None:
                 await stop_tasks(check)
+
+
+def watch_running_session(
+    name: str,
+    reasons: EndReasons,
+    running: RunningRelayedSession,
+    repo: RouterRepositoryPort,
+    api_key: str,
+    auth: AuthContext,
+    shelf_model_ids: Callable[[AuthContext], Collection[str]],
+    *,
+    sleep: Callable[[float], Awaitable[Any]],
+    busy: Callable[[], bool] = lambda: False,
+) -> RelayedSessionWatch:
+    """The watch with the check of the key, the sitting and the model that answers."""
+    return RelayedSessionWatch(
+        name,
+        reasons,
+        check=lambda: asyncio.to_thread(
+            _refusal_now, repo, api_key, auth, running.lease.model_id, shelf_model_ids, reasons
+        ),
+        replaced=running.replaced,
+        sleep=sleep,
+        busy=busy,
+    )

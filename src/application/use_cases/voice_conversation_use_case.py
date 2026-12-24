@@ -10,7 +10,7 @@ from typing import Any, Awaitable, Callable
 from fastapi import WebSocket
 
 from src.application.relayed_session_lease import lease_openai_model
-from src.application.relayed_session_watch import RelayedSessionWatch, refusal_now
+from src.application.relayed_session_watch import watch_running_session
 from src.application.running_relayed_sessions import (
     ConnectedSession,
     Lease,
@@ -115,22 +115,17 @@ class VoiceConversationUseCase:
 
             words = VoiceConversationWords()
             usage = record.usage
-            watch = RelayedSessionWatch(
+            watch = watch_running_session(
                 "Voice Conversation",
                 END_REASONS,
+                running,
+                self._api.api_key_repo,
+                api_key,
+                auth,
+                self._api.realtime_shelf_model_ids,
+                sleep=self._sleep,
                 # The end of an answer is an activity too, so the 3 minutes start there.
                 busy=lambda: bool(usage.open_responses),
-                check=lambda: asyncio.to_thread(
-                    refusal_now,
-                    self._api.api_key_repo,
-                    api_key,
-                    auth,
-                    producing_model,
-                    self._api.realtime_shelf_model_ids,
-                    END_REASONS,
-                ),
-                replaced=running.replaced,
-                sleep=self._sleep,
             )
             events = VoiceConversationEvents(
                 {model_id, target.upstream_model, f"{target.provider_name}@{target.upstream_model}"},

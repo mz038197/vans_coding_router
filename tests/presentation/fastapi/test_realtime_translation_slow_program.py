@@ -77,6 +77,7 @@ def test_a_program_that_is_too_far_behind_loses_its_translation(world, monkeypat
         wait_for(lambda: upstream.closed and world.slots_in_use() == 0)
         assert upstream.events()[-1] == CLOSE
         assert world.program.hangs
+        assert world.ended_rows(table="realtime_translations")[0]["end_reason"] == TOO_SLOW
         _assert_gets_the_text_and_the_reason(world, ws, TOO_SLOW)
 
 
