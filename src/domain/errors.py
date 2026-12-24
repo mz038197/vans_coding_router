@@ -384,6 +384,17 @@ class SpeechTranscriptionDisabledError(AppError):
         )
 
 
+class RealtimeTranscriptionDisabledError(AppError):
+    """No model is on the shelf of Realtime Transcription."""
+
+    def __init__(self, message: str = "沒有放即時字幕的模型，所以不能使用。課堂的模型由老師選擇。"):
+        super().__init__(
+            message=message,
+            status_code=403,
+            code="realtime_transcription_disabled",
+        )
+
+
 class AudioParameterRefusedError(AppError):
     """The provider cannot take `param` of a Speech or File Transcription request (ADR 0117)."""
 

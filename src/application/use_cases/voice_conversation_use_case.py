@@ -75,7 +75,7 @@ class VoiceConversationUseCase:
         return (
             not captions
             and names_a_conversation_model(model_id)
-            and model_id not in self._api.transcription_shelf_model_ids(auth)
+            and model_id not in self._api.realtime_transcription_shelf_model_ids(auth)
         )
 
     async def run(

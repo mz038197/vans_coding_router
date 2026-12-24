@@ -1,4 +1,4 @@
-"""GET /v1/realtime/models lists the realtime shelf by the same rules as the speech model list."""
+"""The model lists of /v1/realtime: each lists its own shelf by the same rules as the speech model list."""
 
 from __future__ import annotations
 
@@ -21,10 +21,14 @@ TEXT = "openrouter@text"
 SPEECH = "openai@gpt-4o-mini-tts"
 REALTIME_MINI = "openai@gpt-realtime-2.1-mini"
 REALTIME = "openai@gpt-realtime-2.1"
+CAPTIONS = "openai@gpt-live-transcribe"
+CAPTIONS_TWO = "openrouter@openai/whisper-2"
+RECORDINGS = "openai@gpt-transcribe"
 PATH = "/v1/realtime/models"
+CAPTIONS_PATH = "/v1/realtime/transcription/models"
 
 
-def _document(*realtime_ids: str) -> list[dict]:
+def _document(*realtime_ids: str, captions: tuple[str, ...] = ()) -> list[dict]:
     return [
         {
             "name": "VCRouter",
@@ -32,7 +36,9 @@ def _document(*realtime_ids: str) -> list[dict]:
             "models": [
                 {"id": TEXT, "name": "Text"},
                 {"id": SPEECH, "name": "TTS", "speechShelf": True},
+                {"id": RECORDINGS, "name": "Recordings", "speechTranscriptionShelf": True},
                 *({"id": model_id, "name": model_id, "realtimeShelf": True} for model_id in realtime_ids),
+                *({"id": model_id, "name": model_id, "realtimeTranscriptionShelf": True} for model_id in captions),
             ],
         }
     ]
@@ -134,3 +140,37 @@ def test_the_ordered_shelf_is_available_to_a_call(world):
     key = world.classroom_key("automatic", _document(REALTIME_MINI, REALTIME))
     assert world.api.realtime_shelf_model_ids(world.auth.verify_context(key)) == [REALTIME_MINI, REALTIME]
     assert world.api.realtime_shelf_model_ids(None) == []
+
+
+@pytest.mark.parametrize(
+    ("choice", "checked", "listed"),
+    [
+        ("picked", (CAPTIONS, CAPTIONS_TWO), [CAPTIONS, CAPTIONS_TWO]),
+        ("picked", (), []),
+        ("automatic", (CAPTIONS,), ["vcr-auto"]),
+        ("automatic", (), ["vcr-auto"]),
+        (None, (CAPTIONS,), ["vcr-auto"]),
+    ],
+)
+def test_a_classroom_list_of_captions_models_follows_the_choice(world, choice, checked, listed):
+    key = world.classroom_key(choice, _document(REALTIME, captions=checked))
+    assert world.listed(CAPTIONS_PATH, key) == listed
+
+
+@pytest.mark.parametrize(("checked", "listed"), [((CAPTIONS,), ["vcr-auto", CAPTIONS]), ((), [])])
+def test_a_personal_key_lists_the_captions_models_of_its_holder(world, checked, listed):
+    assert world.listed(CAPTIONS_PATH, world.personal_key(_document(REALTIME, captions=checked))) == listed
+
+
+def test_an_invalid_key_gets_no_list_of_captions_models(world):
+    assert world.get(CAPTIONS_PATH, "not-a-key").status_code == 401
+
+
+def test_captions_models_are_only_on_their_own_list(world):
+    key = world.classroom_key("picked", _document(REALTIME, captions=(CAPTIONS,)))
+    assert world.listed("/v1/models", key) == [TEXT]
+    assert world.listed(PATH, key) == [REALTIME]
+    assert world.listed("/v1/audio/transcriptions/models", key) == [RECORDINGS]
+    vscode = world.get("/extension/chat-language-models", key)
+    assert [model["id"] for model in vscode.json()[0]["models"]] == [TEXT]
+    assert "realtimeTranscriptionShelf" not in vscode.text

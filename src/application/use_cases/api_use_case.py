@@ -51,6 +51,7 @@ from src.domain.model_shelf import (
     IMAGE_SHELF_KEY,
     LIVE_SHELF_KEY,
     REALTIME_SHELF_KEY,
+    REALTIME_TRANSCRIPTION_SHELF_KEY,
     SPEECH_SHELF_KEY,
     SPEECH_TRANSCRIPTION_SHELF_KEY,
     student_side_document,
@@ -67,6 +68,7 @@ from src.domain.errors import (
     ImageGenerationDisabledError,
     LiveDisabledError,
     ModelNotAllowedError,
+    RealtimeTranscriptionDisabledError,
     SpeechTranscriptionDisabledError,
     SpeechTranscriptionNotSupportedError,
     StatefulResponsesNotSupportedError,
@@ -456,8 +458,14 @@ class ApiUseCase:
     def realtime_shelf_model_ids(self, auth_context: AuthContext | None) -> list[str]:
         return self._shelf_model_ids(auth_context, REALTIME_SHELF_KEY)
 
-    def transcription_shelf_model_ids(self, auth_context: AuthContext | None) -> list[str]:
-        return self._shelf_model_ids(auth_context, SPEECH_TRANSCRIPTION_SHELF_KEY)
+    async def realtime_transcription_models(
+        self,
+        auth_context: AuthContext | None = None,
+    ) -> dict[str, Any]:
+        return self._shelf_student_list(auth_context, REALTIME_TRANSCRIPTION_SHELF_KEY)
+
+    def realtime_transcription_shelf_model_ids(self, auth_context: AuthContext | None) -> list[str]:
+        return self._shelf_model_ids(auth_context, REALTIME_TRANSCRIPTION_SHELF_KEY)
 
     async def decision_models(
         self,
@@ -731,6 +739,18 @@ class ApiUseCase:
             SPEECH_TRANSCRIPTION_SHELF_KEY,
             model_id,
             SpeechTranscriptionDisabledError,
+        )
+
+    def _assert_realtime_transcription_allowed(
+        self,
+        auth_context: AuthContext | None,
+        model_id: Any,
+    ) -> None:
+        self._assert_shelf_allowed(
+            auth_context,
+            REALTIME_TRANSCRIPTION_SHELF_KEY,
+            model_id,
+            RealtimeTranscriptionDisabledError,
         )
 
     def _assert_shelf_allowed(
@@ -1224,12 +1244,12 @@ class ApiUseCase:
         model_id: str,
         auth_context: AuthContext | None = None,
     ) -> tuple[RealtimeUpstreamTarget, Callable[[], Awaitable[None]] | None, str]:
-        self._assert_speech_transcription_allowed(auth_context, model_id)
+        self._assert_realtime_transcription_allowed(auth_context, model_id)
         if not self._use_vcr_auto_walk(model_id, auth_context):
             return self.validate_realtime_request(model_id, auth_context), None, model_id
-        model_ids = self._shelf_model_ids(auth_context, SPEECH_TRANSCRIPTION_SHELF_KEY)
+        model_ids = self._shelf_model_ids(auth_context, REALTIME_TRANSCRIPTION_SHELF_KEY)
         if not model_ids:
-            raise SpeechTranscriptionDisabledError()
+            raise RealtimeTranscriptionDisabledError()
         lease = getattr(self.gateway, "lease_realtime", None)
         if not callable(lease):
             raise SpeechTranscriptionNotSupportedError("此 gateway 不支援 realtime transcription")
@@ -1247,7 +1267,7 @@ class ApiUseCase:
         model_id: str,
         auth_context: AuthContext | None = None,
     ) -> RealtimeUpstreamTarget:
-        self._assert_speech_transcription_allowed(auth_context, model_id)
+        self._assert_realtime_transcription_allowed(auth_context, model_id)
         resolve = getattr(self.gateway, "resolve_realtime", None)
         if not callable(resolve):
             raise SpeechTranscriptionNotSupportedError(

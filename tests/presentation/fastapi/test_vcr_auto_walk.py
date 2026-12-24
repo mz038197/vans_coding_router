@@ -728,11 +728,17 @@ async def test_stream_that_already_produced_output_does_not_switch_model(tmp_pat
 
 
 @pytest.mark.asyncio
-async def test_realtime_vcr_auto_uses_the_transcription_shelf_in_order(tmp_path):
+async def test_realtime_vcr_auto_uses_the_realtime_transcription_shelf_in_order(tmp_path):
     harness = _Harness(tmp_path, cap=1, timeout=30)
     first = "ollama_cloud@whisper-1"
     second = "openrouter@openai/whisper-2"
-    harness.set_models([_model(FIRST), _model(first, speechTranscriptionShelf=True), _model(second, speechTranscriptionShelf=True)])
+    harness.set_models(
+        [
+            _model(FIRST),
+            _model(first, realtimeTranscriptionShelf=True),
+            _model(second, realtimeTranscriptionShelf=True),
+        ]
+    )
     held = await harness.ollama._pool.acquire()
     try:
         target, release, model_id = await harness.api.open_realtime(VCR_AUTO_MODEL_ID, harness.auth())
