@@ -7,9 +7,12 @@ import pytest
 from voice_conversation_fakes import CAPTIONS, REALTIME, REALTIME_MINI, VoiceWorld, read_failure
 
 CAPTIONS_URL = "wss://api.openai.com/v1/realtime?intent=transcription"
+CAPTIONS_TWO = "openai@gpt-realtime-whisper"
+OPENROUTER = "openrouter@openai/gpt-transcribe"
 RECORDINGS = "openai@gpt-transcribe"
 NO_MODEL = "沒有放即時字幕的模型，所以不能使用。課堂的模型由老師選擇。"
 ADD_INTENT = "如果要字幕，請在網址加 intent=transcription"
+ONLY_OPENAI = "即時字幕目前只能用 OpenAI 的模型（openai@ 開頭）。課堂的模型由老師選擇。"
 
 
 @pytest.fixture
@@ -27,11 +30,12 @@ def _refused(world, model: str, code: str, *, key: str | None = None, intent: st
     return error["message"]
 
 
-def _gives_captions(world, model: str, *, key: str | None = None) -> None:
+def _gives_captions(world, model: str, *, key: str | None = None, uses: str = "gpt-live-transcribe") -> None:
     with world.open(model, intent="transcription", key=key):
         upstream = world.upstream()
         assert upstream.url == CAPTIONS_URL
-        assert upstream.events()[0]["session"]["audio"]["input"]["transcription"]["model"] == "gpt-live-transcribe"
+        assert upstream.events()[0]["session"]["audio"]["input"]["transcription"]["model"] == uses
+    assert world.openai.connects == 1
 
 
 @pytest.mark.parametrize(("model", "choice"), [(CAPTIONS, "picked"), ("vcr-auto", "automatic")])
@@ -66,6 +70,47 @@ def test_a_personal_key_uses_the_captions_shelf_of_its_holder(world, model):
 def test_a_personal_key_with_an_empty_captions_shelf_is_refused(world, model):
     key = world.personal_key(recordings=(CAPTIONS,))
     assert _refused(world, model, "realtime_transcription_disabled", key=key) == NO_MODEL
+
+
+def test_vcr_auto_skips_a_model_that_cannot_give_captions(world):
+    world.check(captions=(OPENROUTER, CAPTIONS), choice="automatic")
+    _gives_captions(world, "vcr-auto")
+
+
+@pytest.mark.parametrize(
+    ("captions", "uses"),
+    [((CAPTIONS, CAPTIONS_TWO), "gpt-live-transcribe"), ((CAPTIONS_TWO, CAPTIONS), "gpt-realtime-whisper")],
+)
+def test_vcr_auto_gives_captions_in_the_order_of_the_teacher(world, captions, uses):
+    world.check(captions=captions, choice="automatic")
+    _gives_captions(world, "vcr-auto", uses=uses)
+
+
+@pytest.mark.parametrize(("model", "choice"), [(OPENROUTER, "picked"), ("vcr-auto", "automatic")])
+def test_captions_with_only_a_model_of_another_provider_are_refused(world, model, choice):
+    world.check(captions=(OPENROUTER,), choice=choice)
+    assert _refused(world, model, "realtime_transcription_not_supported") == ONLY_OPENAI
+
+
+def test_a_named_model_of_another_provider_is_refused_next_to_one_that_gives_captions(world):
+    world.check(captions=(OPENROUTER, CAPTIONS), choice="picked")
+    assert _refused(world, OPENROUTER, "realtime_transcription_not_supported") == ONLY_OPENAI
+    _gives_captions(world, CAPTIONS)
+
+
+def test_a_model_of_another_provider_that_is_not_on_the_shelf_is_not_allowed(world):
+    world.check(captions=(CAPTIONS,), choice="picked")
+    _refused(world, OPENROUTER, "model_not_allowed")
+
+
+@pytest.mark.parametrize("model", [OPENROUTER, "vcr-auto"])
+def test_a_personal_key_with_only_a_model_of_another_provider_is_refused(world, model):
+    key = world.personal_key(captions=(OPENROUTER,))
+    assert _refused(world, model, "realtime_transcription_not_supported", key=key) == ONLY_OPENAI
+
+
+def test_vcr_auto_of_a_personal_key_skips_a_model_that_cannot_give_captions(world):
+    _gives_captions(world, "vcr-auto", key=world.personal_key(captions=(OPENROUTER, CAPTIONS)))
 
 
 # Without `intent=transcription` the address means a Voice Conversation, whatever the model is.

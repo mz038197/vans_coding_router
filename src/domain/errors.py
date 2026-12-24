@@ -395,6 +395,17 @@ class RealtimeTranscriptionDisabledError(AppError):
         )
 
 
+class RealtimeTranscriptionNotSupportedError(AppError):
+    """The shelf of Realtime Transcription has the model, but its provider gives no captions here."""
+
+    def __init__(self, message: str = "即時字幕目前只能用 OpenAI 的模型（openai@ 開頭）。課堂的模型由老師選擇。"):
+        super().__init__(
+            message=message,
+            status_code=400,
+            code="realtime_transcription_not_supported",
+        )
+
+
 class AudioParameterRefusedError(AppError):
     """The provider cannot take `param` of a Speech or File Transcription request (ADR 0117)."""
 
