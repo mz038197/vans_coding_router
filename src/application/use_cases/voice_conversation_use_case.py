@@ -26,10 +26,11 @@ from src.domain.errors import (
     VoiceConversationUserRequiredError,
 )
 from src.domain.live_call import month_name, month_range
+from src.domain.relayed_session_end import end_reason
 from src.domain.vcr_auto import VCR_AUTO_MODEL_ID
 from src.domain.voice_conversation import CAPTION_MODEL_ID
 from src.domain.voice_conversation_end import END_REASONS
-from src.domain.voice_conversation_usage import TokenPrices, end_reason
+from src.domain.voice_conversation_usage import TokenPrices
 from src.domain.voice_conversation_words import VoiceConversationWords
 from src.infrastructure.gateways.realtime_proxy import (
     UpstreamConnect,

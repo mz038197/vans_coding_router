@@ -1,12 +1,14 @@
 """When the router ends a session whose sound it relays, and how long each step of the end can take.
 
-A Voice Conversation (ADR 0118) is such a session. Each feature gives its own reasons for the end.
+A Voice Conversation (ADR 0118) and a Realtime Translation (ADR 0120) are such sessions. Each feature gives its own reasons for the end.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+
+from src.domain.errors import RelayedSessionError, ServiceUnavailableError, UpstreamServiceError
 
 IDLE_SECONDS = 3 * 60
 LONGEST_SECONDS = 15 * 60
@@ -23,6 +25,26 @@ CLOSE_WAIT_SECONDS = 5
 REASON_WAIT_SECONDS = 2 * 60
 # A program that keeps up takes its last events in this time. After it, the waiting sound is dropped.
 LAST_SOUND_SECONDS = 1
+
+# Why a session ended, for its row. An end that the router makes has the `code` of its RelayedSessionError.
+REASON_CLIENT_CLOSE = "client_close"
+REASON_UPSTREAM_ERROR = "upstream_error"
+REASON_UPSTREAM_UNAVAILABLE = "upstream_unavailable"
+REASON_ROUTER_ERROR = "router_error"
+REASON_ROUTER_RESTARTED = "router_restarted"
+
+
+def end_reason(failure: Exception | None) -> str:
+    """The reason for the row. It is always a code, never the text of OpenAI. None: a normal end."""
+    if failure is None:
+        return REASON_CLIENT_CLOSE
+    if isinstance(failure, RelayedSessionError):
+        return failure.code
+    if isinstance(failure, UpstreamServiceError):
+        return REASON_UPSTREAM_ERROR
+    if isinstance(failure, ServiceUnavailableError):
+        return REASON_UPSTREAM_UNAVAILABLE
+    return REASON_ROUTER_ERROR
 
 
 @dataclass(frozen=True)

@@ -8,35 +8,13 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
-from src.domain.errors import ServiceUnavailableError, UpstreamServiceError, VoiceConversationError
-
 # The router waits this long at the end for the usage of an answer that it cancels, and for the last captions.
 LAST_USAGE_WAIT_SECONDS = 5
-
-# Why a conversation ended. An end that the router makes has the `code` of its VoiceConversationError.
-REASON_CLIENT_CLOSE = "client_close"
-REASON_UPSTREAM_ERROR = "upstream_error"
-REASON_UPSTREAM_UNAVAILABLE = "upstream_unavailable"
-REASON_ROUTER_ERROR = "router_error"
-REASON_ROUTER_RESTARTED = "router_restarted"
 
 _PRICE_UNIT_TOKENS = 1_000_000
 
 _CAPTION_COMPLETED = "conversation.item.input_audio_transcription.completed"
 _CAPTION_FAILED = "conversation.item.input_audio_transcription.failed"
-
-
-def end_reason(failure: Exception | None) -> str:
-    """The reason for the row. It is always a code, never the text of OpenAI. None: the program left."""
-    if failure is None:
-        return REASON_CLIENT_CLOSE
-    if isinstance(failure, VoiceConversationError):
-        return failure.code
-    if isinstance(failure, UpstreamServiceError):
-        return REASON_UPSTREAM_ERROR
-    if isinstance(failure, ServiceUnavailableError):
-        return REASON_UPSTREAM_UNAVAILABLE
-    return REASON_ROUTER_ERROR
 
 
 @dataclass(frozen=True)
