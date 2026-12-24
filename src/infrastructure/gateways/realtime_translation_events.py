@@ -9,12 +9,12 @@ from typing import Any
 
 from websockets.exceptions import ConnectionClosed
 
+from src.domain.client_event_rules import ClientEventRefused
 from src.domain.errors import UpstreamTransportError
 from src.domain.realtime_translation import LAST_TRANSLATION_WAIT_SECONDS, opening_session_update
-from src.infrastructure.gateways.realtime_proxy import json_object
+from src.domain.realtime_translation_settings import CLOSE, check_translation_event
 from src.infrastructure.gateways.relayed_session import SendToOpenAI, ToProgram
 
-_CLOSE = "session.close"
 _CLOSED = "session.closed"
 _SOUND = "session.output_audio.delta"
 
@@ -34,11 +34,13 @@ class RealtimeTranslationEvents:
         return opening_session_update()
 
     async def from_program(self, text: str | None, send: SendToOpenAI) -> dict[str, Any] | None:
-        if text is None:
-            return None  # OpenAI has no binary events.
-        if json_object(text).get("type") == _CLOSE:
+        try:
+            checked = check_translation_event(text)
+        except ClientEventRefused as refused:
+            return refused.as_event()
+        if checked.kind == CLOSE:
             self._close_asked = True
-        await send(text)
+        await send(checked.text)
         return None
 
     def from_openai(self, event: dict[str, Any], text: str) -> ToProgram:
@@ -58,5 +60,5 @@ class RealtimeTranslationEvents:
             self._close_asked = True
             # A closed connection can still hold events that OpenAI sent before the close.
             with suppress(ConnectionClosed):
-                await send(json.dumps({"type": _CLOSE}))
+                await send(json.dumps({"type": CLOSE}))
         await self._closed.wait()
