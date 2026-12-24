@@ -232,7 +232,7 @@ test("step 5 shows one card per kind with its models, or 未開啟 when it has n
   const cards = plain(box.modelWizardExtrasView(draft));
   assert.deepEqual(cards.map((card) => [card.shelf, card.label]), [
     ["image", "生圖"], ["embeddings", "嵌入"], ["speech", "文字轉語音（TTS）"], ["speech_transcription", "語音轉文字（STT）"],
-    ["live", "即時對話（Live）"], ["realtime", "語音對話（Realtime）"],
+    ["realtime_transcription", "即時字幕"], ["live", "即時對話（Live）"], ["realtime", "語音對話（Realtime）"],
   ]);
   assert.deepEqual(cards.map((card) => card.models.map((m) => [m.id, m.name, m.provider])), [
     [["openrouter@google/imagen-5", "Imagen 5 顯示名", "openrouter"]],
@@ -241,8 +241,9 @@ test("step 5 shows one card per kind with its models, or 未開啟 when it has n
     [],
     [],
     [],
+    [],
   ]);
-  assert.deepEqual(cards.map((card) => card.status), ["已開啟 1 個", "未開啟", "已開啟 1 個", "未開啟", "未開啟", "未開啟"]);
+  assert.deepEqual(cards.map((card) => card.status), ["已開啟 1 個", "未開啟", "已開啟 1 個", "未開啟", "未開啟", "未開啟", "未開啟"]);
 });
 
 test("removing an extra-feature model takes it off only that shelf", () => {
@@ -273,7 +274,7 @@ test("the add list switches kinds, and each kind lists its own catalog", () => {
   assert.equal(image.title, "加入生圖模型");
   assert.deepEqual(image.kinds.map((k) => [k.shelf, k.label, k.active]), [
     ["image", "生圖", true], ["embeddings", "嵌入", false], ["speech", "文字轉語音（TTS）", false], ["speech_transcription", "語音轉文字（STT）", false],
-    ["live", "即時對話（Live）", false], ["realtime", "語音對話（Realtime）", false],
+    ["realtime_transcription", "即時字幕", false], ["live", "即時對話（Live）", false], ["realtime", "語音對話（Realtime）", false],
   ]);
   assert.deepEqual(image.rows.map((r) => r.id), EXTRA_CATALOGS.image.map((m) => m.id));
   const embeddings = picker(box, { shelf: "embeddings" });
@@ -432,7 +433,59 @@ test("step 4 HTML: 往前 only on backups; step 5 HTML: 未開啟 and a remove b
   assert.match(html, /data-selector-earlier="openrouter@microsoft\/microsoft-decision-1"/);
   assert.match(html, /優先/);
   const cards = box.modelWizardExtrasHtml(box.modelWizardExtrasView({ models: [{ id: "openai@gpt-image-2", name: "GPT Image 2", imageShelf: true }] }));
-  assert.equal((cards.match(/>未開啟</g) || []).length, 5);
+  assert.equal((cards.match(/>未開啟</g) || []).length, 6);
   assert.match(cards, /aria-label="移除 GPT Image 2"/);
   assert.match(cards, /＋ 加入語音轉文字（STT）模型/);
+});
+
+const CAPTIONS = "openai@gpt-live-transcribe";
+const CAPTIONS_TWO = "openrouter@openai/whisper-2";
+
+test("即時字幕 offers the speech-to-text list and the All Models providers, without Anthropic", () => {
+  const box = sandbox();
+  const catalogs = {
+    ...EXTRA_CATALOGS,
+    speech_transcription: [{ id: CAPTIONS_TWO, name: "Whisper 2", provider: "openrouter" }],
+    all: [
+      { id: CAPTIONS, name: "GPT Live Transcribe", provider: "openai" },
+      { id: "anthropic@claude-opus-5-5", name: "Claude Opus 5.5", provider: "anthropic" },
+    ],
+  };
+  const draft = { models: [], removed: {} };
+  const list = picker(box, { shelf: "realtime_transcription", catalogs }, draft);
+  assert.equal(list.title, "加入即時字幕模型");
+  assert.deepEqual(list.rows.map((r) => r.id), [CAPTIONS_TWO, CAPTIONS]);
+
+  box.checkDraftShelfModel(draft, CAPTIONS, true, "GPT Live Transcribe", "speech_transcription");
+  box.checkDraftShelfModel(draft, CAPTIONS, true, "GPT Live Transcribe", "realtime_transcription");
+  assert.equal(draft.models.length, 1);
+  assert.equal(draft.models[0].realtimeTranscriptionShelf, true);
+  assert.equal(draft.models[0].speechTranscriptionShelf, undefined);
+  const recordings = picker(box, { shelf: "speech_transcription", catalogs }, draft).rows.find((r) => r.id === CAPTIONS);
+  assert.deepEqual([recordings.checked, recordings.takenBy], [false, "即時字幕"]);
+
+  const card = plain(box.modelWizardExtrasView(draft)).find((item) => item.shelf === "realtime_transcription");
+  assert.deepEqual(card.models.map((m) => m.id), [CAPTIONS]);
+  assert.equal(card.hint, "邊說邊出字。聲音會送到 OpenAI。");
+
+  box.checkDraftShelfModel(draft, CAPTIONS, true, "GPT Live Transcribe", "speech_transcription");
+  assert.equal(draft.models[0].realtimeTranscriptionShelf, undefined);
+});
+
+test("the 即時字幕 card offers 往前, and a new order is an unsaved change", () => {
+  const box = sandbox();
+  const draft = {
+    models: [
+      { id: CAPTIONS_TWO, name: "Whisper 2", realtimeTranscriptionShelf: true },
+      { id: "openai@gpt-transcribe", name: "Recordings", speechTranscriptionShelf: true },
+      { id: CAPTIONS, name: "Live", realtimeTranscriptionShelf: true },
+    ],
+    removed: {},
+  };
+  const html = box.modelWizardExtrasHtml(box.modelWizardExtrasView(draft));
+  assert.deepEqual([...html.matchAll(/data-extra-earlier="([^"]*)"/g)].map((m) => m[1]), [CAPTIONS]);
+  const before = box.draftAutoSnapshot(draft);
+  box.moveDraftShelfModelEarlier(draft, CAPTIONS);
+  assert.deepEqual(plain(draft.models).map((m) => m.id), [CAPTIONS, "openai@gpt-transcribe", CAPTIONS_TWO]);
+  assert.notEqual(box.draftAutoSnapshot(draft), before);
 });
