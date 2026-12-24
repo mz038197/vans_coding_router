@@ -175,6 +175,30 @@ class SqliteRouterRepository(RouterRepositoryBase):
                     estimated INTEGER NOT NULL DEFAULT 0
                 );
                 CREATE INDEX IF NOT EXISTS live_calls_started_at ON live_calls(started_at);
+                CREATE TABLE IF NOT EXISTS voice_conversations (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    conversation_id TEXT NOT NULL UNIQUE,
+                    user_id INTEGER,
+                    class_id INTEGER,
+                    session_id INTEGER,
+                    model TEXT NOT NULL,
+                    started_at TEXT NOT NULL,
+                    ended_at TEXT,
+                    end_reason TEXT,
+                    input_audio_tokens INTEGER NOT NULL DEFAULT 0,
+                    input_text_tokens INTEGER NOT NULL DEFAULT 0,
+                    cached_audio_tokens INTEGER NOT NULL DEFAULT 0,
+                    cached_text_tokens INTEGER NOT NULL DEFAULT 0,
+                    output_audio_tokens INTEGER NOT NULL DEFAULT 0,
+                    output_text_tokens INTEGER NOT NULL DEFAULT 0,
+                    caption_seconds REAL NOT NULL DEFAULT 0,
+                    conversation_cost_usd REAL,
+                    caption_cost_usd REAL,
+                    incomplete INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE INDEX IF NOT EXISTS voice_conversations_user_started ON voice_conversations(user_id, started_at);
+                CREATE INDEX IF NOT EXISTS voice_conversations_class_user ON voice_conversations(class_id, user_id);
+                CREATE INDEX IF NOT EXISTS voice_conversations_session_user ON voice_conversations(session_id, user_id);
                 CREATE TABLE IF NOT EXISTS runtime_settings (
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL,

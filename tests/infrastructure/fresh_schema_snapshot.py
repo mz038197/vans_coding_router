@@ -184,6 +184,27 @@ SHARED_TABLE_COLUMNS: dict[str, frozenset[str]] = {
         "status",
         "updated_at",
     }),
+    "voice_conversations": frozenset({
+        "cached_audio_tokens",
+        "cached_text_tokens",
+        "caption_cost_usd",
+        "caption_seconds",
+        "class_id",
+        "conversation_cost_usd",
+        "conversation_id",
+        "end_reason",
+        "ended_at",
+        "id",
+        "incomplete",
+        "input_audio_tokens",
+        "input_text_tokens",
+        "model",
+        "output_audio_tokens",
+        "output_text_tokens",
+        "session_id",
+        "started_at",
+        "user_id",
+    }),
 }
 
 POSTGRES_ONLY_TABLE_COLUMNS: dict[str, frozenset[str]] = {

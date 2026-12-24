@@ -37,6 +37,7 @@ from src.domain.session_model_allowlist import (
 from src.infrastructure.config import RouterSettings
 from src.infrastructure.repositories.live_call_repository import LiveCallRepositoryMixin
 from src.infrastructure.repositories.router_repository_helpers import dt, parse_dt, prompt_log_messages, utc_now
+from src.infrastructure.repositories.voice_conversation_repository import VoiceConversationRepositoryMixin
 
 _ARCHIVE_BATCH_SIZE = 20
 _DEFAULT_SESSION_LENGTH = timedelta(hours=2)
@@ -92,7 +93,7 @@ def _check_session_window(start: datetime, end: datetime) -> None:
         raise ValueError("結束時間必須晚於開始時間")
 
 
-class RouterRepositoryBase(LiveCallRepositoryMixin, ABC):
+class RouterRepositoryBase(LiveCallRepositoryMixin, VoiceConversationRepositoryMixin, ABC):
     # Live recording writes into token_usage with this column list, in this order.
     TOKEN_USAGE_INSERT = (
         "INSERT INTO token_usage("
@@ -2198,6 +2199,11 @@ class RouterRepositoryBase(LiveCallRepositoryMixin, ABC):
             # The seconds stay, so the site's monthly Live limit stays right (ADR 0115).
             conn.execute(
                 self._sql(f"UPDATE live_calls SET user_id = NULL WHERE user_id IN ({placeholders})"),
+                tuple(ids),
+            )
+            # The usage stays, so the total cost of Voice Conversations stays right (ADR 0118).
+            conn.execute(
+                self._sql(f"UPDATE voice_conversations SET user_id = NULL WHERE user_id IN ({placeholders})"),
                 tuple(ids),
             )
         deleted_archive = self._delete_archived_for_users(ids)
