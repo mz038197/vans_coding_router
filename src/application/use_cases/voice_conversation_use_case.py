@@ -38,7 +38,12 @@ class VoiceConversationUseCase:
             if captions:
                 raise VoiceConversationNoCaptionsError()
             return True
-        return auth.user_id is None and not captions and names_a_conversation_model(model_id)
+        # On neither shelf: the name decides which feature gives the reason of the refusal.
+        return (
+            not captions
+            and names_a_conversation_model(model_id)
+            and model_id not in self._api.transcription_shelf_model_ids(auth)
+        )
 
     async def run(self, client_ws: WebSocket, model_id: str, auth: AuthContext, close_client: CloseClient) -> None:
         """Hold one conversation until it ends. `close_client` gets the reason, also of a refusal."""

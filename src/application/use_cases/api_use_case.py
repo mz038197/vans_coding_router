@@ -455,6 +455,9 @@ class ApiUseCase:
     def realtime_shelf_model_ids(self, auth_context: AuthContext | None) -> list[str]:
         return self._shelf_model_ids(auth_context, REALTIME_SHELF_KEY)
 
+    def transcription_shelf_model_ids(self, auth_context: AuthContext | None) -> list[str]:
+        return self._shelf_model_ids(auth_context, SPEECH_TRANSCRIPTION_SHELF_KEY)
+
     async def decision_models(
         self,
         auth_context: AuthContext | None = None,
