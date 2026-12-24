@@ -33,16 +33,30 @@ UpstreamConnect = Callable[[str, dict[str, str]], Awaitable[UpstreamRealtimeSock
 
 
 class RealtimeTranscript:
-    """The transcript text of one realtime session, for the Prompt Log."""
+    """The transcript text of one realtime session, for the Prompt Log: one line for each audio turn."""
 
     def __init__(self) -> None:
-        self._parts: list[str] = []
+        self._turns: dict[str, str] = {}
 
     def collect(self, event_text: str) -> None:
-        _collect_transcript_delta(event_text, self._parts)
+        try:
+            event = json.loads(event_text)
+        except json.JSONDecodeError:
+            return
+        if not isinstance(event, dict):
+            return
+        turn = str(event.get("item_id") or "")
+        if event.get("type") == "conversation.item.input_audio_transcription.delta":
+            delta = event.get("delta")
+            if isinstance(delta, str):
+                self._turns[turn] = self._turns.get(turn, "") + delta
+        elif event.get("type") == "conversation.item.input_audio_transcription.completed":
+            transcript = event.get("transcript")
+            if isinstance(transcript, str) and transcript:
+                self._turns[turn] = transcript
 
     def text(self) -> str:
-        return "".join(self._parts)
+        return "\n".join(turn.strip() for turn in self._turns.values() if turn.strip())
 
 
 def http_base_to_realtime_ws_url(base_url: str) -> str:
@@ -196,30 +210,3 @@ async def _pump_upstream_to_client(
                 await client_ws.send_text(text)
     except WebSocketDisconnect:
         return
-
-
-def _collect_transcript_delta(text: str, transcript_parts: list[str]) -> None:
-    try:
-        payload = json.loads(text)
-    except json.JSONDecodeError:
-        return
-    if not isinstance(payload, dict):
-        return
-    event_type = payload.get("type")
-    if event_type in {
-        "conversation.item.input_audio_transcription.delta",
-        "transcription_session.delta",
-        "transcript.text.delta",
-    }:
-        delta = payload.get("delta")
-        if isinstance(delta, str) and delta:
-            transcript_parts.append(delta)
-        return
-    if event_type in {
-        "conversation.item.input_audio_transcription.completed",
-        "transcript.text.done",
-    }:
-        transcript = payload.get("transcript") or payload.get("text")
-        if isinstance(transcript, str) and transcript:
-            transcript_parts.clear()
-            transcript_parts.append(transcript)
