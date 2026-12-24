@@ -46,6 +46,7 @@ from src.presentation.fastapi.openai_errors import (
 )
 from src.infrastructure.gateways.program_farewell import close_socket, say_goodbye
 from src.infrastructure.gateways.realtime_proxy import (
+    CaptionSender,
     RealtimeTranscript,
     UpstreamConnect,
     proxy_realtime_session,
@@ -189,17 +190,20 @@ async def _close_realtime(
         await close_socket(ws, close_code, reason, answer_by)
 
 
+def _log_voice_conversation_failure(ws: WebSocket, failure: Exception) -> None:
+    """The operator sees more of the failure than the student, and does not see a refusal."""
+    if not isinstance(failure, AppError) or isinstance(failure, (UpstreamServiceError, ServiceUnavailableError)):
+        log_operational_failure("WS", ws.url.path, failure)
+
+
 async def _close_voice_conversation(
     ws: WebSocket, failure: Exception | None, answer_by: float | None = None
 ) -> None:
-    """Close the socket of a Voice Conversation. The operator sees more of the failure than the student."""
+    """Close the socket of a Voice Conversation."""
     if failure is None:
         await _close_realtime(ws, 1000, "", answer_by=answer_by)
         return
-    expected = isinstance(failure, AppError)
-    if not expected or isinstance(failure, (UpstreamServiceError, ServiceUnavailableError)):
-        log_operational_failure("WS", ws.url.path, failure)
-    if expected:
+    if isinstance(failure, AppError):
         await _close_realtime(ws, *_realtime_failure(failure), answer_by=answer_by)
     else:
         await _close_realtime(
@@ -697,6 +701,7 @@ def create_api_router(
                 model,
                 auth_context,
                 partial(_close_voice_conversation, ws),
+                log_failure=partial(_log_voice_conversation_failure, ws),
                 api_key=api_key,
                 client_ip=_client_ip(ws),
             )
@@ -710,15 +715,19 @@ def create_api_router(
         transcript = RealtimeTranscript()
         end: tuple[int, str] | tuple[int, str, str] = (1000, "")
         try:
-            try:
-                await proxy_realtime_session(ws, target, transcript, connect=connect)
-            except AppError as exc:
-                end = _realtime_failure(exc)
-            except Exception:
-                end = (1011, "realtime_proxy_error", UNEXPECTED_STUDENT_MESSAGE)
-            await say_goodbye(
-                ws, lambda answer_by: _close_realtime(ws, *end, answer_by=answer_by), realtime_sleep
-            )
+            async with CaptionSender(ws) as to_client:
+                try:
+                    await proxy_realtime_session(ws, to_client, target, transcript, connect=connect)
+                except AppError as exc:
+                    end = _realtime_failure(exc)
+                except Exception:
+                    end = (1011, "realtime_proxy_error", UNEXPECTED_STUDENT_MESSAGE)
+
+                async def tell(answer_by: float) -> None:
+                    await to_client.send_the_rest()
+                    await _close_realtime(ws, *end, answer_by=answer_by)
+
+                await say_goodbye(ws, tell, realtime_sleep)
         finally:
             if release is not None:
                 await release()

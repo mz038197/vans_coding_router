@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 from websockets.exceptions import ConnectionClosedError
 from websockets.frames import Close
@@ -313,6 +315,47 @@ def test_row_18_a_new_conversation_starts_while_the_old_program_still_waits_for_
             _assert_gets_the_text_and_the_reason(world, old, "upstream_error")
 
 
+# The log of the operator.
+
+
+def _logged_failures(caplog) -> list[str]:
+    return [record.getMessage() for record in caplog.records if record.getMessage().startswith("WS /v1/realtime")]
+
+
+@pytest.mark.parametrize("program", ["reads", "reads nothing", "leaves"])
+@pytest.mark.parametrize(
+    ("end", "end_reason", "logged"),
+    [
+        ({"type": "error", "error": {"code": "invalid_api_key", "message": "No"}}, "upstream_error", 1),
+        (ConnectionClosedError(None, None), "upstream_unavailable", 1),
+        (ValueError("a bug"), "router_error", 1),
+        (OPENAI_CLOSES, "upstream_error", 0),
+    ],
+)
+def test_the_operator_sees_each_failure_one_time(world, caplog, program, end, end_reason, logged):
+    with caplog.at_level(logging.ERROR), world.open(REALTIME) as ws:
+        upstream = world.upstream()
+        if program != "reads":
+            _stop_reading(world, upstream)
+        upstream.emit(TEXT, end)
+        assert world.ended_rows()[0]["end_reason"] == end_reason
+        if program == "reads":
+            assert ws.receive_json() == TEXT
+            read_failure(ws)
+        else:
+            _wait_for_timer(world, 1, 120)
+            # The end is in the log now, and not only after the wait for the program.
+            assert len(_logged_failures(caplog)) == logged
+            if program == "leaves":
+                ws.close()
+            else:
+                world.clock.advance(120)
+                _wait_for_timer(world, 5)
+                world.clock.advance(5)
+        wait_for(lambda: world.clock.waits() == [])
+    assert len(_logged_failures(caplog)) == logged
+
+
 # Captions use the same 2 minutes.
 
 
@@ -325,6 +368,66 @@ def test_captions_give_up_the_reason_after_2_minutes_too(world):
         assert [message["type"] for message in world.program.waiting] == ["websocket.send"]
         world.clock.advance(120)
         wait_for(lambda: world.program.waiting == [{"type": "websocket.close", "code": 1011, "close_timeout": 0}])
+
+
+def _caption(number: int) -> dict:
+    return {
+        "type": "conversation.item.input_audio_transcription.completed",
+        "item_id": f"i{number}",
+        "transcript": f"第 {number} 句",
+    }
+
+
+def _captions_wait_and_openai_closes(world, upstream) -> None:
+    """The program stops first, so the router is in the send of a caption when OpenAI closes."""
+    world.program.hangs = True
+    upstream.emit(_caption(1))
+    wait_for(lambda: world.program.waiting_sends == 1)
+    upstream.emit(_caption(2), _caption(3), OPENAI_CLOSES)
+    _wait_for_timer(world, 120)
+
+
+def _assert_captions_ended(world, upstream) -> None:
+    """The slot is back, the connection to OpenAI is closed, and the Prompt Log has all the captions."""
+    wait_for(lambda: len(world.rows("prompt_logs")) == 1)
+    log = str(world.rows("prompt_logs"))
+    assert [f"第 {number} 句" in log for number in (1, 2, 3)] == [True] * 3
+    assert world.slots_in_use() == 0
+    assert upstream.closed
+
+
+def test_captions_that_wait_do_not_hold_up_the_2_minutes(world):
+    with world.open(CAPTIONS):
+        upstream = world.upstream()
+        _captions_wait_and_openai_closes(world, upstream)
+        world.clock.advance(120)
+        wait_for(lambda: world.program.waiting == [{"type": "websocket.close", "code": 1011, "close_timeout": 0}])
+        _wait_for_timer(world, 5)
+        world.clock.advance(5)
+        _assert_captions_ended(world, upstream)
+
+
+def test_captions_that_wait_come_before_the_reason(world):
+    with world.open(CAPTIONS) as ws:
+        upstream = world.upstream()
+        _captions_wait_and_openai_closes(world, upstream)
+        world.clock.advance(119)
+        world.program.hangs = False
+        assert [ws.receive_json() for _ in range(3)] == [_caption(1), _caption(2), _caption(3)]
+        assert read_failure(ws)[0]["code"] == "upstream_error"
+        _assert_captions_ended(world, upstream)
+    assert world.program.most_waiting_sends == 1
+
+
+def test_a_program_that_leaves_gets_no_more_captions(world):
+    with world.open(CAPTIONS) as ws:
+        upstream = world.upstream()
+        world.program.hangs = True
+        upstream.emit(_caption(1), _caption(2))
+        wait_for(lambda: world.program.waiting_sends == 1)
+        ws.close()
+        wait_for(lambda: [message["type"] for message in world.program.waiting] == ["websocket.close"])
+        assert 120 not in world.clock.waits()
 
 
 def test_a_program_that_leaves_ends_the_wait_for_the_reason(world):

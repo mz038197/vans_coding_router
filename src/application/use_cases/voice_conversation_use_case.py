@@ -85,14 +85,19 @@ class VoiceConversationUseCase:
         auth: AuthContext,
         close_client: CloseClient,
         *,
+        log_failure: Callable[[Exception], None],
         api_key: str,
         client_ip: str | None = None,
     ) -> None:
-        """Hold one conversation until it ends. `close_client` gets the reason, also of a refusal."""
+        """Hold one conversation until it ends. `close_client` gets the reason, also of a refusal.
+
+        `log_failure` gets it too, one time and without a wait for the program. It does not get a normal end.
+        """
         number = self._running.next_number()
         try:
             producing_model, (target, slot) = await self._lease(model_id, auth)
         except Exception as exc:
+            log_failure(exc)
             await close_client(exc)
             return
         conversation = RunningVoiceConversation(auth.user_id, number, target, slot)
@@ -104,6 +109,7 @@ class VoiceConversationUseCase:
             try:
                 upstream = await connect_upstream(target, self._connect)
             except Exception as exc:
+                log_failure(exc)
                 await close_client(exc)
                 return
             record = VoiceConversationRecord(
@@ -147,6 +153,8 @@ class VoiceConversationUseCase:
             finally:
                 failure = relay.failure
                 # No await here, so a cancelled request cannot cut it off.
+                if failure is not None:
+                    log_failure(failure)
                 if usage.begun:
                     self._api.log_voice_conversation(producing_model, words.turns(), client_ip, auth)
         finally:

@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Protocol
 from urllib.parse import urlencode, urlparse, urlunparse
 
 from fastapi import WebSocket
-from starlette.websockets import WebSocketDisconnect
+from starlette.websockets import WebSocketDisconnect, WebSocketState
 from websockets.exceptions import ConnectionClosed, ConnectionClosedOK, InvalidHandshake, InvalidStatus
 
 from src.domain.errors import UpstreamServiceError, UpstreamTransportError
@@ -109,14 +110,58 @@ def rewrite_realtime_client_text(text: str, upstream_model: str) -> str:
     return json.dumps(payload, ensure_ascii=False)
 
 
+class CaptionSender:
+    """Sends the caption events in a task of its own, so that a slow program does not hold up the reader of OpenAI.
+
+    Not `ProgramOutbox`: that one ends the conversation or drops events when too much waits, and captions
+    have no such rule. Use it as a context manager: the end drops what still waits.
+    """
+
+    def __init__(self, client_ws: WebSocket) -> None:
+        self._client_ws = client_ws
+        # None: no event comes after it.
+        self._events: asyncio.Queue[str | bytes | None] = asyncio.Queue()
+
+    async def __aenter__(self) -> CaptionSender:
+        # It ends early when the program left.
+        self.sending = asyncio.create_task(self._send_events())
+        return self
+
+    async def __aexit__(self, *_exc: object) -> None:
+        await stop_tasks(self.sending)
+
+    def put(self, event: str | bytes) -> None:
+        self._events.put_nowait(event)
+
+    async def send_the_rest(self) -> None:
+        """Wait until the program took all events. When it left, drop them."""
+        if self._client_ws.client_state == WebSocketState.DISCONNECTED:
+            await stop_tasks(self.sending)
+            return
+        self._events.put_nowait(None)
+        await self.sending
+
+    async def _send_events(self) -> None:
+        # The program can leave at any time. The task that reads from it sees that too.
+        with suppress(RuntimeError, WebSocketDisconnect):
+            while (event := await self._events.get()) is not None:
+                if isinstance(event, bytes):
+                    await self._client_ws.send_bytes(event)
+                else:
+                    await self._client_ws.send_text(event)
+
+
 async def proxy_realtime_session(
     client_ws: WebSocket,
+    to_client: CaptionSender,
     target: RealtimeUpstreamTarget,
     transcript: RealtimeTranscript,
     *,
     connect: UpstreamConnect,
 ) -> None:
     """Relay both ways until one side closes. `transcript` keeps its text when this raises.
+
+    Events can still wait in `to_client` after that.
 
     Raises `UpstreamServiceError` when the provider refuses or ends the session with an error, and
     `UpstreamTransportError` when the router cannot reach it.
@@ -125,9 +170,9 @@ async def proxy_realtime_session(
     client_task = asyncio.create_task(
         _pump_client_to_upstream(client_ws, upstream, target.upstream_model)
     )
-    upstream_task = asyncio.create_task(_pump_upstream_to_client(client_ws, upstream, transcript))
+    upstream_task = asyncio.create_task(_pump_upstream_to_client(to_client, upstream, transcript))
     try:
-        await asyncio.wait({client_task, upstream_task}, return_when=asyncio.FIRST_COMPLETED)
+        await asyncio.wait({client_task, upstream_task, to_client.sending}, return_when=asyncio.FIRST_COMPLETED)
         if client_task.done() and isinstance(client_task.exception(), ConnectionClosed):
             # The provider closed. Pass on the events that it sent before that.
             await upstream_task
@@ -212,21 +257,18 @@ def is_provider_key_error(event: dict[str, Any]) -> bool:
 
 
 async def _pump_upstream_to_client(
-    client_ws: WebSocket,
+    to_client: CaptionSender,
     upstream: UpstreamRealtimeSocket,
     transcript: RealtimeTranscript,
 ) -> None:
-    try:
-        async for message in upstream:
-            if isinstance(message, (bytes, bytearray)):
-                await client_ws.send_bytes(bytes(message))
-            else:
-                text = str(message)
-                event = json_object(text)
-                if is_provider_key_error(event):
-                    # The key is the router's. The close that follows gives the user the right sentence.
-                    continue
-                transcript.collect(event)
-                await client_ws.send_text(text)
-    except WebSocketDisconnect:
-        return
+    async for message in upstream:
+        if isinstance(message, (bytes, bytearray)):
+            to_client.put(bytes(message))
+        else:
+            text = str(message)
+            event = json_object(text)
+            if is_provider_key_error(event):
+                # The key is the router's. The close that follows gives the user the right sentence.
+                continue
+            transcript.collect(event)
+            to_client.put(text)

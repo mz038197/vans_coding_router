@@ -235,7 +235,7 @@ def test_the_program_learns_why_the_router_cannot_connect(
     assert closed.reason == error["code"] == close
     assert message in error["message"]
     assert OPENAI_KEY not in error["message"] + caplog.text
-    assert any(record.levelno == logging.ERROR for record in caplog.records) == logged
+    assert sum(record.levelno == logging.ERROR for record in caplog.records) == logged
 
 
 @pytest.mark.parametrize(
