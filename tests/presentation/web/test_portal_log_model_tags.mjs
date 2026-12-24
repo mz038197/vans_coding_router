@@ -137,3 +137,31 @@ test("both logs and the monitor have a resource type filter", () => {
   }
   assert.match(portalHtml, /course-card-log-type-/);
 });
+
+test("the detail of a Voice Conversation shows both sides in their order", () => {
+  const elements = {};
+  const context = { document: { getElementById: (id) => (elements[id] ??= {}) }, lastPromptDetailAssistantText: "" };
+  vm.createContext(context);
+  const constants = portalHtml.match(/const VOICE_CONVERSATION_ENDPOINT[\s\S]*?const ENDPOINT_TAGS = \{[\s\S]*?\n    \};/)[0];
+  const helpers = ["escapeHtml", "renderLogEndpointTag"].map((name) => extractNamedFunction(portalHtml, name));
+  // One slice: the string '[{' in formatLogDetailContent breaks the brace count of extractNamedFunction.
+  const detail = portalHtml.slice(
+    portalHtml.indexOf("function formatLogDetailRole("),
+    portalHtml.indexOf("async function copyPromptResponse("),
+  );
+  vm.runInContext([constants, ...helpers, detail].join("\n"), context);
+  const messages = [
+    { role: "user", content: "（語音，沒有開字幕）" },
+    { role: "assistant", content: "第一答" },
+    { role: "user", content: "<b>第二問</b>" },
+    { role: "assistant", content: "第二答" },
+  ];
+  context.renderPromptDetail({ api_endpoint: "/v1/realtime/conversation", messages });
+  const html = elements.promptDetailContent.innerHTML;
+  assert.match(html, /沒有開字幕[\s\S]*第一答[\s\S]*&lt;b&gt;第二問[\s\S]*第二答/);
+  assert.match(elements.promptDetailMeta.innerHTML, />voice-conversation</);
+  assert.equal(elements.copyPromptResponseBtn.disabled, false);
+
+  context.renderPromptDetail({ api_endpoint: "/v1/chat/completions", messages });
+  assert.match(elements.promptDetailContent.innerHTML, /第二問[\s\S]*助手回覆[\s\S]*第一答/);
+});

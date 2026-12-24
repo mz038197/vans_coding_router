@@ -35,6 +35,7 @@ from src.domain.errors import (
     UpstreamBusyError,
     UpstreamServiceError,
     UnresolvedApiKeyPlaceholderError,
+    VoiceConversationError,
     WebFetchDisabledError,
     WebFetchUnavailableError,
     WebSearchDisabledError,
@@ -426,6 +427,15 @@ def register_error_handlers(app: FastAPI) -> None:
             error_type=exc.error_type,
             code=exc.code,
             param=exc.param,
+        )
+
+    @app.exception_handler(VoiceConversationError)
+    async def handle_voice_conversation_error(_: Request, exc: VoiceConversationError):
+        return openai_error_response(
+            exc.status_code,
+            exc.message,
+            error_type="invalid_request_error",
+            code=exc.code,
         )
 
     @app.exception_handler(ImageGenerationDisabledError)

@@ -14,6 +14,7 @@ from src.infrastructure.logging.message_preview import (
     IMAGES_PATH,
     REALTIME_PATH,
     RESPONSES_PATH,
+    VOICE_CONVERSATION_PATH,
     WEB_FETCH_PATH,
     WEB_SEARCH_PATH,
     build_message_preview,
@@ -49,6 +50,7 @@ from src.domain.model_shelf import (
     EMBEDDINGS_SHELF_KEY,
     IMAGE_SHELF_KEY,
     LIVE_SHELF_KEY,
+    REALTIME_SHELF_KEY,
     SPEECH_SHELF_KEY,
     SPEECH_TRANSCRIPTION_SHELF_KEY,
     student_side_document,
@@ -69,6 +71,7 @@ from src.domain.errors import (
     SpeechTranscriptionNotSupportedError,
     StatefulResponsesNotSupportedError,
     TtsDisabledError,
+    VoiceConversationDisabledError,
     WebFetchDisabledError,
     WebFetchUnavailableError,
     WebSearchDisabledError,
@@ -440,6 +443,21 @@ class ApiUseCase:
 
     def live_shelf_model_ids(self, auth_context: AuthContext | None) -> list[str]:
         return self._shelf_model_ids(auth_context, LIVE_SHELF_KEY)
+
+    async def realtime_models(
+        self,
+        auth_context: AuthContext | None = None,
+    ) -> dict[str, Any]:
+        return self._shelf_student_list(auth_context, REALTIME_SHELF_KEY)
+
+    def assert_realtime_allowed(self, auth_context: AuthContext | None, model_id: Any) -> None:
+        self._assert_shelf_allowed(auth_context, REALTIME_SHELF_KEY, model_id, VoiceConversationDisabledError)
+
+    def realtime_shelf_model_ids(self, auth_context: AuthContext | None) -> list[str]:
+        return self._shelf_model_ids(auth_context, REALTIME_SHELF_KEY)
+
+    def transcription_shelf_model_ids(self, auth_context: AuthContext | None) -> list[str]:
+        return self._shelf_model_ids(auth_context, SPEECH_TRANSCRIPTION_SHELF_KEY)
 
     async def decision_models(
         self,
@@ -1245,15 +1263,34 @@ class ApiUseCase:
         auth_context: AuthContext | None,
         transcript_text: str,
     ) -> None:
-        self._log_transcription_request(
-            {"model": model_id},
-            "realtime",
-            api_key,
-            client_ip,
-            auth_context,
-            transcript_text=transcript_text,
-            api_endpoint=REALTIME_PATH,
-        )
+        """Log captions that ended. A failure goes only to the server log: the program still needs its reason."""
+        try:
+            self._log_transcription_request(
+                {"model": model_id},
+                "realtime",
+                api_key,
+                client_ip,
+                auth_context,
+                transcript_text=transcript_text,
+                api_endpoint=REALTIME_PATH,
+            )
+        except Exception:
+            _logger.exception("The log of captions failed for %s", model_id)
+
+    def log_voice_conversation(
+        self, model_id: str, turns: list[dict[str, Any]], client_ip: str | None, auth_context: AuthContext
+    ) -> None:
+        """Store the Prompt Log of one conversation that ended. A failure goes only to the server log.
+
+        Its Token Usage is not recorded here. It has no line in the request log file: that file
+        keeps the words also when the sitting has its Prompt Logs switched off.
+        """
+        try:
+            self._store_prompt_log(
+                auth_context, turns, model_id, "ok", client_ip, None, None, VOICE_CONVERSATION_PATH, None
+            )
+        except Exception:
+            _logger.exception("Prompt log write failed for %s on %s", model_id, VOICE_CONVERSATION_PATH)
 
     def _prepare_audio_transcriptions_fields(self, fields: dict[str, Any]) -> None:
         prepare = getattr(self.gateway, "prepare_audio_transcriptions_fields", None)

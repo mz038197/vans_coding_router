@@ -10,6 +10,11 @@ from src.domain.auto_tier import TierSelection
 from src.domain.session_model_allowlist import template_model_ids
 from src.domain.vcr_auto import SELECTOR_USAGE_ENDPOINT
 from src.domain.live_call import LiveCall, LiveSeconds
+from src.domain.voice_conversation_usage import (
+    ConversationTokens,
+    VoiceConversation,
+    VoiceConversationCost,
+)
 from src.infrastructure.config import AuthSettings, DatabaseSettings, RouterSettings
 from src.infrastructure.repositories.factory import build_router_repository
 from src.infrastructure.vscode.merge_chat_language_models import load_vans_template
@@ -39,7 +44,7 @@ def postgres_repo():
     with repo._connect() as conn:
         conn.execute(
             """
-            TRUNCATE live_calls, token_usage, prompt_logs_archive, prompt_logs, api_keys, session_redemptions,
+            TRUNCATE voice_conversations, live_calls, token_usage, prompt_logs_archive, prompt_logs, api_keys, session_redemptions,
             class_members, class_sessions, classes, user_roles, users
             RESTART IDENTITY CASCADE
             """
@@ -746,3 +751,115 @@ def test_postgres_live_calls_count_per_user_and_month_and_keep_their_seconds_aft
     assert repo.get_live_call("a").user_id is None
     assert repo.live_seconds(*december, later) == {None: LiveSeconds(100, 50), 2: LiveSeconds(7, 0)}
     assert repo.get_live_call("missing") is None
+
+
+def test_postgres_class_usage_has_the_cost_of_voice_conversations(postgres_repo):
+    repo = postgres_repo
+    teacher, student_id, klass, context = _usage_world(repo)
+    second = repo.create_class_session(klass["id"], teacher["id"], "第二堂")["id"]
+
+    def usage() -> tuple[dict | None, dict[int, dict | None]]:
+        row = next(r for r in repo.class_usage(teacher["id"], klass["id"]) if r["user_id"] == student_id)
+        return row["voice_conversations"], {s["session_id"]: s["voice_conversations"] for s in row["sessions"]}
+
+    assert usage() == (None, {context.session_id: None, second: None})
+
+    ended = VoiceConversation(
+        conversation_id="ended", user_id=student_id, class_id=klass["id"], session_id=context.session_id,
+        model="openai@gpt-realtime-2.1", started_at=datetime(2026, 12, 24, 4, tzinfo=UTC),
+        conversation_cost_usd=0.25, caption_cost_usd=0.5, incomplete=True,
+        ended_at=datetime(2026, 12, 24, 5, tzinfo=UTC), end_reason="client_close",
+    )
+    repo.finish_voice_conversation(ended, counts_as_request=True)
+    repo.save_voice_conversation(
+        replace(ended, conversation_id="running", session_id=second, conversation_cost_usd=None, incomplete=False)
+    )
+    repo.save_voice_conversation(replace(ended, conversation_id="personal", class_id=None, session_id=None))
+    first_cost = {"conversations": 1, "known_usd": 0.75, "unknown": 0, "incomplete": 1, "running": 0}
+    second_cost = {"conversations": 1, "known_usd": 0.5, "unknown": 1, "incomplete": 0, "running": 1}
+    assert usage() == (
+        {"conversations": 2, "known_usd": 1.25, "unknown": 1, "incomplete": 1, "running": 1},
+        {context.session_id: first_cost, second: second_cost},
+    )
+
+    repo.delete_prompt_logs_for_users([student_id])
+    assert usage() == (None, {context.session_id: None, second: None})
+
+
+def test_postgres_voice_conversations_keep_their_usage(postgres_repo):
+    repo = postgres_repo
+    start = datetime(2026, 12, 19, 4, 0, tzinfo=UTC)
+    december = (datetime(2026, 11, 30, 16, tzinfo=UTC), datetime(2026, 12, 31, 16, tzinfo=UTC))
+    student = repo.upsert_google_user("student@school.edu", "Student")["id"]
+
+    def conversation(conversation_id: str, **changes) -> VoiceConversation:
+        row = VoiceConversation(
+            conversation_id=conversation_id, user_id=student, class_id=3, session_id=4,
+            model="openai@gpt-realtime-2.1", started_at=start,
+        )
+        return replace(row, **changes)
+
+    def rows() -> dict[str, dict]:
+        with repo._connect() as conn:
+            found = conn.execute("SELECT * FROM voice_conversations ORDER BY id").fetchall()
+        return {row["conversation_id"]: dict(row) for row in found}
+
+    def token_usage() -> list[tuple]:
+        with repo._connect() as conn:
+            found = conn.execute("SELECT * FROM token_usage ORDER BY id").fetchall()
+        return [
+            (row["user_id"], row["class_id"], row["session_id"], row["model"], row["api_endpoint"],
+             row["prompt_tokens"], row["completion_tokens"], row["total_tokens"])
+            for row in found
+        ]
+
+    tokens = ConversationTokens(10, 20, 3, 4, 50, 60)
+    known = conversation("known", tokens=tokens, conversation_cost_usd=0.25, caption_seconds=2.5, caption_cost_usd=0.05)
+    # Each write holds the whole usage, so a repeated or a lost write changes nothing.
+    repo.save_voice_conversation(conversation("known", conversation_cost_usd=0.0))
+    repo.save_voice_conversation(known)
+    repo.save_voice_conversation(known)
+    assert token_usage() == []
+    ended = replace(known, ended_at=start + timedelta(minutes=2), end_reason="client_close")
+    repo.finish_voice_conversation(ended, counts_as_request=True)
+    repo.finish_voice_conversation(replace(ended, end_reason="other", incomplete=True), counts_as_request=True)
+    repo.save_voice_conversation(replace(known, tokens=ConversationTokens()))
+    row = rows()["known"]
+    assert (row["user_id"], row["class_id"], row["session_id"], row["model"]) == (student, 3, 4, "openai@gpt-realtime-2.1")
+    assert [row[f"{kind}_tokens"] for kind in (
+        "input_audio", "input_text", "cached_audio", "cached_text", "output_audio", "output_text"
+    )] == [10, 20, 3, 4, 50, 60]
+    assert (row["conversation_cost_usd"], row["caption_seconds"], row["caption_cost_usd"]) == (0.25, 2.5, 0.05)
+    assert (row["end_reason"], bool(row["incomplete"])) == ("client_close", False)
+    assert datetime.fromisoformat(row["ended_at"]) == ended.ended_at
+    counted = (student, 3, 4, "openai@gpt-realtime-2.1", "/v1/realtime/conversation", 30, 110, 140)
+    assert token_usage() == [counted]
+
+    # A refused conversation is not a request. The first write of a conversation can be its last.
+    refused = conversation("refused", conversation_cost_usd=0.0, ended_at=start, end_reason="upstream_error")
+    repo.finish_voice_conversation(refused, counts_as_request=False)
+    assert token_usage() == [counted]
+    assert repo.voice_conversation_cost(student, *december) == VoiceConversationCost(2, pytest.approx(0.3), 0, 0)
+
+    # Unknown is not 0, also when the captions have a price.
+    repo.save_voice_conversation(conversation("unknown", tokens=tokens, caption_cost_usd=0.1))
+    repo.save_voice_conversation(conversation("next-month", conversation_cost_usd=9.0, started_at=december[1]))
+    repo.save_voice_conversation(conversation("personal", conversation_cost_usd=1.0, class_id=None, session_id=None))
+    assert rows()["unknown"]["conversation_cost_usd"] is None
+    assert repo.voice_conversation_cost(student, *december) == VoiceConversationCost(4, pytest.approx(1.4), 1, 0)
+    assert repo.voice_conversation_cost(student + 1, *december) == VoiceConversationCost()
+
+    # The next start of the router ends the rows that a stop left open, once.
+    repo.delete_prompt_logs_for_users([student])
+    assert {row["user_id"] for row in rows().values()} == {None}
+    repo.save_voice_conversation(conversation("mine", tokens=tokens, conversation_cost_usd=0.5))
+    restart = start + timedelta(hours=1)
+    assert repo.end_interrupted_voice_conversations(restart) == 4
+    assert repo.end_interrupted_voice_conversations(restart) == 0
+    mine = rows()["mine"]
+    assert (mine["end_reason"], bool(mine["incomplete"]), mine["output_text_tokens"]) == ("router_restarted", True, 60)
+    assert mine["conversation_cost_usd"] == 0.5
+    assert rows()["known"]["end_reason"] == "client_close"
+    # Only "mine" adds a record. A row that lost its person cannot have one.
+    assert token_usage() == [counted]
+    assert repo.voice_conversation_cost(student, *december) == VoiceConversationCost(1, 0.5, 0, 1)

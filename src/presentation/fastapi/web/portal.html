@@ -935,7 +935,7 @@
     }
 
     function sessionTextModels(session) {
-      const shelfFlags = ['decisionShelf', 'imageShelf', 'embeddingsShelf', 'speechShelf', 'speechTranscriptionShelf', 'liveShelf'];
+      const shelfFlags = ['decisionShelf', 'imageShelf', 'embeddingsShelf', 'speechShelf', 'speechTranscriptionShelf', 'liveShelf', 'realtimeShelf'];
       return sessionModels(session).filter((model) => !shelfFlags.some((flag) => model[flag] === true));
     }
 
@@ -1062,6 +1062,7 @@
       const ttsOn = sessionHasShelf(session, 'speechShelf');
       const speechOn = sessionHasShelf(session, 'speechTranscriptionShelf');
       const liveOn = sessionHasShelf(session, 'liveShelf');
+      const realtimeOn = sessionHasShelf(session, 'realtimeShelf');
       const promptOn = sessionPromptLoggingEnabled(session);
       const decisionOn = sessionHasShelf(session, 'decisionShelf');
       const chip = (name, on, title) => `<span class="capability-chip ${on ? 'is-on' : 'is-off'}"${title ? ` title="${escapeHtml(title)}"` : ''}>${escapeHtml(name)} ${on ? '開' : '關'}</span>`;
@@ -1073,7 +1074,7 @@
         ? capabilityToggleHtml('session-web-search-toggle', '開啟後，這堂課的 Coding Agent 可以搜尋公開網路，並讀取指定的公開網頁', searchOn, `toggleSessionWebSearch(${classId}, ${session.id}, this.checked, this)`, `網路搜尋與讀取 ${searchOn ? '開' : '關'}`)
         : chip('網路搜尋與讀取', searchOn, '');
       return `<div class="session-capabilities${allowOwnerActions ? '' : ' session-capabilities-readonly'}">
-        ${chip('生圖', imageOn, '')}${chip('嵌入', embeddingsOn, '')}${chip('文字轉語音（TTS）', ttsOn, '')}${chip('語音轉文字（STT）', speechOn, '上傳音檔／即時語音轉文字（STT）')}${chip('即時對話（Live）', liveOn, '語音和視訊即時對話')}${chip('決策', decisionOn, '決策模型')}${prompt}${search}
+        ${chip('生圖', imageOn, '')}${chip('嵌入', embeddingsOn, '')}${chip('文字轉語音（TTS）', ttsOn, '')}${chip('語音轉文字（STT）', speechOn, '上傳音檔／即時語音轉文字（STT）')}${chip('即時對話（Live）', liveOn, '語音和視訊即時對話')}${chip('語音對話（Realtime）', realtimeOn, '用聲音和 AI 對話')}${chip('決策', decisionOn, '決策模型')}${prompt}${search}
       </div>`;
     }
 
@@ -2156,6 +2157,8 @@
       return preview || '—';
     }
 
+    const VOICE_CONVERSATION_ENDPOINT = '/v1/realtime/conversation';
+
     const ENDPOINT_TAGS = {
       '/v1/chat/completions': ['chat-completions', 'tag-endpoint-chat'],
       '/v1/responses': ['responses', 'tag-endpoint-responses'],
@@ -2164,6 +2167,7 @@
       '/v1/audio/speech': ['audio-speech', 'tag-endpoint-audio'],
       '/v1/audio/transcriptions': ['transcriptions', 'tag-endpoint-audio'],
       '/v1/realtime': ['realtime', 'tag-endpoint-audio'],
+      [VOICE_CONVERSATION_ENDPOINT]: ['voice-conversation', 'tag-endpoint-audio'],
       '/v1/decisions': ['decisions', 'tag-endpoint-chat'],
       '/v1/search': ['search', 'tag-endpoint-web'],
       '/v1/fetch': ['fetch', 'tag-endpoint-web'],
@@ -2303,6 +2307,21 @@
         ? `助手回覆${assistantChars ? ` · ${assistantChars.toLocaleString()} 字` : ''}${truncated ? ' · 已截斷' : ''}`
         : '助手回覆';
 
+      const copyBtn = document.getElementById('copyPromptResponseBtn');
+      if (copyBtn) copyBtn.disabled = !assistantText;
+
+      // Two people speak in turn, so both sides go into one block in their order.
+      if (endpoint === VOICE_CONVERSATION_ENDPOINT) {
+        const talk = formatLogDetailMessagesBlock(messages, ['user', 'system', 'tool', 'assistant']);
+        container.innerHTML = `
+        <div class="log-detail-section">
+          <div class="log-detail-section-head">對話</div>
+          <pre class="log-detail-block">${escapeHtml(talk || '（沒有內容）')}</pre>
+        </div>
+      `;
+        return;
+      }
+
       container.innerHTML = `
         <div class="log-detail-section">
           <div class="log-detail-section-head">使用者</div>
@@ -2315,9 +2334,6 @@
             : '<div class="log-detail-empty">（無回覆）</div>'}
         </div>
       `;
-
-      const copyBtn = document.getElementById('copyPromptResponseBtn');
-      if (copyBtn) copyBtn.disabled = !assistantText;
     }
 
     async function copyPromptResponse() {
@@ -4058,6 +4074,7 @@ snippets:
       { id: 'speech', label: '文字轉語音（TTS）' },
       { id: 'speech_transcription', label: '語音轉文字（STT）' },
       { id: 'live', label: '即時對話（Live）' },
+      { id: 'realtime', label: '語音對話（Realtime）' },
     ];
     let routerModelTemplate = null;
 
@@ -4314,22 +4331,36 @@ snippets:
       return draft;
     }
 
+    // Step 5: swap a model with the one before it on the same shelf.
+    function moveDraftShelfModelEarlier(draft, modelId) {
+      const models = draft.models || [];
+      const at = models.findIndex((model) => model.id === modelId);
+      const shelf = modelShelf(models[at]);
+      let before = at - 1;
+      while (before >= 0 && modelShelf(models[before]) !== shelf) before -= 1;
+      if (before < 0) return;
+      [models[before], models[at]] = [models[at], models[before]];
+    }
+
     // Step 5: the other-feature shelves, one card each. `allModels` marks the shelves an
     // All Models provider's whole list can fill; `ownList: false` marks a shelf that no
-    // provider splits out, so there is no list to ask for.
+    // provider splits out, so there is no list to ask for; `ordered` lets the teacher move a
+    // model earlier, because vcr-auto uses the shelf in this order.
     const MODEL_WIZARD_EXTRA_KINDS = [
       { shelf: 'image', label: '生圖', hint: '學生可以請 AI 產生圖片', allModels: false },
       { shelf: 'embeddings', label: '嵌入', hint: '把文字轉成向量，用來做搜尋或比對', allModels: false },
       { shelf: 'speech', label: '文字轉語音（TTS）', hint: '把文字念出來', allModels: true },
       { shelf: 'speech_transcription', label: '語音轉文字（STT）', hint: '把錄音轉成文字', allModels: true },
       { shelf: 'live', label: '即時對話（Live）', hint: '語音和視訊即時對話。學生也能開視訊，聲音和影像會送到 OpenAI。', allModels: true, ownList: false },
+      { shelf: 'realtime', label: '語音對話（Realtime）', hint: '用聲音和 AI 對話，沒有視訊。聲音會送到 OpenAI。', allModels: true, ownList: false, ordered: true },
     ];
 
     function modelWizardExtrasView(draft) {
       const models = (draft && draft.models) || [];
       return MODEL_WIZARD_EXTRA_KINDS.map((kind) => {
-        const on = models.filter((model) => modelShelf(model) === kind.shelf).map((model) => ({
+        const on = models.filter((model) => modelShelf(model) === kind.shelf).map((model, index) => ({
           id: model.id, name: model.name || model.id, provider: modelIdPrefix(model.id),
+          canMoveEarlier: Boolean(kind.ordered) && index > 0,
         }));
         return {
           shelf: kind.shelf,
@@ -4436,7 +4467,7 @@ snippets:
         const shelf = escapeHtml(card.shelf);
         const chips = card.models.length
           ? card.models.map((model) => `<span class="wizard-extra-chip">${escapeHtml(model.name)} <span class="wizard-text-provider">${escapeHtml(model.provider)}</span><code>${escapeHtml(model.id)}</code>
-              <button type="button" class="wizard-extra-remove" data-shelf="${shelf}" data-model-id="${escapeHtml(model.id)}" aria-label="移除 ${escapeHtml(model.name)}" onclick="onModelWizardExtraRemove(this)">✕</button></span>`).join('')
+              ${model.canMoveEarlier ? `<button type="button" class="btn-secondary wizard-small-btn" data-extra-earlier="${escapeHtml(model.id)}" aria-label="把 ${escapeHtml(model.name)} 往前" onclick="onModelWizardExtraEarlier(this.getAttribute('data-extra-earlier'))">往前</button>` : ''}<button type="button" class="wizard-extra-remove" data-shelf="${shelf}" data-model-id="${escapeHtml(model.id)}" aria-label="移除 ${escapeHtml(model.name)}" onclick="onModelWizardExtraRemove(this)">✕</button></span>`).join('')
           : '<span class="hint">未開啟</span>';
         return `<div class="wizard-extra-card" data-extra-card="${shelf}">
             <div class="wizard-extra-head"><span><strong>${escapeHtml(card.label)}</strong> <span class="hint">${escapeHtml(card.hint)}</span></span>
@@ -4476,6 +4507,8 @@ snippets:
         tiers: (draft.autoTiers || []).map((tier) => [tier.id, tier.name, tier.description]),
         // Order matters: it is the selector fallback order (優先, 備用 1, …).
         selector: [...(draft.selectorShelf || [])],
+        // Order matters: vcr-auto uses the realtime shelf in this order.
+        realtime: (draft.models || []).filter((model) => modelShelf(model) === 'realtime').map((model) => model.id),
         modelTiers: (draft.models || []).map((model) => `${model.id}\u0000${model.autoTier || ''}`).sort(),
       });
     }
@@ -5006,6 +5039,7 @@ snippets:
       delete model.speechShelf;
       delete model.speechTranscriptionShelf;
       delete model.liveShelf;
+      delete model.realtimeShelf;
     }
 
     function applyShelf(model, shelf) {
@@ -5016,6 +5050,7 @@ snippets:
       else if (shelf === 'speech') model.speechShelf = true;
       else if (shelf === 'speech_transcription') model.speechTranscriptionShelf = true;
       else if (shelf === 'live') model.liveShelf = true;
+      else if (shelf === 'realtime') model.realtimeShelf = true;
     }
 
     function modelShelf(model) {
@@ -5026,6 +5061,7 @@ snippets:
       if (model.speechShelf === true) return 'speech';
       if (model.speechTranscriptionShelf === true) return 'speech_transcription';
       if (model.liveShelf === true) return 'live';
+      if (model.realtimeShelf === true) return 'realtime';
       return 'text';
     }
 
@@ -5334,6 +5370,11 @@ snippets:
 
     function onModelWizardExtraRemove(button) {
       checkDraftShelfModel(sessionChatModelsDraft, button.getAttribute('data-model-id'), false, '', button.getAttribute('data-shelf'));
+      renderSessionChatModelsList();
+    }
+
+    function onModelWizardExtraEarlier(modelId) {
+      moveDraftShelfModelEarlier(sessionChatModelsDraft, modelId);
       renderSessionChatModelsList();
     }
 
@@ -5891,6 +5932,7 @@ snippets:
           prompt_tokens: session?.prompt_tokens ?? 0,
           completion_tokens: session?.completion_tokens ?? 0,
           total_tokens: session?.total_tokens ?? 0,
+          voice_conversations: session?.voice_conversations ?? null,
         };
       });
     }
@@ -5948,10 +5990,30 @@ snippets:
       }
     }
 
+    // known_usd leaves out each unknown cost, so the unknown ones show beside it and never as 0.
+    function voiceConversationCostHtml(cost) {
+      if (!cost) return '-';
+      const allUnknown = cost.unknown === cost.conversations && !cost.known_usd;
+      const tiny = cost.known_usd > 0 && cost.known_usd < 0.0001;
+      const amount = allUnknown ? '未知' : tiny ? '&lt;0.0001' : cost.known_usd.toFixed(4);
+      const marks = [
+        [allUnknown ? 0 : cost.unknown, `${cost.unknown} 次未知`, 'tag-expired'],
+        [cost.incomplete, `${cost.incomplete} 次不完整`, 'tag-expired'],
+        [cost.running, `${cost.running} 次進行中`, 'tag-active'],
+      ];
+      return `<span class="tag-row"><span>${amount}</span>${marks.map(([count, label, cls]) =>
+        count ? ` <span class="tag ${cls}">${label}</span>` : '').join('')}</span>`;
+    }
+
     function renderUsageTable(items) {
       if (!items.length) return '<p class="hint">尚無用量資料</p>';
+      const marks = [
+        ['unknown', '未知：對話有部分或全部的費用沒有設定價格，沒有算進金額。'],
+        ['incomplete', '不完整：有些用量沒有收到，實際金額可能更高。'],
+        ['running', '進行中：對話還沒結束，金額只算到目前為止。'],
+      ].filter(([name]) => items.some(item => item.voice_conversations?.[name])).map(([, meaning]) => meaning);
       return `<table>
-        <tr><th>學生</th><th>Email</th><th>Prompt</th><th>Completion</th><th>Total</th></tr>
+        <tr><th>學生</th><th>Email</th><th>Prompt</th><th>Completion</th><th>Total</th><th>語音對話金額（US$）</th></tr>
         ${items.map(item => `
           <tr>
             <td>${escapeHtml(item.name || '-')}</td>
@@ -5959,9 +6021,11 @@ snippets:
             <td>${item.prompt_tokens ?? 0}</td>
             <td>${item.completion_tokens ?? 0}</td>
             <td>${item.total_tokens ?? 0}</td>
+            <td>${voiceConversationCostHtml(item.voice_conversations)}</td>
           </tr>
         `).join('')}
-      </table>`;
+      </table>
+      <p class="hint">語音對話金額是估計值，包含字幕費用；正式帳單以 OpenAI 為準。${marks.map(meaning => `<br>${meaning}`).join('')}</p>`;
     }
 
     async function loadUsage() {

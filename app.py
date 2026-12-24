@@ -23,6 +23,7 @@ from src.infrastructure.jobs.upstream_model_catalog_job import (
     fill_catalog_round,
     run_upstream_model_catalog_refresh,
 )
+from src.infrastructure.jobs.voice_conversation_job import end_interrupted_voice_conversations
 from src.infrastructure.logging.console_logging import start_console_logging, stop_console_logging
 from src.infrastructure.logging.signal_forwarder import start_signal_forwarding
 
@@ -48,6 +49,7 @@ async def application_lifespan(app_container):
     audio_list_tasks: list[asyncio.Task] = []
     live_use_case = getattr(app_container, "live_use_case", None)
     audio_capabilities = getattr(app_container, "audio_capabilities", None)
+    api_key_repo = getattr(app_container, "api_key_repo", None)
     try:
         if app_container.archive_repo is not None:
             archive_task = asyncio.create_task(
@@ -57,6 +59,8 @@ async def application_lifespan(app_container):
                 )
             )
         await app_container.llm_gateway.startup()
+        if api_key_repo is not None:
+            await end_interrupted_voice_conversations(api_key_repo)
         if audio_capabilities is not None:
             audio_list_tasks.append(asyncio.create_task(audio_capabilities.fill()))
         if app_container.portal_use_case is not None:
@@ -108,7 +112,15 @@ register_error_handlers(app)
 app.add_middleware(ApiKeyMiddleware, auth_use_case=container.auth_use_case)
 
 # Routers
-app.include_router(create_api_router(container.api_use_case))
+app.include_router(
+    create_api_router(
+        container.api_use_case,
+        realtime_prices=container.router_settings.realtime.prices if container.router_settings is not None else None,
+        realtime_caption_prices=(
+            container.router_settings.realtime.caption_prices if container.router_settings is not None else None
+        ),
+    )
+)
 if container.live_use_case is not None:
     app.include_router(create_live_router(container.live_use_case, container.api_use_case))
 if container.key_check_use_case is not None and container.key_check_rate_limiter is not None:

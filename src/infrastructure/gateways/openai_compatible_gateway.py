@@ -45,7 +45,11 @@ from src.infrastructure.gateways.credit_exhaustion_error import (
     credit_exhaustion_error,
     default_credit_exhaustion_message,
 )
-from src.infrastructure.gateways.realtime_proxy import RealtimeUpstreamTarget, http_base_to_realtime_ws_url
+from src.infrastructure.gateways.realtime_proxy import (
+    RealtimeUpstreamTarget,
+    http_base_to_conversation_ws_url,
+    http_base_to_realtime_ws_url,
+)
 from src.infrastructure.gateways.slot_policy import wait_for_pool_slot
 from src.infrastructure.gateways.upstream_key_pool import NoSelectableUpstreamKeyError, UpstreamKeyPool
 
@@ -109,14 +113,21 @@ class OpenAICompatibleGateway:
         if pool is not None:
             await pool.release(index)
 
-    def realtime_target_for_slot(self, upstream_model: str, index: int) -> RealtimeUpstreamTarget:
+    def realtime_target_for_slot(
+        self, upstream_model: str, index: int, *, conversation: bool = False
+    ) -> RealtimeUpstreamTarget:
         pool = self._ensure_pool()
         if pool is None or not self.provider.base_url:
             raise ServiceUnavailableError(f"{self.provider.name} unavailable: missing base_url")
+        base_url = self.provider.base_url
         return RealtimeUpstreamTarget(
             provider_name=self.provider.name,
             upstream_model=upstream_model,
-            ws_url=http_base_to_realtime_ws_url(self.provider.base_url),
+            ws_url=(
+                http_base_to_conversation_ws_url(base_url, upstream_model)
+                if conversation
+                else http_base_to_realtime_ws_url(base_url)
+            ),
             api_key=pool.key_at(index),
         )
 

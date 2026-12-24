@@ -1,8 +1,12 @@
-from collections.abc import Callable
+import asyncio
+from collections.abc import Awaitable, Callable, Mapping
+from datetime import UTC, datetime
 from typing import Any
 
 from contextlib import aclosing, suppress
+from functools import partial
 
+from anyio import CancelScope
 from fastapi import APIRouter, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
@@ -13,6 +17,7 @@ from src.application.audio_request_adjustment import AdjustedAudioRequest, asks_
 from src.application.dto.chat_dto import ChatCompletionInputDto
 from src.application.use_cases.api_use_case import ApiUseCase
 from src.application.use_cases.auth_use_case import AuthUseCase
+from src.application.use_cases.voice_conversation_use_case import VoiceConversationUseCase
 from src.domain.errors import (
     AppError,
     AuthenticationError,
@@ -24,7 +29,9 @@ from src.domain.errors import (
     SpeechTranscriptionNotSupportedError,
     UpstreamBusyError,
     UpstreamServiceError,
+    VoiceConversationError,
 )
+from src.domain.voice_conversation_usage import TokenPrices
 from src.presentation.fastapi.auth_errors import resolve_auth_error
 from src.presentation.fastapi.auth_responses import openai_auth_error_response
 from src.presentation.fastapi.error_handlers import (
@@ -38,7 +45,9 @@ from src.presentation.fastapi.openai_errors import (
     openai_stream_error_bytes,
     openai_stream_responses_error_bytes,
 )
+from src.infrastructure.gateways.program_farewell import close_socket, say_goodbye
 from src.infrastructure.gateways.realtime_proxy import (
+    CaptionSender,
     RealtimeTranscript,
     UpstreamConnect,
     proxy_realtime_session,
@@ -143,7 +152,8 @@ def _upstream_error_message(exc: UpstreamServiceError) -> str:
 async def _default_realtime_connect(url: str, headers: dict[str, str]):
     import websockets
 
-    return await websockets.connect(url, additional_headers=headers)
+    # The default of 1 MiB ends the connection when OpenAI sends a whole recording in one event.
+    return await websockets.connect(url, additional_headers=headers, max_size=16 * 1024 * 1024)
 
 
 _REALTIME_CLOSES: tuple[tuple[type[AppError], int, str], ...] = (
@@ -163,10 +173,14 @@ def _realtime_failure(exc: AppError) -> tuple[int, str, str]:
     for error_class, close_code, reason in _REALTIME_CLOSES:
         if isinstance(exc, error_class):
             return close_code, reason, message
+    if isinstance(exc, VoiceConversationError):
+        return 1008, exc.code, message
     return 1011, "realtime_proxy_error", message
 
 
-async def _close_realtime(ws: WebSocket, close_code: int, reason: str, message: str | None = None) -> None:
+async def _close_realtime(
+    ws: WebSocket, close_code: int, reason: str, message: str | None = None, *, answer_by: float | None = None
+) -> None:
     """Close the socket. With a message, first send it as an OpenAI Realtime `error` event."""
     # The client may be gone already. Then there is nobody to tell.
     with suppress(RuntimeError, WebSocketDisconnect):
@@ -174,7 +188,28 @@ async def _close_realtime(ws: WebSocket, close_code: int, reason: str, message: 
             error_type = "invalid_request_error" if close_code == 1008 else "server_error"
             body = make_openai_error_body(message, error_type=error_type, code=reason)
             await ws.send_json({"type": "error", **body})
-        await ws.close(code=close_code, reason=reason)
+        await close_socket(ws, close_code, reason, answer_by)
+
+
+def _log_voice_conversation_failure(ws: WebSocket, failure: Exception) -> None:
+    """The operator sees more of the failure than the student, and does not see a refusal."""
+    if not isinstance(failure, AppError) or isinstance(failure, (UpstreamServiceError, ServiceUnavailableError)):
+        log_operational_failure("WS", ws.url.path, failure)
+
+
+async def _close_voice_conversation(
+    ws: WebSocket, failure: Exception | None, answer_by: float | None = None
+) -> None:
+    """Close the socket of a Voice Conversation."""
+    if failure is None:
+        await _close_realtime(ws, 1000, "", answer_by=answer_by)
+        return
+    if isinstance(failure, AppError):
+        await _close_realtime(ws, *_realtime_failure(failure), answer_by=answer_by)
+    else:
+        await _close_realtime(
+            ws, 1011, "realtime_proxy_error", UNEXPECTED_STUDENT_MESSAGE, answer_by=answer_by
+        )
 
 
 def create_api_router(
@@ -182,10 +217,22 @@ def create_api_router(
     *,
     auth_use_case: AuthUseCase | None = None,
     realtime_connect: UpstreamConnect | None = None,
+    realtime_prices: Mapping[str, TokenPrices] | None = None,
+    realtime_caption_prices: Mapping[str, float] | None = None,
+    realtime_clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    realtime_sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
 ) -> APIRouter:
     router = APIRouter(tags=["API"])
     auth = auth_use_case or AuthUseCase(api_key_repo=api_use_case.api_key_repo)
     connect = realtime_connect or _default_realtime_connect
+    voice_conversations = VoiceConversationUseCase(
+        api_use_case,
+        connect,
+        prices=realtime_prices,
+        caption_prices=realtime_caption_prices,
+        clock=realtime_clock,
+        sleep=realtime_sleep,
+    )
 
     @router.get("/health")
     async def health():
@@ -432,7 +479,7 @@ def create_api_router(
         data = await api_use_case.web_fetch(req.urls, req.query, api_key, client_ip, auth_context)
         return JSONResponse(content=data)
 
-    async def _shelf_models(request: Request, loader):
+    async def _for_key_holder(request: Request, loader):
         api_key = _extract_api_key(request)
         client_ip = _client_ip(request)
         auth_context = getattr(request.state, "auth_context", None)
@@ -443,15 +490,23 @@ def create_api_router(
 
     @router.get("/v1/audio/speech/models")
     async def speech_models(request: Request):
-        return await _shelf_models(request, api_use_case.speech_models)
+        return await _for_key_holder(request, api_use_case.speech_models)
 
     @router.get("/v1/audio/transcriptions/models")
     async def transcription_models(request: Request):
-        return await _shelf_models(request, api_use_case.transcription_models)
+        return await _for_key_holder(request, api_use_case.transcription_models)
+
+    @router.get("/v1/realtime/models")
+    async def realtime_models(request: Request):
+        return await _for_key_holder(request, api_use_case.realtime_models)
+
+    @router.get("/v1/realtime/usage")
+    async def realtime_usage(request: Request):
+        return await _for_key_holder(request, voice_conversations.usage)
 
     @router.get("/v1/decisions/models")
     async def decision_models(request: Request):
-        return await _shelf_models(request, api_use_case.decision_models)
+        return await _for_key_holder(request, api_use_case.decision_models)
 
     def _audio_speech_media_type(response_format: str | None) -> str:
         if response_format == "pcm":
@@ -627,7 +682,7 @@ def create_api_router(
         return None
 
     @router.websocket("/v1/realtime")
-    async def realtime_proxy(ws: WebSocket, model: str = Query(default="")):
+    async def realtime_proxy(ws: WebSocket, model: str = Query(default=""), intent: str = Query(default="")):
         # Accept first: a browser cannot read why a socket closed before the accept.
         await ws.accept()
         api_key = _extract_ws_api_key(ws) or ""
@@ -637,28 +692,56 @@ def create_api_router(
             await _close_realtime(ws, 1008, "invalid_api_key", error.message)
             return
         try:
+            conversation = voice_conversations.is_asked_for(model, intent, auth_context)
+        except AppError as exc:
+            await _close_realtime(ws, *_realtime_failure(exc))
+            return
+        if conversation:
+            await voice_conversations.run(
+                ws,
+                model,
+                auth_context,
+                partial(_close_voice_conversation, ws),
+                log_failure=partial(_log_voice_conversation_failure, ws),
+                api_key=api_key,
+                client_ip=_client_ip(ws),
+            )
+            return
+        try:
             target, release, producing_model = await api_use_case.open_realtime(model, auth_context)
         except AppError as exc:
             await _close_realtime(ws, *_realtime_failure(exc))
             return
 
         transcript = RealtimeTranscript()
-        try:
-            await proxy_realtime_session(ws, target, transcript, connect=connect)
-            await _close_realtime(ws, 1000, "")
-        except AppError as exc:
-            await _close_realtime(ws, *_realtime_failure(exc))
-        except Exception:
-            await _close_realtime(ws, 1011, "realtime_proxy_error", UNEXPECTED_STUDENT_MESSAGE)
-        finally:
-            if release is not None:
-                await release()
-            api_use_case.log_realtime_transcription(
-                producing_model,
-                api_key,
-                _client_ip(ws),
-                auth_context,
-                transcript.text(),
-            )
+        end: tuple[int, str] | tuple[int, str, str] = (1000, "")
+        async with CaptionSender(ws) as to_client:
+            try:
+                await proxy_realtime_session(ws, to_client, target, transcript, connect=connect)
+            except AppError as exc:
+                end = _realtime_failure(exc)
+            except Exception:
+                end = (1011, "realtime_proxy_error", UNEXPECTED_STUDENT_MESSAGE)
+            finally:
+                # The captions are over. The log and the slot do not wait for a slow program.
+                try:
+                    # No await before it, so a cancelled request cannot cut it off.
+                    api_use_case.log_realtime_transcription(
+                        producing_model,
+                        api_key,
+                        _client_ip(ws),
+                        auth_context,
+                        transcript.text(),
+                    )
+                finally:
+                    if release is not None:
+                        with CancelScope(shield=True):
+                            await release()
+
+            async def tell(answer_by: float) -> None:
+                await to_client.send_the_rest()
+                await _close_realtime(ws, *end, answer_by=answer_by)
+
+            await say_goodbye(ws, tell, realtime_sleep)
 
     return router

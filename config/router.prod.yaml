@@ -77,6 +77,30 @@ routing:
 web_search:
   api_key_env: "TAVILY_API_KEY"
 
+# Prices of Voice Conversations (ADR 0118), from https://developers.openai.com/api/docs/pricing on
+# 2026-12-24. Change them when OpenAI does: the costs that are stored already do not change.
+# A model that is not here can be used, and its cost is unknown. A bad price stops the start.
+realtime:
+  # US dollars for 1M tokens.
+  prices:
+    "openai@gpt-realtime-2.1":
+      audio_input: 32.00
+      audio_input_cached: 0.40
+      audio_output: 64.00
+      text_input: 4.00
+      text_input_cached: 0.40
+      text_output: 24.00
+    "openai@gpt-realtime-2.1-mini":
+      audio_input: 10.00
+      audio_input_cached: 0.30
+      audio_output: 20.00
+      text_input: 0.60
+      text_input_cached: 0.06
+      text_output: 2.40
+  # Captions of the person's words: US dollars for one minute.
+  caption_prices:
+    "openai@gpt-transcribe": 0.0045
+
 # OAuth Clients (ADR 0094). Production needs VCR_OAUTH_SIGNING_KEY: see guide/DEPLOYMENT.md (簽章金鑰).
 oauth:
   # Registered Clients (ADR 0106) register themselves at POST /oauth/register. Each redirect URI

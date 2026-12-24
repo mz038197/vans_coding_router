@@ -84,6 +84,24 @@ Examples:
 
 Bare names such as `qwen3-coder-next` are rejected with **400**. Use `GET /v1/models` to copy prefixed IDs.
 
+[Voice Conversations](#voice-conversations) use the keys of the `openai` provider, so they need no key of their own. Their prices are in the same file, in US dollars:
+
+```yaml
+realtime:
+  prices: # for 1M tokens
+    "openai@gpt-realtime-2.1":
+      audio_input: 32.00
+      audio_input_cached: 0.40
+      audio_output: 64.00
+      text_input: 4.00
+      text_input_cached: 0.40
+      text_output: 24.00
+  caption_prices: # for one minute
+    "openai@gpt-transcribe": 0.0045
+```
+
+Change them when OpenAI does. The costs that are stored already do not change. A model without a price works, but its cost is unknown. A price entry that is wrong or not complete stops the start of the router.
+
 ## Student BYOK
 
 After redeeming an invite code, students configure their client with:
@@ -108,11 +126,158 @@ Supported endpoints:
   - The router starts an OpenAI transcription session with the model in the URL. A `session.update` can set the audio format, the language and more, but it cannot change the model.
   - Send audio with `input_audio_buffer.append` (24 kHz mono PCM16 by default). `gpt-live-transcribe` sends text while the audio arrives. Send `input_audio_buffer.commit` at the end of each turn to get the final text.
   - When the router refuses or loses a session, it sends an `error` event with `code` and `message`, and then closes the socket. The close reason is the same `code`.
+  - With `vcr-auto`, you must add `&intent=transcription` to get captions. Without it, `vcr-auto` asks for a conversation. See [Voice Conversations](#voice-conversations).
+- `WS /v1/realtime?model=openai@gpt-realtime-2.1` (talk with a realtime model by sound; needs a realtime-shelf Model ID or `vcr-auto`; see [Voice Conversations](#voice-conversations))
+- `GET /v1/realtime/models` (the realtime-shelf Model IDs for Voice Conversations)
+- `GET /v1/realtime/usage` (the estimated cost of your Voice Conversations this month)
 - `GET /v1/live/models`
 - `POST /v1/live/sessions` (start a GPT-Live call over WebRTC; needs a live-shelf Model ID, e.g. `openai@gpt-live-1.2`, or `vcr-auto`; see [Live Calls](#live-calls))
 - `POST /v1/live/sessions/{call_id}/heartbeat` (every 15 seconds)
 - `POST /v1/live/sessions/{call_id}/close`
 - `GET /v1/live/usage` (your minutes this month)
+
+### Voice Conversations
+
+A program talks with a realtime model by sound, through the router. It uses the events of the [OpenAI Realtime API](https://developers.openai.com/api/docs/guides/realtime-conversations) over a WebSocket. The teacher must check a model on the shelf 語音對話（Realtime）. A Personal API Key uses the Router Model Template of its holder.
+
+This program sends one text question, prints the words of the answer and writes its sound to `answer.wav`. Install the package with `pip install "websockets>=14"`, and put your `vcr_sk_...` key into the environment variable `OPENAI_API_KEY`.
+
+```python
+import asyncio, base64, json, os, wave
+import websockets
+
+URL = "wss://ai.vanscoding.com/v1/realtime?model=vcr-auto"  # Picked Models: a Model ID from GET /v1/realtime/models
+HEADERS = {"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"}
+
+
+async def main():
+    sound = b""
+    async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
+        async def send(event):
+            await ws.send(json.dumps(event))
+
+        await send({"type": "session.update", "session": {
+            "type": "realtime",
+            "instructions": "你是親切的導遊，用一句話回答。",
+            "audio": {"output": {"voice": "marin"}},
+        }})
+        await send({"type": "conversation.item.create", "item": {
+            "type": "message", "role": "user",
+            "content": [{"type": "input_text", "text": "台南有什麼好吃的？"}],
+        }})
+        await send({"type": "response.create"})
+        async for message in ws:
+            event = json.loads(message)
+            if event["type"] == "response.output_audio.delta":
+                sound += base64.b64decode(event["delta"])
+            elif event["type"] == "response.output_audio_transcript.delta":
+                print(event["delta"], end="", flush=True)
+            elif event["type"] == "error":
+                print(event["error"]["code"], event["error"]["message"])
+                break
+            elif event["type"] == "response.done":
+                break
+    with wave.open("answer.wav", "wb") as file:  # 24 kHz mono PCM16
+        file.setnchannels(1)
+        file.setsampwidth(2)
+        file.setframerate(24000)
+        file.writeframes(sound)
+
+
+asyncio.run(main())
+```
+
+To speak in place of the text, send the microphone sound with `input_audio_buffer.append` (base64, 24 kHz mono PCM16 by default). OpenAI detects the end of your speech and answers by itself. When you speak during an answer, OpenAI stops the answer. Your program must then stop its own playback.
+
+OpenAI sends sound faster than real time. Read the events in a task of their own, also while your program plays the sound. The router keeps up to 8 MB (about 2 minutes of sound) for a program that reads slowly. If you read only as fast as you play, connect with `ping_timeout=None`. By default, the `websockets` package ends a connection itself when a pong is 20 seconds late.
+
+A browser WebSocket cannot send an `Authorization` header. The route also accepts the key in the address: `?model=vcr-auto&api_key=<key>`. The key is then a part of the address, so do not share or log that address, and do not write the key into the code of a page. A program that is not a browser can also use the header `x-api-key`.
+
+**Conversation or captions**: `/v1/realtime` does both. The address decides:
+
+| `model` | No `intent` | `intent=transcription` |
+|---------|-------------|------------------------|
+| A Model ID on the realtime shelf | Conversation | Refused (`voice_conversation_no_captions`) |
+| A Model ID on the speech-transcription shelf | Captions | Captions |
+| `vcr-auto` | Conversation | Captions |
+
+**An older program that uses `vcr-auto` for captions does not work without `&intent=transcription`.** Add it to the address. A program that names a captions model does not need it.
+
+Choose the address of a `vcr-auto` program in this way:
+
+- **Only captions**: add `&intent=transcription`.
+- **Only a conversation**: do not add `intent`.
+- **A conversation with captions of your words**: do not add `intent`. After the connect, turn on `audio.input.transcription` with a `session.update`, for example `{"type": "session.update", "session": {"type": "realtime", "audio": {"input": {"transcription": {}}}}}`.
+
+For `vcr-auto`, the models that the teacher checks decide only what is allowed. They do not change what the address means. When no realtime model is checked, `vcr-auto` without `intent` is refused (`voice_conversation_disabled`). It does not give captions.
+
+In a conversation, `vcr-auto` takes the first OpenAI model of the realtime shelf that is available.
+
+`GET /v1/realtime/models` answers in the OpenAI list format: `{"object": "list", "data": [{"id": "...", "object": "model"}]}`. With Picked Models it lists the checked Model IDs. With Automatic Models it lists only `vcr-auto`, also when the realtime shelf is empty. A Personal API Key gets `vcr-auto` and then its Model IDs, or an empty list.
+
+**Settings**: `session.update` and `response.create` follow the same rules. `truncation` and `audio.input` are only in `session.update`.
+
+| Field | What the router does |
+|-------|----------------------|
+| `instructions`, `output_modalities`, `tool_choice`, `parallel_tool_calls`, `audio.output` (`voice`, `format`) | Sends them to OpenAI |
+| Only in `session.update`: `audio.input` (`format`, `noise_reduction`, `turn_detection`), `audio.output.speed`, `include` | Sends them to OpenAI |
+| Only in `response.create`: `conversation`, `metadata` | Sends them to OpenAI |
+| `tools` | Accepts only `function` tools. Your program runs the function and sends the result back as a `function_call_output` item |
+| `max_output_tokens` | Keeps a number up to 2048. A larger number, `"inf"` or null becomes 2048 |
+| `truncation` | The router asks OpenAI to send at most 8000 tokens of the conversation into an answer. `instructions` and tools do not count. OpenAI should then drop the oldest part first. **In a test on 2026-12-24, OpenAI confirmed this setting but did not apply it**: longer conversations went into the answer in full, also with smaller limits. So do not rely on it to hold down the cost. You can set a smaller `token_limits.post_instructions` and another `retention_ratio`. `"auto"`, `"disabled"` and null become the setting of the router (8000, ratio 0.8) |
+| `audio.input.transcription` | Captions of your words. They are off by default and cost extra. An object turns them on, and null turns them off. The model is always `gpt-transcribe`, whatever `model` says. `languages`, `keywords` and `prompt` go to OpenAI. `language` becomes `languages`, and `delay` is dropped |
+| `reasoning.effort` | Accepts only `minimal` and `low`. More effort can cost more |
+| `model` | Accepts only the model in use, which changes nothing. To use another model, connect again |
+| `response.input` | Accepts only an empty list or null. Add text or sound with `conversation.item.create` |
+| `prompt`, `tracing`, `turn_detection.idle_timeout_ms` | Refused. Null is accepted |
+| Images, remote MCP tools, and each event or field that is not in the router's list | Refused |
+
+When the router refuses an event, it sends an `error` event with `code`, `message`, `param` (the path of the field) and `event_id` (the one of your event). OpenAI does not get any part of that event, and **the conversation goes on**. OpenAI's own `error` events also pass through, and most of them do not end the conversation.
+
+| Code | Meaning |
+|------|---------|
+| `voice_conversation_setting_refused` | A field, a value or an event is not allowed |
+| `voice_conversation_message_unreadable` | The message is binary or is not a JSON object |
+
+**The end**: the router ends a forgotten conversation by itself. A person has one conversation at a time, over all sittings and keys. You can start a new one at once, but it does not know the earlier one. The earlier one ends when OpenAI takes the new one. A new one that is refused changes nothing. In all the cases below, the router sends an `error` event with `code` and `message`, and then closes the socket. The close reason is the same `code`.
+
+**The end for a program that reads slowly**: at the end, the router drops the sound that it could not send within 1 second. So the last words of the model can be cut off. The text events still come, and then the reason. Sound that is already on its way comes before them. The router waits up to 2 minutes for your program to read all of it. After that, it drops the connection without a reason. Captions have the same 2 minutes.
+
+A program that is connected but reads nothing gets no reason. The conversation still ends by the rules of 3 minutes, 15 minutes or 8 MB. A program that vanished does not answer the pings of the router. Its connection ends 120 seconds after such a ping, or by the same rules when unread sound still waits.
+
+| Code | Close code | Meaning |
+|------|------------|---------|
+| `voice_conversation_idle` | 1008 | 3 minutes without activity. Activity is: you start or stop speaking, your program sends `input_audio_buffer.commit`, `conversation.item.create` or `response.create`, or the model answers. Sound without speech is not activity, and neither is one speech that goes on for 3 minutes without a pause |
+| `voice_conversation_time_limit` | 1008 | 15 minutes from the start, also during an answer |
+| `voice_conversation_replaced` | 1008 | You started a newer conversation, and OpenAI took it |
+| `voice_conversation_too_slow` | 1008 | Your program reads too slowly: more than 8 MB of events (about 2 minutes of sound) wait for it. The limit is lower when many programs are slow at the same time |
+| `voice_conversation_class_ended` | 1008 | The sitting ended, or its start moved to later |
+| `voice_conversation_key_invalid` | 1008 | The key does not work any more |
+| `voice_conversation_model_removed` | 1008 | The teacher unchecked the model in use |
+| `voice_conversation_check_failed` | 1008 | The router could not check the key and the sitting, three times in a row. Connect again later |
+| `invalid_api_key` | 1008 | At the start: the key is wrong or expired, or the sitting has not started |
+| `voice_conversation_disabled` | 1008 | At the start: no realtime model is checked for this key |
+| `model_not_allowed` | 1008 | At the start: this key cannot use this model name. A sitting with Automatic Models accepts only `vcr-auto` |
+| `voice_conversation_not_supported` | 1008 | At the start: the model is not an OpenAI model |
+| `voice_conversation_no_captions` | 1008 | At the start: `intent=transcription` with a realtime model |
+| `voice_conversation_user_required` | 1008 | At the start: the key has no holder |
+| `upstream_busy` | 1013 | At the start: all connections of the router to OpenAI are in use. Try again later |
+| `upstream_unavailable` | 1013 | The router cannot reach OpenAI, or the connection ended |
+| `upstream_error` | 1011 | OpenAI refused or ended the conversation. `message` gives the reason |
+| `realtime_proxy_error` | 1011 | An error in the router |
+
+The router checks the key and the shelf every 15 seconds. An address that gives captions has the codes of captions, such as `speech_transcription_disabled`.
+
+**Usage**: there is no monthly limit. `GET /v1/realtime/usage` gives the cost of your conversations in this month (Taiwan time), over all your sittings and keys. A conversation belongs to the month of its start.
+
+| Field | Meaning |
+|-------|---------|
+| `month` | The month, such as `2026-12` |
+| `estimated_cost_usd` | The estimate in US dollars, with captions. It is null when the only costs are unknown |
+| `has_unknown_cost` | `true`: a model or its captions have no price in the router, so the estimate leaves a part out |
+| `has_incomplete_usage` | `true`: the usage of an answer or a caption is missing, or the router cannot be sure that it is complete. The real cost can be higher |
+
+The bill of OpenAI is the final one. The router stores no sound. It stores the text of both sides as a Prompt Log when the sitting has Prompt Logs on, and always for a Personal API Key. Without captions, your spoken words are not in it.
 
 ### Live Calls
 
@@ -160,7 +325,7 @@ Image generation, Speech, and Speech Transcription for a Classroom API Key follo
 
 ```bash
 uv sync --frozen
-uv run uvicorn app:app --host 0.0.0.0 --port 8080
+uv run uvicorn app:app --host 0.0.0.0 --port 8080 --ws src.presentation.fastapi.websocket_protocol:PatientWebSocketProtocol --ws-ping-timeout 120
 ```
 
 Note: **local dev defaults to SQLite** (`~/.vans_coding_router/router.db`). When `DATABASE_URL` is set (production on Neon), the app uses **PostgreSQL**. Optional local Postgres verification:
@@ -168,5 +333,5 @@ Note: **local dev defaults to SQLite** (`~/.vans_coding_router/router.db`). When
 ```powershell
 docker compose up -d
 $env:DATABASE_URL = "postgresql://vcr:vcr@localhost:5432/vans_coding_router"
-uv run uvicorn app:app --reload
+uv run uvicorn app:app --reload --ws src.presentation.fastapi.websocket_protocol:PatientWebSocketProtocol --ws-ping-timeout 120
 ```

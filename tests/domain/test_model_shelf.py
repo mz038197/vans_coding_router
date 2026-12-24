@@ -1,6 +1,7 @@
 from src.domain.decision_model import is_decision_shelf_model
 from src.domain.model_shelf import (
     LIVE_SHELF_KEY,
+    REALTIME_SHELF_KEY,
     is_image_shelf_model,
     shelf_model_ids,
     student_side_document,
@@ -38,3 +39,44 @@ def test_a_student_chat_document_leaves_out_the_live_shelf():
 def test_a_model_cannot_be_on_live_and_another_shelf():
     with pytest.raises(ValueError, match="只能屬於一個架"):
         normalize_session_chat_language_models([{"models": [{"id": LIVE_ID, "liveShelf": True, "speechShelf": True}]}])
+
+
+REALTIME_ID = "openai@gpt-realtime-2.1"
+REALTIME_MINI_ID = "openai@gpt-realtime-2.1-mini"
+
+
+def test_realtime_models_are_on_the_realtime_shelf_only_and_keep_their_order():
+    document = normalize_session_chat_language_models(
+        [
+            {
+                "models": [
+                    {"id": REALTIME_MINI_ID, "realtimeShelf": True},
+                    {"id": "openrouter@text"},
+                    {"id": REALTIME_ID, "realtimeShelf": True},
+                ]
+            }
+        ]
+    )
+    assert shelf_model_ids(document, REALTIME_SHELF_KEY) == [REALTIME_MINI_ID, REALTIME_ID]
+    assert shelf_model_ids(document, LIVE_SHELF_KEY) == []
+    assert shelf_model_ids(document, "speechShelf") == []
+
+
+def test_a_student_chat_document_leaves_out_the_realtime_shelf_and_its_field():
+    document = student_side_document(
+        [
+            {
+                "models": [
+                    {"id": "openrouter@text", "realtimeShelf": False},
+                    {"id": REALTIME_ID, "realtimeShelf": True},
+                ]
+            }
+        ]
+    )
+    assert document == [{"models": [{"id": "openrouter@text"}]}]
+
+
+@pytest.mark.parametrize("other", ["speechShelf", "liveShelf", "speechTranscriptionShelf"])
+def test_a_model_cannot_be_on_realtime_and_another_shelf(other):
+    with pytest.raises(ValueError, match="只能屬於一個架"):
+        normalize_session_chat_language_models([{"models": [{"id": REALTIME_ID, "realtimeShelf": True, other: True}]}])

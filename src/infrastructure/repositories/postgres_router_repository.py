@@ -247,6 +247,40 @@ class PostgresRouterRepository(RouterRepositoryBase):
             conn.execute("CREATE INDEX IF NOT EXISTS live_calls_started_at ON live_calls(started_at)")
             conn.execute(
                 """
+                CREATE TABLE IF NOT EXISTS voice_conversations (
+                    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                    conversation_id TEXT NOT NULL UNIQUE,
+                    user_id INTEGER,
+                    class_id INTEGER,
+                    session_id INTEGER,
+                    model TEXT NOT NULL,
+                    started_at TEXT NOT NULL,
+                    ended_at TEXT,
+                    end_reason TEXT,
+                    input_audio_tokens INTEGER NOT NULL DEFAULT 0,
+                    input_text_tokens INTEGER NOT NULL DEFAULT 0,
+                    cached_audio_tokens INTEGER NOT NULL DEFAULT 0,
+                    cached_text_tokens INTEGER NOT NULL DEFAULT 0,
+                    output_audio_tokens INTEGER NOT NULL DEFAULT 0,
+                    output_text_tokens INTEGER NOT NULL DEFAULT 0,
+                    caption_seconds DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    conversation_cost_usd DOUBLE PRECISION,
+                    caption_cost_usd DOUBLE PRECISION,
+                    incomplete BOOLEAN NOT NULL DEFAULT FALSE
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS voice_conversations_user_started ON voice_conversations(user_id, started_at)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS voice_conversations_class_user ON voice_conversations(class_id, user_id)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS voice_conversations_session_user ON voice_conversations(session_id, user_id)"
+            )
+            conn.execute(
+                """
                 CREATE TABLE IF NOT EXISTS portal_sessions (
                     id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
                     user_id INTEGER NOT NULL REFERENCES users(id),

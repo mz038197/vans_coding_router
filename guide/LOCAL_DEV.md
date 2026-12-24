@@ -30,7 +30,7 @@ powershell -ExecutionPolicy Bypass -File scripts\run-local.ps1
 1. 若無設定檔，從 `config/router.example.yaml` 複製到 `%USERPROFILE%\.vans_coding_router\router.yaml`
 2. 設定 `VCR_CONFIG`、`PUBLIC_URL=http://127.0.0.1:8000`
 3. **清掉佔用 8000 埠的舊程序**（避免多個 uvicorn 同時 listen）
-4. 執行 `uv run uvicorn app:app --reload --host 127.0.0.1 --port 8000`
+4. 執行 `uv run uvicorn app:app --reload --host 127.0.0.1 --port 8000 --ws src.presentation.fastapi.websocket_protocol:PatientWebSocketProtocol --ws-ping-timeout 120`
 
 ### 驗證
 
