@@ -76,6 +76,7 @@ from src.domain.errors import (
     StatefulResponsesNotSupportedError,
     TtsDisabledError,
     VoiceConversationDisabledError,
+    VoiceConversationModelNotAllowedError,
     WebFetchDisabledError,
     WebFetchUnavailableError,
     WebSearchDisabledError,
@@ -455,7 +456,20 @@ class ApiUseCase:
         return self._shelf_student_list(auth_context, REALTIME_SHELF_KEY)
 
     def assert_realtime_allowed(self, auth_context: AuthContext | None, model_id: Any) -> None:
-        self._assert_shelf_allowed(auth_context, REALTIME_SHELF_KEY, model_id, VoiceConversationDisabledError)
+        only_vcr_auto = self.only_accepts_vcr_auto(auth_context)
+        try:
+            self._assert_shelf_allowed(
+                auth_context,
+                REALTIME_SHELF_KEY,
+                model_id,
+                lambda: VoiceConversationDisabledError(only_vcr_auto=only_vcr_auto),
+            )
+        except ModelNotAllowedError:
+            raise VoiceConversationModelNotAllowedError(only_vcr_auto=only_vcr_auto) from None
+
+    def only_accepts_vcr_auto(self, auth_context: AuthContext | None) -> bool:
+        """Whether the sitting has Automatic Models. A reason must then not send the student to a Model ID."""
+        return self._classroom_model_choice(auth_context) == AUTOMATIC_MODELS
 
     def realtime_shelf_model_ids(self, auth_context: AuthContext | None) -> list[str]:
         return self._shelf_model_ids(auth_context, REALTIME_SHELF_KEY)
@@ -465,9 +479,6 @@ class ApiUseCase:
         auth_context: AuthContext | None = None,
     ) -> dict[str, Any]:
         return self._shelf_student_list(auth_context, REALTIME_TRANSCRIPTION_SHELF_KEY)
-
-    def realtime_transcription_shelf_model_ids(self, auth_context: AuthContext | None) -> list[str]:
-        return self._shelf_model_ids(auth_context, REALTIME_TRANSCRIPTION_SHELF_KEY)
 
     async def decision_models(
         self,
@@ -760,7 +771,7 @@ class ApiUseCase:
         auth_context: AuthContext | None,
         shelf_key: str,
         model_id: Any,
-        disabled_error: type[Exception],
+        disabled_error: Callable[[], Exception],
     ) -> None:
         if self._held_personal_key(auth_context):
             self._assert_holder_shelf(
@@ -1213,7 +1224,7 @@ class ApiUseCase:
         self,
         shelf_ids: list[str],
         model_id: Any,
-        empty_error: type[Exception],
+        empty_error: Callable[[], Exception],
     ) -> None:
         if not shelf_ids:
             raise empty_error()

@@ -360,7 +360,7 @@ def test_the_operator_sees_each_failure_one_time(world, caplog, program, end, en
 
 
 def test_captions_give_up_the_reason_after_2_minutes_too(world):
-    with world.open(CAPTIONS):
+    with world.open(CAPTIONS, intent="transcription"):
         upstream = world.upstream()
         world.program.hangs = True
         upstream.emit(OPENAI_CLOSES)
@@ -397,7 +397,7 @@ def _assert_captions_ended(world, upstream) -> None:
 
 
 def test_captions_that_wait_do_not_hold_up_the_2_minutes(world):
-    with world.open(CAPTIONS):
+    with world.open(CAPTIONS, intent="transcription"):
         upstream = world.upstream()
         _captions_wait_and_openai_closes(world, upstream)
         world.clock.advance(120)
@@ -456,7 +456,7 @@ def test_the_program_learns_the_reason_when_the_log_of_captions_fails(world, mon
 
 
 def test_captions_that_wait_come_before_the_reason(world):
-    with world.open(CAPTIONS) as ws:
+    with world.open(CAPTIONS, intent="transcription") as ws:
         upstream = world.upstream()
         _captions_wait_and_openai_closes(world, upstream)
         world.clock.advance(119)
@@ -468,7 +468,7 @@ def test_captions_that_wait_come_before_the_reason(world):
 
 
 def test_a_program_that_leaves_gets_no_more_captions(world):
-    with world.open(CAPTIONS) as ws:
+    with world.open(CAPTIONS, intent="transcription") as ws:
         upstream = world.upstream()
         world.program.hangs = True
         upstream.emit(_caption(1), _caption(2))

@@ -44,7 +44,6 @@ def world(tmp_path):
     ("model", "intent", "realtime", "url"),
     [
         (REALTIME, None, (REALTIME,), CONVERSATION_URL),
-        (CAPTIONS, None, (REALTIME,), CAPTIONS_URL),
         (CAPTIONS, "transcription", (REALTIME,), CAPTIONS_URL),
         ("vcr-auto", None, (REALTIME,), CONVERSATION_URL),
         ("vcr-auto", "transcription", (REALTIME,), CAPTIONS_URL),
@@ -123,7 +122,7 @@ def test_a_key_with_no_user_gets_captions_and_no_conversation(world, fake_repo):
         for model in (REALTIME, "vcr-auto"):
             _refused(world, model, "voice_conversation_user_required", key="valid-key")
         for model in (CAPTIONS, "openai@gpt-realtime-whisper"):
-            with world.open(model, key="valid-key"):
+            with world.open(model, intent="transcription", key="valid-key"):
                 assert world.upstream().url == CAPTIONS_URL
 
 
