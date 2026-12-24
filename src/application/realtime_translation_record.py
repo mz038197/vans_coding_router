@@ -29,7 +29,7 @@ class RealtimeTranslationRecord(RelayedSessionRecord[RealtimeTranslation]):
     ) -> None:
         """`price` is for one minute of sound. None: it is not known."""
         super().__init__(clock=clock, sleep=sleep)
-        # All the sound that OpenAI got, with silence.
+        # All the sound that went to OpenAI, with silence.
         self.sound_bytes = 0
         self._repo = repo
         self._auth = auth
@@ -37,7 +37,7 @@ class RealtimeTranslationRecord(RelayedSessionRecord[RealtimeTranslation]):
         self._price = price
 
     def sound_sent(self, sound_bytes: int) -> None:
-        """OpenAI got this much sound more. It can be before OpenAI took the translation."""
+        """This much more sound is on its way to OpenAI. It can be before OpenAI took the translation."""
         self.sound_bytes += sound_bytes
         self.usage_changed()
 

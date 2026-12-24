@@ -426,6 +426,42 @@ def test_a_new_translation_that_is_over_when_openai_takes_it_does_not_end_the_ol
             assert ("assistant", "Good morning") in world.logged_turns("translation")
 
 
+def test_a_new_translation_that_asked_for_its_end_still_ends_the_old_one(world):
+    with world.open_translation() as old:
+        assert _goes_on(old, world.upstream())
+        world.openai.greets = False
+        with world.open_translation(TRANSLATE_NEXT) as new:
+            wait_for(lambda: len(world.openai.sockets) == 2)
+            second = world.upstream()
+            second.answers_session_close = False
+            # The program is still there, and waits for the last translation.
+            send_events(new, second, CLOSE)
+            second.emit({"type": "session.created", "session": {"id": "s2"}})
+            _assert_ended(world, old, "realtime_translation_replaced", slots_in_use=1)
+            assert new.receive_json()["type"] == "session.created"
+            assert _goes_on(new, second)
+
+
+def test_the_router_does_not_see_that_a_program_left_while_its_sound_waits(world):
+    with world.open_translation() as old:
+        assert _goes_on(old, world.upstream())
+        world.openai.greets = False
+        with world.open_translation(TRANSLATE_NEXT) as new:
+            wait_for(lambda: len(world.openai.sockets) == 2)
+            second = world.upstream()
+            wait_for(lambda: len(second.sent) == 1)
+            second.send_hangs = True
+            send_events(new, second, translation_sound(ONE_SECOND))
+            new.close()
+            second.emit({"type": "session.created", "session": {"id": "s2"}})
+            _assert_ended(world, old, "realtime_translation_replaced", slots_in_use=1)
+            # The timer still ends the new one.
+            world.clock.advance(180)
+            wait_for_timer(world, 5)
+            world.clock.advance(5)
+            wait_for(lambda: world.slots_in_use() == 0)
+
+
 def test_of_two_starts_at_the_same_moment_the_later_one_stays(small_world):
     world = small_world
     gate = world.openai.connect_gate = asyncio.Event()
