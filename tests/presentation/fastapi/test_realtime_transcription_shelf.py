@@ -157,14 +157,60 @@ def test_with_automatic_models_the_reason_points_to_vcr_auto(world, realtime, mo
     _gives_captions(world, "vcr-auto")
 
 
+def _follow(message: str, asked: str) -> str:
+    """The model that a student uses with `intent=transcription` after this reason."""
+    _, found, model = message.partition(ADD_INTENT)
+    assert found
+    return {"": asked, "，模型用 vcr-auto": "vcr-auto", "，模型用「即時字幕」的模型名稱": CAPTIONS}[model]
+
+
 @pytest.mark.parametrize("model", [CAPTIONS, "vcr-auto"])
 @pytest.mark.parametrize("realtime", [(), (REALTIME,)])
-def test_with_picked_models_the_reason_does_not_point_to_vcr_auto(world, realtime, model):
+def test_with_picked_models_the_advice_of_the_reason_gives_captions(world, realtime, model):
     world.check(realtime=realtime, captions=(CAPTIONS,), choice="picked")
     code = "model_not_allowed" if realtime else "voice_conversation_disabled"
     message = _refused(world, model, code, intent=None)
-    assert ADD_INTENT in message
     assert "vcr-auto" not in message
+    _gives_captions(world, _follow(message, model))
+
+
+@pytest.mark.parametrize(
+    ("realtime", "model", "code"),
+    [
+        ((), "vcr-auto", "voice_conversation_disabled"),
+        ((), CAPTIONS, "voice_conversation_disabled"),
+        ((REALTIME,), CAPTIONS, "model_not_allowed"),
+    ],
+)
+def test_with_automatic_models_the_advice_of_the_reason_gives_captions(world, realtime, model, code):
+    world.check(realtime=realtime, captions=(CAPTIONS,), choice="automatic")
+    _gives_captions(world, _follow(_refused(world, model, code, intent=None), model))
+
+
+@pytest.mark.parametrize(
+    ("realtime", "model", "code"),
+    [
+        ((), "vcr-auto", "voice_conversation_disabled"),
+        ((), CAPTIONS, "voice_conversation_disabled"),
+        ((REALTIME,), CAPTIONS, "model_not_allowed"),
+    ],
+)
+def test_with_a_personal_key_the_advice_of_the_reason_gives_captions(world, realtime, model, code):
+    key = world.personal_key(realtime=realtime, captions=(CAPTIONS,))
+    message = _refused(world, model, code, key=key, intent=None)
+    # This key accepts both kinds of names, so the reason names no model.
+    assert message.endswith(ADD_INTENT)
+    _gives_captions(world, _follow(message, model), key=key)
+
+
+@pytest.mark.parametrize("personal", [False, True])
+def test_the_reason_for_a_conversation_model_with_the_intent_points_to_a_captions_model(world, personal):
+    models = {"realtime": (REALTIME,), "captions": (CAPTIONS,)}
+    world.check(**models, choice="picked")
+    key = world.personal_key(**models) if personal else None
+    message = _refused(world, REALTIME, "voice_conversation_no_captions", key=key)
+    assert message.endswith("請拿掉網址的 intent=transcription，或改用字幕的模型")
+    _gives_captions(world, CAPTIONS, key=key)
 
 
 def _transcribe(world, model: str):
