@@ -189,6 +189,8 @@ asyncio.run(main())
 
 To speak in place of the text, send the microphone sound with `input_audio_buffer.append` (base64, 24 kHz mono PCM16 by default). OpenAI detects the end of your speech and answers by itself. When you speak during an answer, OpenAI stops the answer. Your program must then stop its own playback.
 
+OpenAI sends sound faster than real time. Read the events in a task of their own, also while your program plays the sound. The router keeps up to 8 MB (about 2 minutes of sound) for a program that reads slowly. If you read only as fast as you play, connect with `ping_timeout=None`: by default, the `websockets` package ends a connection itself when a pong is 20 seconds late.
+
 A browser WebSocket cannot send an `Authorization` header. The route also accepts the key in the address: `?model=vcr-auto&api_key=<key>`. The key is then a part of the address, so do not share or log that address, and do not write the key into the code of a page. A program that is not a browser can also use the header `x-api-key`.
 
 **Conversation or captions**: `/v1/realtime` does both. The address decides:
@@ -228,13 +230,14 @@ When the router refuses an event, it sends an `error` event with `code`, `messag
 | `voice_conversation_setting_refused` | A field, a value or an event is not allowed |
 | `voice_conversation_message_unreadable` | The message is binary or is not a JSON object |
 
-**The end**: the router ends a forgotten conversation by itself. A person has one conversation at a time, over all sittings and keys. You can start a new one at once, but it does not know the earlier one. In all the cases below, the router sends an `error` event with `code` and `message`, and then closes the socket. The close reason is the same `code`.
+**The end**: the router ends a forgotten conversation by itself. A person has one conversation at a time, over all sittings and keys. You can start a new one at once, but it does not know the earlier one. The earlier one ends when OpenAI takes the new one. A new one that is refused changes nothing. In all the cases below, the router sends an `error` event with `code` and `message`, and then closes the socket. The close reason is the same `code`. A program that takes no data gets neither of them in time: the router waits 5 seconds for it at the end. A program that does not answer a ping for 120 seconds loses its connection without an `error` event (close code 1011).
 
 | Code | Close code | Meaning |
 |------|------------|---------|
 | `voice_conversation_idle` | 1008 | 3 minutes without activity. Activity is: you start or stop speaking, your program sends `input_audio_buffer.commit`, `conversation.item.create` or `response.create`, or the model answers. Sound without speech is not activity, and neither is one speech that goes on for 3 minutes without a pause |
 | `voice_conversation_time_limit` | 1008 | 15 minutes from the start, also during an answer |
-| `voice_conversation_replaced` | 1008 | You started a newer conversation |
+| `voice_conversation_replaced` | 1008 | You started a newer conversation, and OpenAI took it |
+| `voice_conversation_too_slow` | 1008 | Your program reads too slowly: more than 8 MB of events wait for it, or less when many programs are slow at the same time |
 | `voice_conversation_class_ended` | 1008 | The sitting ended, or its start moved to later |
 | `voice_conversation_key_invalid` | 1008 | The key does not work any more |
 | `voice_conversation_model_removed` | 1008 | The teacher unchecked the model in use |
@@ -259,7 +262,7 @@ The router checks the key and the shelf every 15 seconds. An address that gives 
 | `month` | The month, such as `2026-12` |
 | `estimated_cost_usd` | The estimate in US dollars, with captions. It is null when the only costs are unknown |
 | `has_unknown_cost` | `true`: a model or its captions have no price in the router, so the estimate leaves a part out |
-| `has_incomplete_usage` | `true`: the usage of an answer or a caption is missing, so the real cost can be higher |
+| `has_incomplete_usage` | `true`: the usage of an answer or a caption is missing, or the router cannot be sure that it has all of it, so the real cost can be higher |
 
 The bill of OpenAI is the final one. The router stores no sound. It stores the text of both sides as a Prompt Log when the sitting has Prompt Logs on, and always for a Personal API Key. Without captions, your spoken words are not in it.
 
