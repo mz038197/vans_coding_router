@@ -43,6 +43,7 @@ from src.domain.session_model_allowlist import (
 )
 from src.infrastructure.config import RouterSettings
 from src.infrastructure.repositories.live_call_repository import LiveCallRepositoryMixin
+from src.infrastructure.repositories.realtime_translation_repository import RealtimeTranslationRepositoryMixin
 from src.infrastructure.repositories.router_repository_helpers import dt, parse_dt, prompt_log_messages, utc_now
 from src.infrastructure.repositories.voice_conversation_repository import VoiceConversationRepositoryMixin
 
@@ -127,7 +128,9 @@ def _with_live_transcribe_moved(stored: str | bytes) -> str | None:
         return None
 
 
-class RouterRepositoryBase(LiveCallRepositoryMixin, VoiceConversationRepositoryMixin, ABC):
+class RouterRepositoryBase(
+    LiveCallRepositoryMixin, VoiceConversationRepositoryMixin, RealtimeTranslationRepositoryMixin, ABC
+):
     # Live recording writes into token_usage with this column list, in this order.
     TOKEN_USAGE_INSERT = (
         "INSERT INTO token_usage("
@@ -2262,11 +2265,12 @@ class RouterRepositoryBase(LiveCallRepositoryMixin, VoiceConversationRepositoryM
                 self._sql(f"UPDATE live_calls SET user_id = NULL WHERE user_id IN ({placeholders})"),
                 tuple(ids),
             )
-            # The usage stays, so the total cost of Voice Conversations stays right (ADR 0118).
-            conn.execute(
-                self._sql(f"UPDATE voice_conversations SET user_id = NULL WHERE user_id IN ({placeholders})"),
-                tuple(ids),
-            )
+            # The usage stays, so the total cost of these sessions stays right (ADR 0118, ADR 0120).
+            for table in ("voice_conversations", "realtime_translations"):
+                conn.execute(
+                    self._sql(f"UPDATE {table} SET user_id = NULL WHERE user_id IN ({placeholders})"),
+                    tuple(ids),
+                )
         deleted_archive = self._delete_archived_for_users(ids)
         if deleted_live > 0:
             self._after_user_prompt_delete(deleted_live)

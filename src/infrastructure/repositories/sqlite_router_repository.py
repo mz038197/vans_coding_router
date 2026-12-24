@@ -199,6 +199,20 @@ class SqliteRouterRepository(RouterRepositoryBase):
                 CREATE INDEX IF NOT EXISTS voice_conversations_user_started ON voice_conversations(user_id, started_at);
                 CREATE INDEX IF NOT EXISTS voice_conversations_class_user ON voice_conversations(class_id, user_id);
                 CREATE INDEX IF NOT EXISTS voice_conversations_session_user ON voice_conversations(session_id, user_id);
+                CREATE TABLE IF NOT EXISTS realtime_translations (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    translation_id TEXT NOT NULL UNIQUE,
+                    user_id INTEGER,
+                    class_id INTEGER,
+                    session_id INTEGER,
+                    model TEXT NOT NULL,
+                    started_at TEXT NOT NULL,
+                    ended_at TEXT,
+                    end_reason TEXT,
+                    sound_seconds REAL NOT NULL DEFAULT 0,
+                    cost_usd REAL
+                );
+                CREATE INDEX IF NOT EXISTS realtime_translations_class_user ON realtime_translations(class_id, user_id);
                 CREATE TABLE IF NOT EXISTS runtime_settings (
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL,

@@ -98,6 +98,8 @@ realtime:
       text_output: 24.00
   caption_prices: # for one minute
     "openai@gpt-transcribe": 0.0045
+  translation_prices: # for one minute of sound
+    "openai@gpt-realtime-translate": 0.034
 ```
 
 Change them when OpenAI does. The costs that are stored already do not change. A model without a price works, but its cost is unknown. A price entry that is wrong or not complete stops the start of the router.

@@ -28,6 +28,7 @@ from tests.infrastructure.live_transcribe_move_documents import (
     PARTLY_DAMAGED_MOVED,
     PARTLY_DAMAGED_TEXT,
 )
+from tests.infrastructure.realtime_translation_rows import check_translations_keep_their_usage
 
 
 def _settings() -> RouterSettings:
@@ -53,7 +54,7 @@ def postgres_repo():
     with repo._connect() as conn:
         conn.execute(
             """
-            TRUNCATE voice_conversations, live_calls, token_usage, prompt_logs_archive, prompt_logs, api_keys, session_redemptions,
+            TRUNCATE realtime_translations, voice_conversations, live_calls, token_usage, prompt_logs_archive, prompt_logs, api_keys, session_redemptions,
             class_members, class_sessions, classes, user_roles, users
             RESTART IDENTITY CASCADE
             """
@@ -793,6 +794,10 @@ def test_postgres_class_usage_has_the_cost_of_voice_conversations(postgres_repo)
 
     repo.delete_prompt_logs_for_users([student_id])
     assert usage() == (None, {context.session_id: None, second: None})
+
+
+def test_postgres_realtime_translations_keep_their_usage(postgres_repo):
+    check_translations_keep_their_usage(lambda: build_router_repository(_settings()))
 
 
 def test_postgres_voice_conversations_keep_their_usage(postgres_repo):

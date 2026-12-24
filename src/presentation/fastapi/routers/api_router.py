@@ -223,6 +223,7 @@ def create_api_router(
     realtime_connect: UpstreamConnect | None = None,
     realtime_prices: Mapping[str, TokenPrices] | None = None,
     realtime_caption_prices: Mapping[str, float] | None = None,
+    realtime_translation_prices: Mapping[str, float] | None = None,
     realtime_clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     realtime_sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
 ) -> APIRouter:
@@ -237,7 +238,9 @@ def create_api_router(
         clock=realtime_clock,
         sleep=realtime_sleep,
     )
-    translations = RealtimeTranslationUseCase(api_use_case, connect, sleep=realtime_sleep)
+    translations = RealtimeTranslationUseCase(
+        api_use_case, connect, prices=realtime_translation_prices, clock=realtime_clock, sleep=realtime_sleep
+    )
 
     @router.get("/health")
     async def health():

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Callable
 from contextlib import suppress
 from typing import Any
 
@@ -25,7 +26,12 @@ class RealtimeTranslationEvents:
     openai_left = "OpenAI 結束了這次口譯，請重新開始"
     last_events_seconds = LAST_TRANSLATION_WAIT_SECONDS
 
-    def __init__(self) -> None:
+    def __init__(self, *, begun: Callable[[], None], sound_sent: Callable[[int], None]) -> None:
+        # Called one time, at the first event that shows that OpenAI took the translation.
+        self._begun = begun
+        self._has_begun = False
+        # Called with the length in bytes, after OpenAI got the sound.
+        self._sound_sent = sound_sent
         # The program or the router asked OpenAI to end the session.
         self._close_asked = False
         self._closed = asyncio.Event()
@@ -41,10 +47,16 @@ class RealtimeTranslationEvents:
         if checked.kind == CLOSE:
             self._close_asked = True
         await send(checked.text)
+        if checked.sound_bytes:
+            self._sound_sent(checked.sound_bytes)
         return None
 
     def from_openai(self, event: dict[str, Any], text: str) -> ToProgram:
         kind = event.get("type")
+        # OpenAI can take the connection and refuse the translation then.
+        if not self._has_begun and kind not in ("error", _CLOSED):
+            self._has_begun = True
+            self._begun()
         if kind == _CLOSED:
             if not self._close_asked:
                 raise UpstreamTransportError(self.openai_left)

@@ -281,6 +281,26 @@ class PostgresRouterRepository(RouterRepositoryBase):
             )
             conn.execute(
                 """
+                CREATE TABLE IF NOT EXISTS realtime_translations (
+                    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                    translation_id TEXT NOT NULL UNIQUE,
+                    user_id INTEGER,
+                    class_id INTEGER,
+                    session_id INTEGER,
+                    model TEXT NOT NULL,
+                    started_at TEXT NOT NULL,
+                    ended_at TEXT,
+                    end_reason TEXT,
+                    sound_seconds DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    cost_usd DOUBLE PRECISION
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS realtime_translations_class_user ON realtime_translations(class_id, user_id)"
+            )
+            conn.execute(
+                """
                 CREATE TABLE IF NOT EXISTS portal_sessions (
                     id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
                     user_id INTEGER NOT NULL REFERENCES users(id),

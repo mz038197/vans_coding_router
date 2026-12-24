@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import WebSocket
 
+from src.application.realtime_translation_record import RealtimeTranslationRecord
 from src.application.relayed_session_lease import lease_openai_model
 from src.application.relayed_session_watch import SlowProgramWatch
 from src.application.running_relayed_sessions import (
@@ -20,6 +22,7 @@ from src.application.use_cases.api_use_case import ApiUseCase
 from src.domain.entities.auth import AuthContext
 from src.domain.errors import RealtimeTranslationNotSupportedError, RealtimeTranslationUserRequiredError
 from src.domain.realtime_translation import RealtimeTranslationTooSlowError
+from src.domain.relayed_session_end import end_reason
 from src.infrastructure.gateways.realtime_proxy import (
     UpstreamConnect,
     UpstreamRealtimeSocket,
@@ -35,10 +38,15 @@ class RealtimeTranslationUseCase:
         api: ApiUseCase,
         connect: UpstreamConnect,
         *,
+        prices: Mapping[str, float] | None = None,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
     ) -> None:
         self._api = api
         self._connect = connect
+        # US dollars for one minute of sound.
+        self._prices = prices or {}
+        self._clock = clock
         self._sleep = sleep
         self._running = RunningRelayedSessions()
 
@@ -57,16 +65,24 @@ class RealtimeTranslationUseCase:
         """
 
         def connected(running: RunningRelayedSession, upstream: UpstreamRealtimeSocket) -> ConnectedSession:
+            record = RealtimeTranslationRecord(
+                self._api.api_key_repo,
+                auth,
+                running.lease.model_id,
+                self._prices.get(running.lease.model_id),
+                clock=self._clock,
+                sleep=self._sleep,
+            )
             relay = RelayedSession(
                 client_ws,
                 upstream,
                 running.lease.target.provider_name,
                 close_client,
-                RealtimeTranslationEvents(),
+                RealtimeTranslationEvents(begun=record.begin, sound_sent=record.sound_sent),
                 watch=SlowProgramWatch(RealtimeTranslationTooSlowError),
                 sleep=self._sleep,
             )
-            return ConnectedSession(relay)
+            return ConnectedSession(relay, store_end=lambda failure: record.finish(end_reason(failure)))
 
         await self._running.run(
             auth.user_id,

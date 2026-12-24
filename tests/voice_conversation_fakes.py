@@ -48,6 +48,7 @@ PRICES = {
 }
 # US dollars for one minute.
 CAPTION_PRICES = {"openai@gpt-transcribe": 0.0045}
+TRANSLATION_PRICES = {TRANSLATE: 0.034}
 
 
 # OpenAI sends this first in each session that it takes. `VoiceWorld.open` hides it from the test.
@@ -295,6 +296,7 @@ class VoiceWorld:
                 realtime_connect=self.openai.connect,
                 realtime_prices=PRICES,
                 realtime_caption_prices=caption_prices,
+                realtime_translation_prices=TRANSLATION_PRICES,
                 realtime_clock=self.clock,
                 realtime_sleep=self.clock.sleep,
             )
@@ -372,10 +374,10 @@ class VoiceWorld:
         with self.repo._connect() as conn:
             return [dict(row) for row in conn.execute(f"SELECT * FROM {table} ORDER BY id").fetchall()]
 
-    def ended_rows(self, count: int = 1) -> list[dict]:
-        """The rows, after this many conversations have ended."""
-        wait_for(lambda: sum(row["ended_at"] is not None for row in self.rows()) == count)
-        return self.rows()
+    def ended_rows(self, count: int = 1, table: str = "voice_conversations") -> list[dict]:
+        """The rows, after this many sessions have ended."""
+        wait_for(lambda: sum(row["ended_at"] is not None for row in self.rows(table)) == count)
+        return self.rows(table)
 
     def usage(self, key: str | None = None):
         """What `GET /v1/realtime/usage` answers."""

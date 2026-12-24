@@ -1,4 +1,4 @@
-"""The prices of Voice Conversations come from the router configuration (ADR 0118)."""
+"""The prices of Voice Conversations and Realtime Translations come from the router configuration."""
 
 from pathlib import Path
 
@@ -21,6 +21,8 @@ realtime:
       text_output: 24
   caption_prices:
     "openai@gpt-transcribe": 0.0045
+  translation_prices:
+    "openai@gpt-realtime-translate": 0.034
 """
 
 
@@ -31,9 +33,9 @@ def _config(tmp_path: Path, text: str) -> str:
 
 
 def test_without_the_section_no_model_has_a_price(tmp_path):
-    for text in ("{}", "realtime:\n", "realtime:\n  prices:\n  caption_prices:\n"):
+    for text in ("{}", "realtime:\n", "realtime:\n  prices:\n  caption_prices:\n  translation_prices:\n"):
         realtime = load_router_settings(_config(tmp_path, text)).realtime
-        assert (realtime.prices, realtime.caption_prices) == ({}, {})
+        assert (realtime.prices, realtime.caption_prices, realtime.translation_prices) == ({}, {}, {})
 
 
 @pytest.mark.parametrize("name", ["router.example.yaml", "router.prod.yaml", "router.stg.example.yaml"])
@@ -53,6 +55,7 @@ def test_shipped_configs_have_the_official_prices(name):
             ),
         }
         assert current.realtime.caption_prices == {"openai@gpt-transcribe": 0.0045}
+        assert current.realtime.translation_prices == {"openai@gpt-realtime-translate": 0.034}
 
 
 @pytest.mark.parametrize(
@@ -70,6 +73,11 @@ def test_shipped_configs_have_the_official_prices(name):
         ("0.0045", "free", "gpt-transcribe"),
         ('"openai@gpt-transcribe"', '"gpt-transcribe"', "gpt-transcribe"),
         ("caption_prices:", "captions_prices:", "captions_prices"),
+        ("0.034", "free", "gpt-realtime-translate"),
+        ("0.034", "-1", "gpt-realtime-translate"),
+        ("0.034", "", "gpt-realtime-translate"),
+        ('"openai@gpt-realtime-translate"', '"gpt-realtime-translate"', "gpt-realtime-translate"),
+        ("translation_prices:", "translations_prices:", "translations_prices"),
         ("  prices:", "  prices: 3\n  old:", "realtime"),
     ],
 )
@@ -80,5 +88,6 @@ def test_a_bad_price_stops_the_start_and_names_the_field(tmp_path, old, new, fie
 
 
 def test_a_price_of_zero_is_a_price(tmp_path):
-    settings = load_router_settings(_config(tmp_path, ONE_MODEL.replace("0.0045", "0")))
+    settings = load_router_settings(_config(tmp_path, ONE_MODEL.replace("0.0045", "0").replace("0.034", "0")))
     assert settings.realtime.caption_prices == {"openai@gpt-transcribe": 0.0}
+    assert settings.realtime.translation_prices == {"openai@gpt-realtime-translate": 0.0}
