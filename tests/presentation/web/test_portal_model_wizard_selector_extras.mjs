@@ -52,6 +52,7 @@ const NAMES = [
   "draftAutoSnapshot",
   "modelWizardSelectorHtml",
   "modelWizardExtrasHtml",
+  "modelWizardExtraPickerListHtml",
 ];
 
 const CONSTS = ["VCROUTER_STENCIL", "SESSION_CHAT_MODEL_SHELVES", "SELECTOR_NOTES", "MODEL_WIZARD_EXTRA_KINDS"];
@@ -488,4 +489,31 @@ test("the 即時字幕 card offers 往前, and a new order is an unsaved change"
   box.moveDraftShelfModelEarlier(draft, CAPTIONS);
   assert.deepEqual(plain(draft.models).map((m) => m.id), [CAPTIONS, "openai@gpt-transcribe", CAPTIONS_TWO]);
   assert.notEqual(box.draftAutoSnapshot(draft), before);
+});
+
+test("即時字幕 marks a model that is not from OpenAI, in the add list and on the card", () => {
+  const box = sandbox();
+  const note = "目前還不能做即時字幕";
+  const models = [
+    { id: CAPTIONS_TWO, name: "Whisper 2", provider: "openrouter" },
+    { id: CAPTIONS, name: "GPT Live Transcribe", provider: "openai" },
+  ];
+  // The HTML of each model, by Model ID.
+  const marked = (html, start) => html.split(start).slice(1)
+    .map((part) => [models.find((model) => part.includes(model.id)).id, part.includes(note)]);
+  const pickerHtml = (shelf, draft) => box.modelWizardExtraPickerListHtml(
+    picker(box, { shelf, catalogs: { ...EXTRA_CATALOGS, speech_transcription: models, all: [] } }, draft),
+  );
+  const expected = [[CAPTIONS_TWO, true], [CAPTIONS, false]];
+
+  const draft = { models: [], removed: {} };
+  assert.deepEqual(marked(pickerHtml("realtime_transcription", draft), 'class="wizard-text-item"'), expected);
+  assert.ok(!pickerHtml("speech_transcription", draft).includes(note));
+
+  for (const model of models) box.checkDraftShelfModel(draft, model.id, true, model.name, "realtime_transcription");
+  const card = () => box.modelWizardExtrasHtml(box.modelWizardExtrasView(draft));
+  assert.deepEqual(marked(card(), 'class="wizard-extra-chip"'), expected);
+
+  for (const model of models) box.checkDraftShelfModel(draft, model.id, true, model.name, "speech_transcription");
+  assert.ok(!card().includes(note));
 });
