@@ -141,6 +141,41 @@ def test_sound_that_openai_did_not_get_does_not_count(world):
     assert (row["sound_seconds"], row["end_reason"]) == (1, "upstream_error")
 
 
+@pytest.mark.parametrize("write_is_slow", [False, True])
+def test_sound_in_a_send_that_the_end_stops_counts(world, monkeypatch, write_is_slow):
+    gate = threading.Event()
+    writes = []
+    save = world.repo.save_realtime_translation
+
+    def slow_save(row):
+        writes.append(row.sound_seconds)
+        if write_is_slow and len(writes) == 2:
+            gate.wait(5)
+        save(row)
+
+    monkeypatch.setattr(world.repo, "save_realtime_translation", slow_save)
+    try:
+        with world.open_translation() as ws:
+            upstream = _begun(world)
+            _send(ws, upstream, _sound(ONE_SECOND))
+            world.clock.advance(15)
+            wait_for(lambda: writes == [0, 1])
+            upstream.send_hangs = True
+            _send(ws, upstream, _sound(ONE_SECOND // 2))
+            # With a slow write, the router still stores 1 second when the translation ends.
+            world.clock.advance(165)
+            assert read_failure(ws)[0]["code"] == "realtime_translation_idle"
+            wait_for_timer(world, 5)
+            world.clock.advance(5)
+            wait_for(lambda: world.slots_in_use() == 0)
+            gate.set()
+            row = _ended_row(world)
+    finally:
+        gate.set()
+    assert (row["sound_seconds"], row["end_reason"]) == (1.5, "realtime_translation_idle")
+    assert row["cost_usd"] == pytest.approx(0.00085)
+
+
 def test_a_model_without_a_price_has_an_unknown_cost_and_not_0(world):
     with world.open_translation(TRANSLATE_NEXT) as ws:
         _send(ws, _begun(world), _sound(ONE_SECOND))

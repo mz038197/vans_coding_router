@@ -198,6 +198,21 @@ def test_the_sound_that_goes_over_15_minutes_is_not_sent_and_not_counted(world):
         assert world.rows(TABLE)[0]["cost_usd"] == pytest.approx(0.5083)
 
 
+def test_a_stopped_send_that_reaches_15_minutes_is_the_last_sound(world):
+    with world.open_translation() as ws:
+        upstream = _started(world)
+        _send(ws, upstream, *[_sound(300 * ONE_SECOND)] * 2)
+        upstream.send_hangs = True
+        _send(ws, upstream, _sound(300 * ONE_SECOND))
+        ws.send_json(_sound(ONE_SECOND))
+        world.clock.advance(180)
+        wait_for(lambda: upstream.events()[-1] == CLOSE)
+        wait_for_timer(world, 5)
+        world.clock.advance(5)
+        _assert_ended(world, ws, "realtime_translation_idle", sound_seconds=900)
+        assert _sound_at_openai(upstream) == 43_200_000
+
+
 def test_refused_sound_does_not_count_for_the_limit(world):
     with world.open_translation() as ws:
         upstream = world.upstream()

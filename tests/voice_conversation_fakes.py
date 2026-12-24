@@ -106,7 +106,8 @@ class FakeRealtimeSocket:
         self.sent: list[str | bytes] = []
         self.closed = False
         self.send_error: Exception | None = None
-        # OpenAI takes no more data: each later send, or the close, waits without an end.
+        # OpenAI takes no more data: each later send, or the close, waits without an end. As in `websockets`,
+        # the data of the send is on its way before the wait.
         self.send_hangs = False
         self.close_hangs = False
         # A translation: OpenAI answers `session.close` with `session.closed`, and then closes the connection.
@@ -117,9 +118,9 @@ class FakeRealtimeSocket:
     async def send(self, message: str | bytes) -> None:
         if self.send_error is not None:
             raise self.send_error
+        self.sent.append(message)
         if self.send_hangs:
             await asyncio.Event().wait()
-        self.sent.append(message)
         if self.answers_session_close and json_type(message) == "session.close":
             self.emit(SESSION_CLOSED, None)
 

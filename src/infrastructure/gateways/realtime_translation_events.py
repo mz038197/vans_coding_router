@@ -44,9 +44,9 @@ class RealtimeTranslationEvents:
         self._words = words
         # Called one time, at the first event that shows that OpenAI took the translation.
         self._begun = begun
-        # All the sound that OpenAI got, in bytes.
+        # All the sound that went to OpenAI, in bytes.
         self._sound_bytes = sound_bytes
-        # Called with the length in bytes, after OpenAI got the sound.
+        # Called with the length in bytes, when the sound is on its way to OpenAI.
         self._sound_sent = sound_sent
         # Called for each sign that somebody uses the translation.
         self._active = active
@@ -66,7 +66,13 @@ class RealtimeTranslationEvents:
             self._close_asked = True
         if self._sound_bytes() + checked.sound_bytes > MOST_SOUND_BYTES:
             raise RealtimeTranslationTooMuchSoundError()
-        await send(checked.text)
+        try:
+            await send(checked.text)
+        except asyncio.CancelledError:
+            # The end stops a send that waits for the network. `websockets` wrote the sound before that wait,
+            # so OpenAI can get it and bill it.
+            self._sound_sent(checked.sound_bytes)
+            raise
         if checked.sound_bytes:
             self._sound_sent(checked.sound_bytes)
             if self._sound_bytes() >= MOST_SOUND_BYTES:
