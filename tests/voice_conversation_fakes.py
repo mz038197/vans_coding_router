@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -15,6 +17,7 @@ from starlette.websockets import WebSocketDisconnect
 from fakes import FakeRequestLogger
 from src.application.use_cases.api_use_case import ApiUseCase
 from src.application.use_cases.auth_use_case import AuthUseCase
+from src.domain.voice_conversation_usage import TokenPrices
 from src.infrastructure.config import AuthSettings, DatabaseSettings, ProviderSettings, RouterSettings
 from src.infrastructure.gateways.openai_compatible_gateway import OpenAICompatibleGateway
 from src.infrastructure.gateways.routing_gateway import RoutingGateway
@@ -29,6 +32,53 @@ REALTIME_OPENROUTER = "openrouter@openai/gpt-realtime-2.1"
 CAPTIONS = "openai@gpt-live-transcribe"
 # Not a key: the marker that the leak tests look for.
 OPENAI_KEY = "sk-fake-openai-key-marker"
+
+# The official prices on 2026-12-24. No other model has a price here.
+PRICES = {
+    REALTIME: TokenPrices(
+        audio_input=32.0, audio_input_cached=0.4, audio_output=64.0, text_input=4.0, text_input_cached=0.4, text_output=24.0
+    )
+}
+
+
+REAL_SECONDS_LIMIT = 10
+
+
+class FakeClock:
+    """The time and the waits of the router. Time passes only in `advance`, which the test thread calls."""
+
+    def __init__(self) -> None:
+        self.now = datetime(2026, 12, 24, 4, 0, tzinfo=UTC)
+        self._lock = threading.Lock()
+        self._waits: list[tuple[datetime, asyncio.AbstractEventLoop, asyncio.Future[None]]] = []
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        loop = asyncio.get_running_loop()
+        wait = loop.create_future()
+        with self._lock:
+            entry = (self.now + timedelta(seconds=seconds), loop, wait)
+            self._waits.append(entry)
+        try:
+            # A test that fails in the middle must not leave the router in a wait without an end.
+            await asyncio.wait_for(wait, REAL_SECONDS_LIMIT)
+        finally:
+            with self._lock:
+                self._waits = [other for other in self._waits if other is not entry]
+
+    def advance(self, seconds: float) -> None:
+        with self._lock:
+            self.now += timedelta(seconds=seconds)
+            due = [entry for entry in self._waits if entry[0] <= self.now]
+        for _until, loop, wait in due:
+            loop.call_soon_threadsafe(lambda wait=wait: wait.done() or wait.set_result(None))
+
+    def waits(self) -> list[float]:
+        """The seconds that each wait of the router still takes."""
+        with self._lock:
+            return sorted((until - self.now).total_seconds() for until, _loop, _wait in self._waits)
 
 
 class FakeRealtimeSocket:
@@ -128,6 +178,7 @@ class VoiceWorld:
         )
         self.repo = SqliteRouterRepository(settings.database.path, settings)
         self.openai = FakeOpenAIRealtime()
+        self.clock = FakeClock()
         self.openai_gateway = _provider("openai", "https://api.openai.com/v1", OPENAI_KEY, cap)
         self.gateway = RoutingGateway(
             {
@@ -149,7 +200,16 @@ class VoiceWorld:
         app = FastAPI()
         register_error_handlers(app)
         app.add_middleware(ApiKeyMiddleware, auth_use_case=auth)
-        app.include_router(create_api_router(api, auth_use_case=auth, realtime_connect=self.openai.connect))
+        app.include_router(
+            create_api_router(
+                api,
+                auth_use_case=auth,
+                realtime_connect=self.openai.connect,
+                realtime_prices=PRICES,
+                realtime_clock=self.clock,
+                realtime_sleep=self.clock.sleep,
+            )
+        )
         return TestClient(app)
 
     def __enter__(self) -> VoiceWorld:
@@ -189,6 +249,20 @@ class VoiceWorld:
         wait_for(lambda: bool(self.openai.sockets) and bool(self.openai.sockets[index].sent))
         return self.openai.sockets[index]
 
+    def rows(self, table: str = "voice_conversations") -> list[dict]:
+        """What is in the database, oldest first."""
+        with self.repo._connect() as conn:
+            return [dict(row) for row in conn.execute(f"SELECT * FROM {table} ORDER BY id").fetchall()]
+
+    def ended_rows(self, count: int = 1) -> list[dict]:
+        """The rows, after this many conversations have ended."""
+        wait_for(lambda: sum(row["ended_at"] is not None for row in self.rows()) == count)
+        return self.rows()
+
+    def usage(self, key: str | None = None):
+        """What `GET /v1/realtime/usage` answers."""
+        return self.client.get("/v1/realtime/usage", headers={"Authorization": f"Bearer {key or self.key}"})
+
     def slots_in_use(self) -> int:
         return sum(self.openai_gateway._pool.in_flight_snapshot())
 
@@ -200,6 +274,29 @@ def wait_for(predicate, timeout: float = 2.0) -> None:
             return
         time.sleep(0.01)
     raise AssertionError("timed out waiting for condition")
+
+
+def response_created(response_id: str = "r1") -> dict:
+    return {"type": "response.created", "response": {"id": response_id, "status": "in_progress", "usage": None}}
+
+
+def response_done(response_id: str = "r1", status: str = "completed", **usage: Any) -> dict:
+    """`response.done` with the usage of OpenAI's reference: US$0.0072056 for gpt-realtime-2.1."""
+    reported = {
+        "total_tokens": 253,
+        "input_tokens": 132,
+        "output_tokens": 121,
+        "input_token_details": {
+            "text_tokens": 119,
+            "audio_tokens": 13,
+            "image_tokens": 0,
+            "cached_tokens": 64,
+            "cached_tokens_details": {"text_tokens": 64, "audio_tokens": 0, "image_tokens": 0},
+        },
+        "output_token_details": {"text_tokens": 30, "audio_tokens": 91},
+    }
+    response = {"id": response_id, "status": status, "usage": reported, **usage}
+    return {"type": "response.done", "response": response}
 
 
 def read_failure(ws) -> tuple[dict, WebSocketDisconnect]:

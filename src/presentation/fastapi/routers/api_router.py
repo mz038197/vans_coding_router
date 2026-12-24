@@ -1,4 +1,6 @@
-from collections.abc import Callable
+import asyncio
+from collections.abc import Awaitable, Callable, Mapping
+from datetime import UTC, datetime
 from typing import Any
 
 from contextlib import aclosing, suppress
@@ -27,6 +29,7 @@ from src.domain.errors import (
     UpstreamServiceError,
     VoiceConversationError,
 )
+from src.domain.voice_conversation_usage import TokenPrices
 from src.presentation.fastapi.auth_errors import resolve_auth_error
 from src.presentation.fastapi.auth_responses import openai_auth_error_response
 from src.presentation.fastapi.error_handlers import (
@@ -201,11 +204,16 @@ def create_api_router(
     *,
     auth_use_case: AuthUseCase | None = None,
     realtime_connect: UpstreamConnect | None = None,
+    realtime_prices: Mapping[str, TokenPrices] | None = None,
+    realtime_clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    realtime_sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
 ) -> APIRouter:
     router = APIRouter(tags=["API"])
     auth = auth_use_case or AuthUseCase(api_key_repo=api_use_case.api_key_repo)
     connect = realtime_connect or _default_realtime_connect
-    voice_conversations = VoiceConversationUseCase(api_use_case, connect)
+    voice_conversations = VoiceConversationUseCase(
+        api_use_case, connect, prices=realtime_prices, clock=realtime_clock, sleep=realtime_sleep
+    )
 
     @router.get("/health")
     async def health():
@@ -452,7 +460,7 @@ def create_api_router(
         data = await api_use_case.web_fetch(req.urls, req.query, api_key, client_ip, auth_context)
         return JSONResponse(content=data)
 
-    async def _shelf_models(request: Request, loader):
+    async def _for_key_holder(request: Request, loader):
         api_key = _extract_api_key(request)
         client_ip = _client_ip(request)
         auth_context = getattr(request.state, "auth_context", None)
@@ -463,19 +471,23 @@ def create_api_router(
 
     @router.get("/v1/audio/speech/models")
     async def speech_models(request: Request):
-        return await _shelf_models(request, api_use_case.speech_models)
+        return await _for_key_holder(request, api_use_case.speech_models)
 
     @router.get("/v1/audio/transcriptions/models")
     async def transcription_models(request: Request):
-        return await _shelf_models(request, api_use_case.transcription_models)
+        return await _for_key_holder(request, api_use_case.transcription_models)
 
     @router.get("/v1/realtime/models")
     async def realtime_models(request: Request):
-        return await _shelf_models(request, api_use_case.realtime_models)
+        return await _for_key_holder(request, api_use_case.realtime_models)
+
+    @router.get("/v1/realtime/usage")
+    async def realtime_usage(request: Request):
+        return await _for_key_holder(request, voice_conversations.usage)
 
     @router.get("/v1/decisions/models")
     async def decision_models(request: Request):
-        return await _shelf_models(request, api_use_case.decision_models)
+        return await _for_key_holder(request, api_use_case.decision_models)
 
     def _audio_speech_media_type(response_format: str | None) -> str:
         if response_format == "pcm":
