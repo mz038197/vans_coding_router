@@ -506,6 +506,10 @@ def create_api_router(
     async def realtime_transcription_models(request: Request):
         return await _for_key_holder(request, api_use_case.realtime_transcription_models)
 
+    @router.get("/v1/realtime/translations/models")
+    async def realtime_translation_models(request: Request):
+        return await _for_key_holder(request, api_use_case.realtime_translation_models)
+
     @router.get("/v1/realtime/usage")
     async def realtime_usage(request: Request):
         return await _for_key_holder(request, voice_conversations.usage)
