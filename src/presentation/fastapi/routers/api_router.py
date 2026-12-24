@@ -449,6 +449,10 @@ def create_api_router(
     async def transcription_models(request: Request):
         return await _shelf_models(request, api_use_case.transcription_models)
 
+    @router.get("/v1/realtime/models")
+    async def realtime_models(request: Request):
+        return await _shelf_models(request, api_use_case.realtime_models)
+
     @router.get("/v1/decisions/models")
     async def decision_models(request: Request):
         return await _shelf_models(request, api_use_case.decision_models)
