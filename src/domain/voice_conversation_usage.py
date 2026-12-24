@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import Any
 
 from src.domain.errors import ServiceUnavailableError, UpstreamServiceError, VoiceConversationError
+from src.domain.session_words import transcription_is_on
 
 # The router waits this long at the end for the usage of an answer that it cancels, and for the last captions.
 LAST_USAGE_WAIT_SECONDS = 5
@@ -136,13 +137,6 @@ def _reported_seconds(usage: Any) -> float | None:
     return float(seconds) if math.isfinite(seconds) and seconds >= 0 else None
 
 
-def _captions_are_on(session: Any) -> bool:
-    """Read the settings that OpenAI uses. `session.updated` always has all of them."""
-    for name in ("audio", "input", "transcription"):
-        session = session.get(name) if isinstance(session, dict) else None
-    return session is not None
-
-
 class VoiceConversationUsage:
     """Collects the usage of one conversation from the events of OpenAI."""
 
@@ -193,7 +187,7 @@ class VoiceConversationUsage:
             self.begun = True
         self._expect_answers(kind, event)
         if kind == "session.updated":
-            self._captions_on = _captions_are_on(event.get("session"))
+            self._captions_on = transcription_is_on(event.get("session"))
         elif kind == "input_audio_buffer.committed":
             self._expect_caption(event.get("item_id"))
         elif kind in (_CAPTION_COMPLETED, _CAPTION_FAILED):

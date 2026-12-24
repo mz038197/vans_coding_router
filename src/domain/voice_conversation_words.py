@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import logging
 from typing import Any
+
+from src.domain.session_words import SessionWords, messages_with_words
 
 SPOKEN_WITHOUT_CAPTIONS = "（語音，沒有開字幕）"
 # A function call and its result tell what the program did. They are not words of the conversation.
 _MAX_FUNCTION_CHARS = 200
-
-_logger = logging.getLogger(__name__)
 
 
 class _Turn:
@@ -37,42 +36,26 @@ class _Turn:
         return "\n".join(SPOKEN_WITHOUT_CAPTIONS if part is None else part for part in parts if part != "")
 
 
-class VoiceConversationWords:
+class VoiceConversationWords(SessionWords):
     """Collects the turns from the events, in the order of the conversation items.
 
-    A bad event never raises here: the log must not end a conversation.
+    OpenAI confirms each item that the program adds, and the router refuses the `input` of a
+    `response.create`, so the events of the program hold no other words.
     """
 
+    feature = "Voice Conversation"
+
     def __init__(self) -> None:
+        super().__init__()
         self._turns: dict[str, _Turn] = {}
         self._order: list[str] = []
         # The items that OpenAI placed and did not delete. The others are only in the log.
         self._in_conversation: set[str] = set()
-        self._reported = False
-
-    def hear(self, event: dict[str, Any]) -> None:
-        """An event of OpenAI. It confirms each item that the program adds, and the router refuses
-        the `input` of a `response.create`, so the events of the program hold no other words."""
-        try:
-            self._hear(event)
-        except Exception as exc:
-            self._report(exc)
 
     def turns(self) -> list[dict[str, str]]:
         """The turns with words, as messages of a Prompt Log."""
-        messages = [
-            # A half emoji (a lone surrogate) cannot go into the database.
-            {"role": turn.role, "content": turn.text().strip().encode("utf-8", "replace").decode("utf-8")}
-            for turn in (self._turns[item_id] for item_id in self._order)
-        ]
-        return [message for message in messages if message["content"]]
-
-    def _report(self, exc: Exception) -> None:
-        if self._reported:
-            return
-        self._reported = True
-        # Only the type: the message of an exception can repeat the event.
-        _logger.warning("A Voice Conversation event is not in the Prompt Log: %s", type(exc).__name__)
+        turns = [self._turns[item_id] for item_id in self._order]
+        return messages_with_words([(turn.role, turn.text()) for turn in turns])
 
     def _hear(self, event: dict[str, Any]) -> None:
         kind = event.get("type")

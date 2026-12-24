@@ -21,6 +21,7 @@ from websockets.http11 import Response
 from fakes import FakeRequestLogger
 from src.application.use_cases.api_use_case import ApiUseCase
 from src.application.use_cases.auth_use_case import AuthUseCase
+from src.domain.log_resource_type import endpoints_of_resource_type
 from src.domain.voice_conversation_usage import TokenPrices
 from src.infrastructure.config import AuthSettings, DatabaseSettings, ProviderSettings, RouterSettings
 from src.infrastructure.gateways.openai_compatible_gateway import OpenAICompatibleGateway
@@ -376,6 +377,18 @@ class VoiceWorld:
         """The rows, after this many conversations have ended."""
         wait_for(lambda: sum(row["ended_at"] is not None for row in self.rows()) == count)
         return self.rows()
+
+    def prompt_logs(self, resource_type: str) -> list[dict]:
+        """The Prompt Logs of this type that the teacher sees for the class."""
+        return self.repo.list_prompt_logs(
+            self.teacher["id"], self.klass["id"], api_endpoints=endpoints_of_resource_type(resource_type)
+        )
+
+    def logged_turns(self, resource_type: str) -> list[tuple[str, str]]:
+        """Who said what in the only Prompt Log of this type, in its order."""
+        [log] = self.prompt_logs(resource_type)
+        detail = self.repo.get_prompt_log(self.teacher["id"], self.klass["id"], log["id"])
+        return [(turn["role"], turn["content"]) for turn in detail["messages"]]
 
     def usage(self, key: str | None = None):
         """What `GET /v1/realtime/usage` answers."""

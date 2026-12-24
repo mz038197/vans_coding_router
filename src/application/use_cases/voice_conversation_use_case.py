@@ -38,6 +38,7 @@ from src.infrastructure.gateways.realtime_proxy import (
 )
 from src.infrastructure.gateways.relayed_session import CloseClient, RelayedSession
 from src.infrastructure.gateways.voice_conversation_events import VoiceConversationEvents
+from src.infrastructure.logging.message_preview import VOICE_CONVERSATION_PATH
 
 TRANSCRIPTION_INTENT = "transcription"
 
@@ -107,7 +108,9 @@ class VoiceConversationUseCase:
 
             def ended(_failure: Exception | None) -> None:
                 if usage.begun:
-                    self._api.log_voice_conversation(producing_model, words.turns(), client_ip, auth)
+                    self._api.log_relayed_session(
+                        VOICE_CONVERSATION_PATH, producing_model, words.turns(), client_ip, auth
+                    )
 
             words = VoiceConversationWords()
             usage = record.usage
