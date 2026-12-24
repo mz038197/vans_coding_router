@@ -1934,12 +1934,15 @@ class RouterRepositoryBase(
                 ),
                 (SELECTOR_USAGE_ENDPOINT, class_id, teacher_id),
             ).fetchall()
-            voice = self._class_voice_conversations(conn, class_id) if rows else {}
+            relayed = {
+                "voice_conversations": self._class_voice_conversations(conn, class_id),
+                "realtime_translations": self._class_realtime_translations(conn, class_id),
+            } if rows else {}
             result = []
             for row in rows:
                 item = _usage_ints(dict(row))
-                voice_by_session = voice.get(item["user_id"], {})
-                item["voice_conversations"] = _sum_voice_conversations(voice_by_session.values())
+                by_session = {feature: usage.get(item["user_id"], {}) for feature, usage in relayed.items()}
+                item.update({feature: _sum_relayed_usage(usage.values()) for feature, usage in by_session.items()})
                 sessions = conn.execute(
                     self._sql(
                         f"""
@@ -1958,7 +1961,10 @@ class RouterRepositoryBase(
                     (SELECTOR_USAGE_ENDPOINT, item["user_id"], class_id),
                 ).fetchall()
                 item["sessions"] = [
-                    {**_usage_ints(dict(session)), "voice_conversations": voice_by_session.get(session["session_id"])}
+                    {
+                        **_usage_ints(dict(session)),
+                        **{feature: usage.get(session["session_id"]) for feature, usage in by_session.items()},
+                    }
                     for session in sessions
                 ]
                 result.append(item)
@@ -2299,11 +2305,11 @@ class RouterRepositoryBase(
         return
 
 
-def _sum_voice_conversations(costs: Collection[dict[str, Any]]) -> dict[str, Any] | None:
-    """The cost of all the sittings together. None: the person had no Voice Conversation."""
-    if not costs:
+def _sum_relayed_usage(sittings: Collection[dict[str, Any]]) -> dict[str, Any] | None:
+    """The usage of one relayed feature in all the sittings together. None: the person did not use it."""
+    if not sittings:
         return None
-    return {name: sum(cost[name] for cost in costs) for name in next(iter(costs))}
+    return {name: sum(usage[name] for usage in sittings) for name in next(iter(sittings))}
 
 
 def _usage_ints(item: dict[str, Any]) -> dict[str, Any]:

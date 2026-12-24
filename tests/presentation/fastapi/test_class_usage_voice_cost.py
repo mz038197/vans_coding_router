@@ -4,14 +4,9 @@ from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
-from src.application.use_cases.portal_use_case import PortalUseCase
+from class_usage import by_sitting, get_usage, members
 from src.domain.voice_conversation_usage import VoiceConversation
-from src.infrastructure.config import AuthSettings, RouterSettings
-from src.presentation.fastapi.error_handlers import register_error_handlers
-from src.presentation.fastapi.routers.portal_router import create_portal_router
 from voice_conversation_fakes import REALTIME, REALTIME_MINI, VoiceWorld, response_created, response_done
 
 # What one `response_done()` costs with the prices of REALTIME.
@@ -24,27 +19,6 @@ def world(tmp_path):
     with VoiceWorld(tmp_path) as world:
         world.check(realtime=(REALTIME, REALTIME_MINI), choice="picked")
         yield world
-
-
-def get_usage(world: VoiceWorld, user: dict | None = None):
-    settings = RouterSettings(
-        path="router.yaml", public_url="http://testserver", auth=AuthSettings(session_secret="test-secret")
-    )
-    app = FastAPI()
-    register_error_handlers(app)
-    app.include_router(create_portal_router(PortalUseCase(world.repo, settings), settings))
-    token, _ = world.repo.create_router_sign_in((user or world.teacher)["id"], "Test browser")
-    return TestClient(app).get(f"/teacher/classes/{world.klass['id']}/usage", cookies={"vcr_portal_session": token})
-
-
-def members(world: VoiceWorld) -> dict[int, dict]:
-    response = get_usage(world)
-    assert response.status_code == 200, response.text
-    return {item["user_id"]: item for item in response.json()["items"]}
-
-
-def by_sitting(item: dict) -> dict[int, dict | None]:
-    return {sitting["session_id"]: sitting["voice_conversations"] for sitting in item["sessions"]}
 
 
 def talk(world: VoiceWorld, model: str = REALTIME, *, key: str | None = None, ended: int) -> None:
@@ -90,7 +64,7 @@ def test_a_student_who_only_talks_is_in_the_usage_with_the_cost(world):
 
     student = members(world)[world.student["id"]]
     assert student["voice_conversations"] == cost(1, ONE_ANSWER_USD)
-    assert by_sitting(student) == {world.session["id"]: cost(1, ONE_ANSWER_USD)}
+    assert by_sitting(student, "voice_conversations") == {world.session["id"]: cost(1, ONE_ANSWER_USD)}
     assert (student["total_tokens"], student["request_count"]) == (253, 1)
 
 
@@ -103,7 +77,10 @@ def test_the_cost_of_each_sitting_and_of_the_whole_class_with_captions(world):
 
     student = members(world)[world.student["id"]]
     assert student["voice_conversations"] == cost(3, pytest.approx(1.925))
-    assert by_sitting(student) == {first: cost(2, pytest.approx(0.8)), second: cost(1, pytest.approx(1.125))}
+    assert by_sitting(student, "voice_conversations") == {
+        first: cost(2, pytest.approx(0.8)),
+        second: cost(1, pytest.approx(1.125)),
+    }
 
 
 def test_known_unknown_and_incomplete_costs_stay_apart(world):
@@ -132,7 +109,7 @@ def test_each_student_has_only_their_own_cost(world):
     assert found[world.student["id"]]["voice_conversations"] == cost(1, 0.5)
     silent = found[other["id"]]
     assert silent["voice_conversations"] is None
-    assert by_sitting(silent) == {world.session["id"]: None}
+    assert by_sitting(silent, "voice_conversations") == {world.session["id"]: None}
     assert (silent["prompt_tokens"], silent["completion_tokens"], silent["total_tokens"], silent["request_count"]) == (
         0, 0, 0, 0,
     )

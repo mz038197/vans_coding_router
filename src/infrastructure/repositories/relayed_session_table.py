@@ -5,7 +5,7 @@ Each session is one row. The row holds nothing that anybody said.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
@@ -57,7 +57,7 @@ class RelayedSessionTable:
 
 
 class RelayedSessionTableMixin:
-    """Writes the rows of a `RelayedSessionTable`."""
+    """Writes and reads the rows of a `RelayedSessionTable`."""
 
     def _save_session_row(
         self, conn: Any, table: RelayedSessionTable, row_id: str, row: RelayedSessionRow, usage: Sequence[Any]
@@ -98,6 +98,30 @@ class RelayedSessionTableMixin:
             ),
             (table.api_endpoint, dt(at), row_id),
         )
+
+    def _class_session_usage(
+        self, conn: Any, table: RelayedSessionTable, class_id: int, sums: str, read: Callable[[Any], dict[str, Any]]
+    ) -> dict[int, dict[int | None, dict[str, Any]]]:
+        """The usage of each person of a Class in each sitting: {user_id: {session_id: usage}}.
+
+        `read` makes the usage from the columns of `sums`. This adds how many of the sessions still run.
+        A row that lost its person belongs to no student, so it is not here.
+        """
+        rows = conn.execute(
+            self._sql(
+                f"SELECT user_id, session_id, {sums}, "
+                "SUM(CASE WHEN ended_at IS NULL THEN 1 ELSE 0 END) AS running_count "
+                f"FROM {table.name} WHERE class_id = ? AND user_id IS NOT NULL GROUP BY user_id, session_id"
+            ),
+            (class_id,),
+        ).fetchall()
+        usage: dict[int, dict[int | None, dict[str, Any]]] = {}
+        for row in rows:
+            usage.setdefault(row["user_id"], {})[row["session_id"]] = {
+                **read(row),
+                "running": int(row["running_count"]),
+            }
+        return usage
 
     def _end_interrupted_session_rows(self, table: RelayedSessionTable, at: datetime) -> int:
         """End the rows that a stopped router left open. Only for the start of the router."""

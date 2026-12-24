@@ -28,7 +28,10 @@ from tests.infrastructure.live_transcribe_move_documents import (
     PARTLY_DAMAGED_MOVED,
     PARTLY_DAMAGED_TEXT,
 )
-from tests.infrastructure.realtime_translation_rows import check_translations_keep_their_usage
+from tests.infrastructure.realtime_translation_rows import (
+    check_class_usage_has_the_translations,
+    check_translations_keep_their_usage,
+)
 
 
 def _settings() -> RouterSettings:
@@ -798,6 +801,10 @@ def test_postgres_class_usage_has_the_cost_of_voice_conversations(postgres_repo)
 
 def test_postgres_realtime_translations_keep_their_usage(postgres_repo):
     check_translations_keep_their_usage(lambda: build_router_repository(_settings()))
+
+
+def test_postgres_class_usage_has_the_realtime_translations(postgres_repo):
+    check_class_usage_has_the_translations(postgres_repo)
 
 
 def test_postgres_voice_conversations_keep_their_usage(postgres_repo):

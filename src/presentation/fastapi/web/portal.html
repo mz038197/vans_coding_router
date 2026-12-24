@@ -5952,6 +5952,7 @@ snippets:
           completion_tokens: session?.completion_tokens ?? 0,
           total_tokens: session?.total_tokens ?? 0,
           voice_conversations: session?.voice_conversations ?? null,
+          realtime_translations: session?.realtime_translations ?? null,
         };
       });
     }
@@ -6009,30 +6010,48 @@ snippets:
       }
     }
 
+    // A very small amount must not look like 0.
+    function usdHtml(usd, unit = '') {
+      return usd > 0 && usd < 0.0001 ? `&lt;${unit}0.0001` : `${unit}${usd.toFixed(4)}`;
+    }
+
+    // Each mark is [count, label, tag class], and shows only when it counts something.
+    function relayedUsageHtml(amount, marks) {
+      return `<span class="tag-row"><span>${amount}</span>${marks.map(([count, label, cls]) =>
+        count ? ` <span class="tag ${cls}">${count} 次${label}</span>` : '').join('')}</span>`;
+    }
+
     // known_usd leaves out each unknown cost, so the unknown ones show beside it and never as 0.
     function voiceConversationCostHtml(cost) {
       if (!cost) return '-';
       const allUnknown = cost.unknown === cost.conversations && !cost.known_usd;
-      const tiny = cost.known_usd > 0 && cost.known_usd < 0.0001;
-      const amount = allUnknown ? '未知' : tiny ? '&lt;0.0001' : cost.known_usd.toFixed(4);
-      const marks = [
-        [allUnknown ? 0 : cost.unknown, `${cost.unknown} 次未知`, 'tag-expired'],
-        [cost.incomplete, `${cost.incomplete} 次不完整`, 'tag-expired'],
-        [cost.running, `${cost.running} 次進行中`, 'tag-active'],
-      ];
-      return `<span class="tag-row"><span>${amount}</span>${marks.map(([count, label, cls]) =>
-        count ? ` <span class="tag ${cls}">${label}</span>` : '').join('')}</span>`;
+      return relayedUsageHtml(allUnknown ? '未知' : usdHtml(cost.known_usd), [
+        [allUnknown ? 0 : cost.unknown, '未知', 'tag-expired'],
+        [cost.incomplete, '不完整', 'tag-expired'],
+        [cost.running, '進行中', 'tag-active'],
+      ]);
+    }
+
+    function realtimeTranslationUsageHtml(usage) {
+      if (!usage) return '-';
+      const allUnknown = usage.unknown === usage.translations;
+      const minutes = usage.sound_seconds / 60;
+      const length = !minutes ? '0 分鐘' : minutes < 1 ? '不到 1 分鐘' : `${minutes.toFixed(1)} 分鐘`;
+      return relayedUsageHtml(`${length} · ${allUnknown ? '金額未知' : usdHtml(usage.known_usd, 'US$')}`, [
+        [allUnknown ? 0 : usage.unknown, '未知', 'tag-expired'],
+        [usage.running, '進行中', 'tag-active'],
+      ]);
     }
 
     function renderUsageTable(items) {
       if (!items.length) return '<p class="hint">尚無用量資料</p>';
-      const marks = [
-        ['unknown', '未知：對話有部分或全部的費用沒有設定價格，沒有算進金額。'],
-        ['incomplete', '不完整：有些用量沒有收到，實際金額可能更高。'],
-        ['running', '進行中：對話還沒結束，金額只算到目前為止。'],
-      ].filter(([name]) => items.some(item => item.voice_conversations?.[name])).map(([, meaning]) => meaning);
+      // The estimate, and the meaning of each mark that the table shows.
+      const hint = (feature, estimate, marks) => `<p class="hint">${[
+        estimate,
+        ...marks.filter(([name]) => items.some(item => item[feature]?.[name])).map(([, meaning]) => meaning),
+      ].join('<br>')}</p>`;
       return `<table>
-        <tr><th>學生</th><th>Email</th><th>Prompt</th><th>Completion</th><th>Total</th><th>語音對話金額（US$）</th></tr>
+        <tr><th>學生</th><th>Email</th><th>Prompt</th><th>Completion</th><th>Total</th><th>語音對話金額（US$）</th><th>即時口譯</th></tr>
         ${items.map(item => `
           <tr>
             <td>${escapeHtml(item.name || '-')}</td>
@@ -6041,10 +6060,19 @@ snippets:
             <td>${item.completion_tokens ?? 0}</td>
             <td>${item.total_tokens ?? 0}</td>
             <td>${voiceConversationCostHtml(item.voice_conversations)}</td>
+            <td>${realtimeTranslationUsageHtml(item.realtime_translations)}</td>
           </tr>
         `).join('')}
       </table>
-      <p class="hint">語音對話金額是估計值，包含字幕費用；正式帳單以 OpenAI 為準。${marks.map(meaning => `<br>${meaning}`).join('')}</p>`;
+      ${hint('voice_conversations', '語音對話金額是估計值，包含字幕費用；正式帳單以 OpenAI 為準。', [
+        ['unknown', '未知：對話有部分或全部的費用沒有設定價格，沒有算進金額。'],
+        ['incomplete', '不完整：有些用量沒有收到，實際金額可能更高。'],
+        ['running', '進行中：對話還沒結束，金額只算到目前為止。'],
+      ])}
+      ${hint('realtime_translations', '即時口譯金額是估計值，用送出的聲音長度計算，安靜的時間也算；正式帳單以 OpenAI 為準。', [
+        ['unknown', '未知：口譯的模型沒有設定價格，沒有算進金額，分鐘數照樣計算。'],
+        ['running', '進行中：口譯還沒結束，分鐘數和金額只算到目前為止。'],
+      ])}`;
     }
 
     async function loadUsage() {

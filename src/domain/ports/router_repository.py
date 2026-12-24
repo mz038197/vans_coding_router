@@ -324,7 +324,8 @@ class RouterRepositoryPort(Protocol):
         """Token Usage per class member: tokens, request_count, and a per-session breakdown.
 
         `voice_conversations` is the cost of the Voice Conversations, for the Class and for each session.
-        It is None for a member who had none. `known_usd` leaves out each unknown cost.
+        `realtime_translations` is the length of the sound and the cost of the Realtime Translations, in the same way.
+        Each is None for a member who had none. `known_usd` leaves out each unknown cost.
         """
         ...
 
