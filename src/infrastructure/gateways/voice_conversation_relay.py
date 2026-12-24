@@ -13,6 +13,7 @@ from websockets.exceptions import ConnectionClosed
 
 from src.domain.errors import UpstreamServiceError, UpstreamTransportError
 from src.domain.voice_conversation import opening_session_update
+from src.domain.voice_conversation_words import VoiceConversationWords
 from src.infrastructure.gateways.realtime_proxy import (
     UpstreamRealtimeSocket,
     is_provider_key_error,
@@ -37,11 +38,13 @@ class VoiceConversationRelay:
         upstream: UpstreamRealtimeSocket,
         provider_name: str,
         close_client: CloseClient,
+        words: VoiceConversationWords,
     ) -> None:
         self._client_ws = client_ws
         self._upstream = upstream
         self._provider_name = provider_name
         self._close_client = close_client
+        self._words = words
         self._client_listens = True
 
     async def run(self) -> None:
@@ -94,6 +97,8 @@ class VoiceConversationRelay:
             if message["type"] == "websocket.disconnect":
                 return
             text = message.get("text")
+            if text is not None:
+                self._words.send(text)
             await self._upstream.send(text if text is not None else message["bytes"])
 
     async def _relay_upstream_events(self) -> None:
@@ -105,6 +110,7 @@ class VoiceConversationRelay:
                 if is_provider_key_error(event):
                     # The key is the router's. This failure gives the program a sentence without it.
                     raise UpstreamServiceError(status_code=401, backend=self._provider_name, body=None)
+                self._words.hear(event)
                 await self._send_to_client(text)
         except ConnectionClosed as exc:
             raise provider_closed_error(self._provider_name, exc) from exc

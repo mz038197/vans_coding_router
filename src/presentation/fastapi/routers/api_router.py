@@ -667,7 +667,11 @@ def create_api_router(
             return
         if conversation:
             await voice_conversations.run(
-                ws, model, auth_context, lambda failure: _close_voice_conversation(ws, failure)
+                ws,
+                model,
+                auth_context,
+                lambda failure: _close_voice_conversation(ws, failure),
+                client_ip=_client_ip(ws),
             )
             return
         try:
