@@ -8,7 +8,7 @@ from urllib.parse import urlparse, urlunparse
 
 from fastapi import WebSocket
 from starlette.websockets import WebSocketDisconnect
-from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
+from websockets.exceptions import ConnectionClosed, ConnectionClosedOK, InvalidHandshake, InvalidStatus
 
 from src.domain.errors import UpstreamServiceError, UpstreamTransportError
 
@@ -125,6 +125,8 @@ async def proxy_realtime_session(
         for task in (client_task, upstream_task):
             if task.done():
                 task.result()
+    except ConnectionClosedOK:
+        pass  # A send met a normal close. The reader ends without an error in that case too.
     except ConnectionClosed as exc:
         raise _provider_closed_error(target.provider_name, exc) from exc
     finally:

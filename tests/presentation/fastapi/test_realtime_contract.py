@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 from websockets.datastructures import Headers
-from websockets.exceptions import ConnectionClosedError, InvalidStatus
+from websockets.exceptions import ConnectionClosedError, ConnectionClosedOK, InvalidStatus
 from websockets.frames import Close
 from websockets.http11 import Response
 
@@ -118,6 +118,14 @@ def test_realtime_rejects_invalid_api_key(fake_repo, fake_gateway, fake_logger):
     assert error["code"] == "invalid_api_key"
     assert error["message"]
     assert upstream.url == ""
+
+
+def test_realtime_tells_that_vs_code_did_not_fill_in_the_key(fake_repo, fake_gateway, fake_logger):
+    client, _upstream = _client_with_upstream(fake_repo, fake_gateway, fake_logger)
+    with client.websocket_connect(MODEL_PATH, headers={"Authorization": "Bearer ${apiKey}"}) as ws:
+        error, closed = _read_failure(ws)
+    assert (closed.code, closed.reason) == (1008, "invalid_api_key")
+    assert "${apiKey}" in error["message"]
 
 
 def test_realtime_tells_why_a_model_id_is_refused(fake_repo, fake_logger):
@@ -239,6 +247,20 @@ def logged_transcripts(monkeypatch) -> list[str]:
         ApiUseCase, "log_realtime_transcription", lambda _self, *args: logged.append(args[-1])
     )
     return logged
+
+
+def test_realtime_closes_normally_when_a_send_meets_a_normal_close(fake_repo, fake_gateway, fake_logger):
+    client, upstream = _client_with_upstream(fake_repo, fake_gateway, fake_logger)
+
+    async def send(_message):
+        raise ConnectionClosedOK(Close(1000, ""), None)
+
+    upstream.send = send
+    upstream.emit(None)
+    with client.websocket_connect(MODEL_PATH, headers=VALID_KEY) as ws:
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_text()
+    assert closed.value.code == 1000
 
 
 def test_realtime_logs_the_transcript_when_the_provider_fails(
