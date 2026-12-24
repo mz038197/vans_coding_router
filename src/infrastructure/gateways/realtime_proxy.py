@@ -32,19 +32,22 @@ class UpstreamRealtimeSocket(Protocol):
 UpstreamConnect = Callable[[str, dict[str, str]], Awaitable[UpstreamRealtimeSocket]]
 
 
+def _json_object(text: str) -> dict[str, Any]:
+    """The JSON object in `text`, or an empty one."""
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError:
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
 class RealtimeTranscript:
     """The transcript text of one realtime session, for the Prompt Log: one line for each audio turn."""
 
     def __init__(self) -> None:
         self._turns: dict[str, str] = {}
 
-    def collect(self, event_text: str) -> None:
-        try:
-            event = json.loads(event_text)
-        except json.JSONDecodeError:
-            return
-        if not isinstance(event, dict):
-            return
+    def collect(self, event: dict[str, Any]) -> None:
         turn = str(event.get("item_id") or "")
         if event.get("type") == "conversation.item.input_audio_transcription.delta":
             delta = event.get("delta")
@@ -81,11 +84,8 @@ def _session_update_naming(upstream_model: str) -> str:
 
 def rewrite_realtime_client_text(text: str, upstream_model: str) -> str:
     """Keep each client `session.update` on the model that the router allowed for this session."""
-    try:
-        payload = json.loads(text)
-    except json.JSONDecodeError:
-        return text
-    if not isinstance(payload, dict) or payload.get("type") != "session.update":
+    payload = _json_object(text)
+    if payload.get("type") != "session.update":
         return text
     session = payload.get("session")
     if not isinstance(session, dict):
@@ -195,6 +195,11 @@ async def _pump_client_to_upstream(
         return
 
 
+def _is_provider_key_error(event: dict[str, Any]) -> bool:
+    error = event.get("error")
+    return event.get("type") == "error" and isinstance(error, dict) and error.get("code") == "invalid_api_key"
+
+
 async def _pump_upstream_to_client(
     client_ws: WebSocket,
     upstream: UpstreamRealtimeSocket,
@@ -206,7 +211,11 @@ async def _pump_upstream_to_client(
                 await client_ws.send_bytes(bytes(message))
             else:
                 text = str(message)
-                transcript.collect(text)
+                event = _json_object(text)
+                if _is_provider_key_error(event):
+                    # The key is the router's. The close that follows gives the user the right sentence.
+                    continue
+                transcript.collect(event)
                 await client_ws.send_text(text)
     except WebSocketDisconnect:
         return

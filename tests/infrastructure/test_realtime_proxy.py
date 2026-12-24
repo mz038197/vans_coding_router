@@ -57,5 +57,5 @@ def test_transcript_keeps_every_turn():
         {"type": f"{prefix}.delta", "item_id": "b", "delta": " turn"},
         {"type": "input_audio_buffer.committed", "item_id": "b"},
     ):
-        transcript.collect(json.dumps(event))
+        transcript.collect(event)
     assert transcript.text() == "Hello class.\nSecond turn"

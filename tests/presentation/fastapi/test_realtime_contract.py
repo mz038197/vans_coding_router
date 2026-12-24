@@ -187,6 +187,27 @@ def test_realtime_tells_why_it_cannot_connect(
     assert "sk-abc" not in error["message"]
 
 
+def test_realtime_does_not_show_the_provider_key_error(fake_repo, fake_gateway, fake_logger):
+    # OpenAI sends this event before it closes. It names the masked key of the router, not of the user.
+    client, upstream = _client_with_upstream(fake_repo, fake_gateway, fake_logger)
+    upstream.emit(
+        {"type": "error", "error": {"code": "invalid_api_key", "message": "Incorrect API key: sk-abc***xyz"}},
+        ConnectionClosedError(Close(3000, "invalid_request_error.invalid_api_key"), None),
+    )
+    with client.websocket_connect(MODEL_PATH, headers=VALID_KEY) as ws:
+        error, _closed = _read_failure(ws)
+    assert error["code"] == "upstream_error"
+    assert "sk-abc" not in error["message"]
+
+
+def test_realtime_passes_on_other_provider_errors(fake_repo, fake_gateway, fake_logger):
+    client, upstream = _client_with_upstream(fake_repo, fake_gateway, fake_logger)
+    event = {"type": "error", "error": {"code": "invalid_value", "message": "Bad language"}}
+    upstream.emit(event)
+    with client.websocket_connect(MODEL_PATH, headers=VALID_KEY) as ws:
+        assert ws.receive_json() == event
+
+
 def test_realtime_passes_on_events_that_arrive_before_a_failed_send(fake_repo, fake_gateway, fake_logger):
     client, upstream = _client_with_upstream(fake_repo, fake_gateway, fake_logger)
     close = Close(4000, "session_expired")
