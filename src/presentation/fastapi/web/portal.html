@@ -5932,6 +5932,7 @@ snippets:
           prompt_tokens: session?.prompt_tokens ?? 0,
           completion_tokens: session?.completion_tokens ?? 0,
           total_tokens: session?.total_tokens ?? 0,
+          voice_conversations: session?.voice_conversations ?? null,
         };
       });
     }
@@ -5989,10 +5990,25 @@ snippets:
       }
     }
 
+    // known_usd leaves out each unknown cost, so the unknown ones show beside it and never as 0.
+    function voiceConversationCostHtml(cost) {
+      if (!cost) return '-';
+      const allUnknown = cost.unknown === cost.conversations && !cost.known_usd;
+      const tiny = cost.known_usd > 0 && cost.known_usd < 0.0001;
+      const amount = allUnknown ? '未知' : tiny ? '&lt;0.0001' : cost.known_usd.toFixed(4);
+      const marks = [
+        [allUnknown ? 0 : cost.unknown, `另有 ${cost.unknown} 次未知`, 'tag-expired', '這些對話有部分或全部的費用沒有設定價格，金額沒有算進來'],
+        [cost.incomplete, `${cost.incomplete} 次不完整`, 'tag-expired', '有些用量沒有收到，實際金額可能更高'],
+        [cost.running, `${cost.running} 次進行中`, 'tag-active', '對話還沒結束，金額只算到目前為止'],
+      ];
+      return `<span class="tag-row"><span>${amount}</span>${marks.map(([count, label, cls, title]) =>
+        count ? ` <span class="tag ${cls}" title="${title}">${label}</span>` : '').join('')}</span>`;
+    }
+
     function renderUsageTable(items) {
       if (!items.length) return '<p class="hint">尚無用量資料</p>';
       return `<table>
-        <tr><th>學生</th><th>Email</th><th>Prompt</th><th>Completion</th><th>Total</th></tr>
+        <tr><th>學生</th><th>Email</th><th>Prompt</th><th>Completion</th><th>Total</th><th>語音對話金額（US$）</th></tr>
         ${items.map(item => `
           <tr>
             <td>${escapeHtml(item.name || '-')}</td>
@@ -6000,9 +6016,11 @@ snippets:
             <td>${item.prompt_tokens ?? 0}</td>
             <td>${item.completion_tokens ?? 0}</td>
             <td>${item.total_tokens ?? 0}</td>
+            <td>${voiceConversationCostHtml(item.voice_conversations)}</td>
           </tr>
         `).join('')}
-      </table>`;
+      </table>
+      <p class="hint">語音對話金額是估計值，包含字幕費用；正式帳單以 OpenAI 為準。</p>`;
     }
 
     async function loadUsage() {
