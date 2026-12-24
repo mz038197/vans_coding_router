@@ -7,7 +7,7 @@ import hashlib
 import hmac
 import json
 import secrets
-from typing import Any, Iterator, Sequence
+from typing import Any, Collection, Iterator, Sequence
 
 from src.domain.entities.agent_action_audit import AgentActionAudit
 from src.domain.entities.auth import SIGN_IN_GOOGLE, SIGN_IN_METHODS, AuthContext, RouterSignInContext
@@ -1876,9 +1876,12 @@ class RouterRepositoryBase(LiveCallRepositoryMixin, VoiceConversationRepositoryM
                 ),
                 (SELECTOR_USAGE_ENDPOINT, class_id, teacher_id),
             ).fetchall()
+            voice = self._class_voice_conversations(conn, class_id) if rows else {}
             result = []
             for row in rows:
                 item = _usage_ints(dict(row))
+                voice_by_session = voice.get(item["user_id"], {})
+                item["voice_conversations"] = _sum_voice_conversations(voice_by_session.values())
                 sessions = conn.execute(
                     self._sql(
                         f"""
@@ -1896,7 +1899,10 @@ class RouterRepositoryBase(LiveCallRepositoryMixin, VoiceConversationRepositoryM
                     ),
                     (SELECTOR_USAGE_ENDPOINT, item["user_id"], class_id),
                 ).fetchall()
-                item["sessions"] = [_usage_ints(dict(session)) for session in sessions]
+                item["sessions"] = [
+                    {**_usage_ints(dict(session)), "voice_conversations": voice_by_session.get(session["session_id"])}
+                    for session in sessions
+                ]
                 result.append(item)
             return result
 
@@ -2232,6 +2238,13 @@ class RouterRepositoryBase(LiveCallRepositoryMixin, VoiceConversationRepositoryM
 
     def _after_archive(self, archived_count: int) -> None:
         return
+
+
+def _sum_voice_conversations(costs: Collection[dict[str, Any]]) -> dict[str, Any] | None:
+    """The cost of all the sittings together. None: the person had no Voice Conversation."""
+    if not costs:
+        return None
+    return {name: sum(cost[name] for cost in costs) for name in next(iter(costs))}
 
 
 def _usage_ints(item: dict[str, Any]) -> dict[str, Any]:
