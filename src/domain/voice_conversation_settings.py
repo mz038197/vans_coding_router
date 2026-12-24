@@ -9,7 +9,12 @@ from __future__ import annotations
 import json
 from typing import Any, Callable, Collection
 
-from src.domain.voice_conversation import MAX_CONVERSATION_TOKENS, MAX_OUTPUT_TOKENS, opening_session_update
+from src.domain.voice_conversation import (
+    CAPTION_MODEL,
+    MAX_CONVERSATION_TOKENS,
+    MAX_OUTPUT_TOKENS,
+    opening_session_update,
+)
 
 SETTING_REFUSED = "voice_conversation_setting_refused"
 MESSAGE_UNREADABLE = "voice_conversation_message_unreadable"
@@ -204,8 +209,32 @@ def _truncation(value: Any, path: str) -> Any:
     return checked
 
 
-# VC-531 opens the captions: it replaces this check with one that always names the router's model.
-_captions = _refused("目前還不能打開字幕")
+def _captions(value: Any, path: str) -> Any:
+    """Null turns the captions off. An object turns them on, always with the model of the router.
+
+    An official example can be for another model. `gpt-transcribe` takes its `language` as `languages`,
+    and has no `delay`. OpenAI's `session.updated` shows the program what is in use.
+    """
+    checked = _object(
+        {
+            "model": _anything,
+            "languages": _list(_plain),
+            "keywords": _list(_plain),
+            "prompt": _plain,
+            "language": _plain,
+            "delay": _plain,
+        }
+    )(value, path)
+    if checked is None:
+        return None
+    languages = checked.get("languages") or [checked.get("language")]
+    settings = {
+        "languages": [language for language in languages if language],
+        "keywords": checked.get("keywords"),
+        "prompt": checked.get("prompt"),
+    }
+    return {"model": CAPTION_MODEL, **{name: entry for name, entry in settings.items() if entry}}
+
 
 _function_tool = _by_type(
     {"function": {**_plain_fields("name", "description"), "parameters": _anything}},

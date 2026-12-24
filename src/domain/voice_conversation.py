@@ -13,6 +13,10 @@ _RETENTION_RATIO = 0.8
 
 _PROVIDER = "openai"
 
+# Writes the captions of the person's words, whatever model the program names. It is billed by time.
+CAPTION_MODEL = "gpt-transcribe"
+CAPTION_MODEL_ID = f"{_PROVIDER}@{CAPTION_MODEL}"
+
 
 def is_openai_model(model_id: str) -> bool:
     """VC-515 adds OpenRouter. Until then only OpenAI can hold a Voice Conversation."""

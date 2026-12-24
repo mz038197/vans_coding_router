@@ -85,7 +85,7 @@ FUNCTION = {
     "parameters": {"type": "object", "properties": {"room": {"type": "string"}}},
 }
 MCP = {"type": "mcp", "server_label": "files", "server_url": "https://example.com/mcp"}
-CAPTIONS_ON = {"model": "gpt-live-transcribe"}
+CAPTIONS_ON = {"model": "gpt-transcribe", "languages": ["zh"]}
 
 PAIRS = {
     "session type": (
@@ -129,9 +129,9 @@ PAIRS = {
         _response(audio={"output": {"voice": "marin", "format": {"type": "audio/pcmu"}}}),
     ),
     "captions": (
+        _session(audio={"input": {"transcription": {**CAPTIONS_ON, "speakers": 2}}}),
+        "session.audio.input.transcription.speakers",
         _session(audio={"input": {"transcription": CAPTIONS_ON}}),
-        "session.audio.input.transcription",
-        _session(audio={"input": {"transcription": None}}),
     ),
     "session reasoning": (
         _session(reasoning={"effort": "high"}),
