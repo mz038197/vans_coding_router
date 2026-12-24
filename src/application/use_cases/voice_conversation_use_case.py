@@ -29,7 +29,7 @@ from src.domain.errors import (
 )
 from src.domain.live_call import month_name, month_range
 from src.domain.vcr_auto import VCR_AUTO_MODEL_ID
-from src.domain.voice_conversation import is_openai_model, names_a_conversation_model
+from src.domain.voice_conversation import CAPTION_MODEL_ID, is_openai_model, names_a_conversation_model
 from src.domain.voice_conversation_end import (
     VoiceConversationClassEndedError,
     VoiceConversationKeyInvalidError,
@@ -51,12 +51,14 @@ class VoiceConversationUseCase:
         connect: UpstreamConnect,
         *,
         prices: Mapping[str, TokenPrices] | None = None,
+        caption_prices: Mapping[str, float] | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
     ) -> None:
         self._api = api
         self._connect = connect
         self._prices = prices or {}
+        self._caption_price = (caption_prices or {}).get(CAPTION_MODEL_ID)
         self._clock = clock
         self._sleep = sleep
         self._running = RunningVoiceConversations()
@@ -110,6 +112,7 @@ class VoiceConversationUseCase:
                 auth,
                 producing_model,
                 self._prices.get(producing_model),
+                self._caption_price,
                 clock=self._clock,
                 sleep=self._sleep,
             )

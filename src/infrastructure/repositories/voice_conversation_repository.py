@@ -33,6 +33,14 @@ _SAVE = (
     "WHERE voice_conversations.ended_at IS NULL"
 )
 
+# The amount of a conversation is its two costs together. When one of them is unknown, the other one still counts.
+_COST_SUMS = (
+    "COUNT(*) AS conversations, "
+    "SUM(COALESCE(conversation_cost_usd, 0) + COALESCE(caption_cost_usd, 0)) AS known_usd, "
+    "SUM(CASE WHEN conversation_cost_usd IS NULL OR caption_cost_usd IS NULL THEN 1 ELSE 0 END) AS unknown_count, "
+    "SUM(CASE WHEN incomplete THEN 1 ELSE 0 END) AS incomplete_count"
+)
+
 
 class VoiceConversationRepositoryMixin:
     """The `voice_conversations` table (ADR 0118). It holds nothing that anybody said.
@@ -83,12 +91,7 @@ class VoiceConversationRepositoryMixin:
         with self._connect() as conn:
             row = conn.execute(
                 self._sql(
-                    "SELECT COUNT(*) AS conversations, "
-                    "SUM(COALESCE(conversation_cost_usd, 0) + COALESCE(caption_cost_usd, 0)) AS known_usd, "
-                    "SUM(CASE WHEN conversation_cost_usd IS NULL OR caption_cost_usd IS NULL THEN 1 ELSE 0 END) "
-                    "AS unknown_count, "
-                    "SUM(CASE WHEN incomplete THEN 1 ELSE 0 END) AS incomplete_count "
-                    "FROM voice_conversations WHERE user_id = ? AND started_at >= ? AND started_at < ?"
+                    f"SELECT {_COST_SUMS} FROM voice_conversations WHERE user_id = ? AND started_at >= ? AND started_at < ?"
                 ),
                 (user_id, dt(start), dt(end)),
             ).fetchone()
@@ -98,6 +101,30 @@ class VoiceConversationRepositoryMixin:
             unknown=int(row["unknown_count"] or 0),
             incomplete=int(row["incomplete_count"] or 0),
         )
+
+    def _class_voice_conversations(self, conn: Any, class_id: int) -> dict[int, dict[int | None, dict[str, Any]]]:
+        """The cost of each person of a Class in each sitting: {user_id: {session_id: cost}}.
+
+        A row that lost its person belongs to no student, so it is not here.
+        """
+        rows = conn.execute(
+            self._sql(
+                f"SELECT user_id, session_id, {_COST_SUMS}, "
+                "SUM(CASE WHEN ended_at IS NULL THEN 1 ELSE 0 END) AS running_count "
+                "FROM voice_conversations WHERE class_id = ? AND user_id IS NOT NULL GROUP BY user_id, session_id"
+            ),
+            (class_id,),
+        ).fetchall()
+        costs: dict[int, dict[int | None, dict[str, Any]]] = {}
+        for row in rows:
+            costs.setdefault(row["user_id"], {})[row["session_id"]] = {
+                "conversations": int(row["conversations"]),
+                "known_usd": float(row["known_usd"]),
+                "unknown": int(row["unknown_count"]),
+                "incomplete": int(row["incomplete_count"]),
+                "running": int(row["running_count"]),
+            }
+        return costs
 
     def _save_voice_conversation(self, conn: Any, conversation: VoiceConversation) -> None:
         tokens = conversation.tokens

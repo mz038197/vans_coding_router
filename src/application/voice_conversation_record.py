@@ -32,6 +32,7 @@ class VoiceConversationRecord:
         auth: AuthContext,
         model_id: str,
         prices: TokenPrices | None,
+        caption_price: float | None,
         *,
         clock: Callable[[], datetime],
         sleep: Callable[[float], Awaitable[Any]],
@@ -39,6 +40,7 @@ class VoiceConversationRecord:
         self.usage = VoiceConversationUsage()
         self._repo = repo
         self._prices = prices
+        self._caption_price = caption_price
         self._clock = clock
         self._sleep = sleep
         self._row = VoiceConversation(
@@ -65,7 +67,7 @@ class VoiceConversationRecord:
         await asyncio.wait({self._writer})
         row = replace(
             self._current(),
-            incomplete=self.usage.missing or self.usage.unsettled,
+            incomplete=self.usage.missing or self.usage.is_awaited,
             ended_at=ended_at,
             end_reason=reason,
         )
@@ -92,4 +94,4 @@ class VoiceConversationRecord:
                 logger.exception("The usage of a Voice Conversation was not stored")
 
     def _current(self) -> VoiceConversation:
-        return self._row.with_usage(self.usage, self._prices)
+        return self._row.with_usage(self.usage, self._prices, self._caption_price)

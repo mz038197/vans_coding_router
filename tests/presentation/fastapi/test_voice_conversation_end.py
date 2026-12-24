@@ -105,6 +105,8 @@ def test_an_activity_starts_the_3_minutes_again(world, side, event):
         upstream.emit(event) if side == "openai" else ws.send_json(event)
         _wait_for_timer(world, 180)
         assert 80 not in world.clock.waits()
+        # At the end, the router waits for an answer that this event asked for.
+        upstream.emit(response_done("r2"))
 
 
 @pytest.mark.parametrize(

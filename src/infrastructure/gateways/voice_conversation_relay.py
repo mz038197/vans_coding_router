@@ -169,8 +169,9 @@ class VoiceConversationRelay:
         await self._within_close_wait(closing, then_stop=False)
 
     async def _get_last_usage(self, from_upstream: asyncio.Task[None]) -> None:
-        """Cancel the answers that are open or about to start, and wait a short time for their usage."""
-        if from_upstream.done() or not self._usage.unsettled:
+        """Cancel the answers that are open or about to start, and wait a short time for their usage and
+        for the last captions."""
+        if from_upstream.done() or not self._usage.is_awaited:
             return
         cancels = asyncio.create_task(self._cancel_open_responses())
         timeout = asyncio.ensure_future(self._sleep(LAST_USAGE_WAIT_SECONDS))
@@ -180,12 +181,12 @@ class VoiceConversationRelay:
             await stop_tasks(cancels, timeout)
 
     async def _cancel_open_responses(self) -> None:
-        """Ends when no answer is open or expected.
+        """Ends when no answer is open or expected, and no caption is on its way.
 
         Each cancel has an id: without one it stops only the default answer.
         """
         cancelled: set[str] = set()
-        while self._usage.unsettled:
+        while self._usage.is_awaited:
             self._upstream_event_seen.clear()
             for response_id in self._usage.open_responses:
                 if response_id in cancelled:

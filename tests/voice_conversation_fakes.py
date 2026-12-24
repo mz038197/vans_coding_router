@@ -6,6 +6,7 @@ import asyncio
 import json
 import threading
 import time
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -39,6 +40,8 @@ PRICES = {
         audio_input=32.0, audio_input_cached=0.4, audio_output=64.0, text_input=4.0, text_input_cached=0.4, text_output=24.0
     )
 }
+# US dollars for one minute.
+CAPTION_PRICES = {"openai@gpt-transcribe": 0.0045}
 
 
 REAL_SECONDS_LIMIT = 10
@@ -218,7 +221,7 @@ class VoiceWorld:
         self.student = self.repo.upsert_google_user("student@school.edu", "Student")
         self.key = self.repo.redeem_invite(self.session["invite_code"], self.student["id"])["api_key"]
 
-    def client_for(self, api: ApiUseCase) -> TestClient:
+    def client_for(self, api: ApiUseCase, *, caption_prices: Mapping[str, float] = CAPTION_PRICES) -> TestClient:
         auth = AuthUseCase(api_key_repo=api.api_key_repo)
         app = FastAPI()
         register_error_handlers(app)
@@ -229,6 +232,7 @@ class VoiceWorld:
                 auth_use_case=auth,
                 realtime_connect=self.openai.connect,
                 realtime_prices=PRICES,
+                realtime_caption_prices=caption_prices,
                 realtime_clock=self.clock,
                 realtime_sleep=self.clock.sleep,
             )

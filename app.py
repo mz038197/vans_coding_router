@@ -116,6 +116,9 @@ app.include_router(
     create_api_router(
         container.api_use_case,
         realtime_prices=container.router_settings.realtime.prices if container.router_settings is not None else None,
+        realtime_caption_prices=(
+            container.router_settings.realtime.caption_prices if container.router_settings is not None else None
+        ),
     )
 )
 if container.live_use_case is not None:

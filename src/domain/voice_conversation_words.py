@@ -94,6 +94,10 @@ class VoiceConversationWords:
             self._turn(event["item_id"], "assistant").fill(event["content_index"], event["transcript"])
         elif kind == "response.output_text.done":
             self._turn(event["item_id"], "assistant").fill(event["content_index"], event["text"])
+        elif kind == "conversation.item.input_audio_transcription.completed":
+            # A caption without words tells nothing, so the stand-in stays.
+            if event["transcript"].strip():
+                self._turn(event["item_id"], "user").fill(event["content_index"], event["transcript"])
 
     def _turn(self, item_id: str, role: str) -> _Turn:
         """The turn of this item. A new one goes to the end until OpenAI tells its place."""
