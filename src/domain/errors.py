@@ -476,7 +476,11 @@ class VoiceConversationError(AppError):
 
 
 class VoiceConversationDisabledError(VoiceConversationError):
-    def __init__(self, message: str = "此課堂未開放語音對話（Realtime）"):
+    def __init__(
+        self,
+        message: str = "沒有勾選語音對話（Realtime）的模型，所以不能開始對話。課堂的模型由老師勾選。"
+        "如果只要字幕，請用 vcr-auto 並在網址加 intent=transcription，或用字幕模型的名稱",
+    ):
         super().__init__(message, status_code=403, code="voice_conversation_disabled")
 
 

@@ -63,11 +63,11 @@ class VoiceConversationUseCase:
 
     def is_asked_for(self, model_id: str, intent: str, auth: AuthContext) -> bool:
         """Whether this address gives a conversation. False: captions, with the rules of captions."""
-        shelf = self._api.realtime_shelf_model_ids(auth)
         captions = intent == TRANSCRIPTION_INTENT
         if model_id == VCR_AUTO_MODEL_ID:
-            return bool(shelf) and not captions
-        if model_id in shelf:
+            # Only the address decides. The shelf decides later if the conversation is allowed.
+            return not captions
+        if model_id in self._api.realtime_shelf_model_ids(auth):
             if captions:
                 raise VoiceConversationNoCaptionsError()
             return True

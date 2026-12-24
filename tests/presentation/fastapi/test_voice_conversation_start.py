@@ -48,7 +48,6 @@ def world(tmp_path):
         (CAPTIONS, "transcription", (REALTIME,), CAPTIONS_URL),
         ("vcr-auto", None, (REALTIME,), CONVERSATION_URL),
         ("vcr-auto", "transcription", (REALTIME,), CAPTIONS_URL),
-        ("vcr-auto", None, (), CAPTIONS_URL),
         ("vcr-auto", "transcription", (), CAPTIONS_URL),
     ],
 )
@@ -56,6 +55,20 @@ def test_the_address_decides_between_a_conversation_and_captions(world, model, i
     world.check(realtime=realtime, captions=(CAPTIONS,), choice="automatic" if model == "vcr-auto" else "picked")
     with world.open(model, intent=intent):
         assert world.upstream().url == url
+
+
+def test_vcr_auto_without_intent_never_gives_captions(world):
+    world.check(realtime=(), captions=(CAPTIONS,), choice="automatic")
+    message = _refused(world, "vcr-auto", "voice_conversation_disabled")
+    # The program learns how to get what it had before.
+    assert "intent=transcription" in message
+
+
+def test_a_personal_key_gets_no_captions_from_vcr_auto_without_intent(world):
+    key = world.personal_key(captions=(CAPTIONS,))
+    _refused(world, "vcr-auto", "voice_conversation_disabled", key=key)
+    with world.open("vcr-auto", intent="transcription", key=key):
+        assert world.upstream().url == CAPTIONS_URL
 
 
 def test_a_conversation_model_does_not_give_captions(world):
@@ -107,7 +120,8 @@ def test_a_personal_key_uses_the_models_of_its_holder(world):
 def test_a_key_with_no_user_gets_captions_and_no_conversation(world, fake_repo):
     world.client = world.client_for(ApiUseCase(world.gateway, fake_repo, FakeRequestLogger()))
     with world.client:
-        _refused(world, REALTIME, "voice_conversation_user_required", key="valid-key")
+        for model in (REALTIME, "vcr-auto"):
+            _refused(world, model, "voice_conversation_user_required", key="valid-key")
         for model in (CAPTIONS, "openai@gpt-realtime-whisper"):
             with world.open(model, key="valid-key"):
                 assert world.upstream().url == CAPTIONS_URL

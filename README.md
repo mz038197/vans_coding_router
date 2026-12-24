@@ -126,7 +126,7 @@ Supported endpoints:
   - The router starts an OpenAI transcription session with the model in the URL. A `session.update` can set the audio format, the language and more, but it cannot change the model.
   - Send audio with `input_audio_buffer.append` (24 kHz mono PCM16 by default). `gpt-live-transcribe` sends text while the audio arrives. Send `input_audio_buffer.commit` at the end of each turn to get the final text.
   - When the router refuses or loses a session, it sends an `error` event with `code` and `message`, and then closes the socket. The close reason is the same `code`.
-  - With `vcr-auto`, add `&intent=transcription` to get captions in all cases. See [Voice Conversations](#voice-conversations).
+  - With `vcr-auto`, you must add `&intent=transcription` to get captions. Without it, `vcr-auto` asks for a conversation. See [Voice Conversations](#voice-conversations).
 - `WS /v1/realtime?model=openai@gpt-realtime-2.1` (talk with a realtime model by sound; needs a realtime-shelf Model ID or `vcr-auto`; see [Voice Conversations](#voice-conversations))
 - `GET /v1/realtime/models` (the realtime-shelf Model IDs for Voice Conversations)
 - `GET /v1/realtime/usage` (the estimated cost of your Voice Conversations this month)
@@ -199,10 +199,19 @@ A browser WebSocket cannot send an `Authorization` header. The route also accept
 |---------|-------------|------------------------|
 | A Model ID on the realtime shelf | Conversation | Refused (`voice_conversation_no_captions`) |
 | A Model ID on the speech-transcription shelf | Captions | Captions |
-| `vcr-auto`, the realtime shelf has a model | Conversation | Captions |
-| `vcr-auto`, the realtime shelf is empty | Captions | Captions |
+| `vcr-auto` | Conversation | Captions |
 
-A program that uses `vcr-auto` for captions must add `&intent=transcription`. Without it, the program gets a conversation as soon as the teacher checks a realtime model. In a conversation, `vcr-auto` takes the first OpenAI model of the realtime shelf that is available.
+What do you want?
+
+- **Only captions**: add `&intent=transcription`.
+- **Only a conversation**: do not add `intent`.
+- **A conversation with captions of your words**: do not add `intent`. After the connect, turn on `audio.input.transcription` with a `session.update`, for example `{"type": "session.update", "session": {"type": "realtime", "audio": {"input": {"transcription": {}}}}}`.
+
+The models that the teacher checks decide only what is allowed. They do not change what an address means. When no realtime model is checked, `vcr-auto` without `intent` is refused (`voice_conversation_disabled`). It does not give captions.
+
+**An older program that uses `vcr-auto` for captions does not work without `&intent=transcription`.** Add it to the address. A program that names a captions model does not need it.
+
+In a conversation, `vcr-auto` takes the first OpenAI model of the realtime shelf that is available.
 
 `GET /v1/realtime/models` answers in the OpenAI list format: `{"object": "list", "data": [{"id": "...", "object": "model"}]}`. With Picked Models it lists the checked Model IDs. With Automatic Models it lists only `vcr-auto`, also when the realtime shelf is empty. A Personal API Key gets `vcr-auto` and then its Model IDs, or an empty list.
 

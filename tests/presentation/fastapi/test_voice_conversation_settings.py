@@ -362,7 +362,7 @@ def test_a_conversation_model_in_a_sitting_without_conversations_gives_the_reaso
     with world.open(REALTIME) as ws:
         error, closed = read_failure(ws)
     assert (closed.code, closed.reason) == (1008, "voice_conversation_disabled")
-    assert error["message"] == "此課堂未開放語音對話（Realtime）"
+    assert "沒有勾選語音對話（Realtime）的模型" in error["message"]
 
 
 @pytest.mark.parametrize(
