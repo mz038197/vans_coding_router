@@ -69,7 +69,7 @@ class VoiceConversationUseCase:
         if intent != TRANSCRIPTION_INTENT:
             return True
         if model_id != VCR_AUTO_MODEL_ID and model_id in self._api.realtime_shelf_model_ids(auth):
-            raise VoiceConversationNoCaptionsError(only_vcr_auto=self._api.only_accepts_vcr_auto(auth))
+            raise VoiceConversationNoCaptionsError(self._api.classroom_model_choice(auth))
         return False
 
     async def run(

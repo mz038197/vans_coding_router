@@ -144,7 +144,7 @@ class ApiUseCase:
         if auth_context is not None and auth_context.session_id is not None:
             return self._openai_model_list(
                 student_list_ids(
-                    self._classroom_model_choice(auth_context),
+                    self.classroom_model_choice(auth_context),
                     self._text_model_ids(auth_context),
                 )
             )
@@ -456,20 +456,16 @@ class ApiUseCase:
         return self._shelf_student_list(auth_context, REALTIME_SHELF_KEY)
 
     def assert_realtime_allowed(self, auth_context: AuthContext | None, model_id: Any) -> None:
-        only_vcr_auto = self.only_accepts_vcr_auto(auth_context)
+        choice = self.classroom_model_choice(auth_context)
         try:
             self._assert_shelf_allowed(
                 auth_context,
                 REALTIME_SHELF_KEY,
                 model_id,
-                lambda: VoiceConversationDisabledError(only_vcr_auto=only_vcr_auto),
+                lambda: VoiceConversationDisabledError(choice),
             )
         except ModelNotAllowedError:
-            raise VoiceConversationModelNotAllowedError(only_vcr_auto=only_vcr_auto) from None
-
-    def only_accepts_vcr_auto(self, auth_context: AuthContext | None) -> bool:
-        """Whether the sitting has Automatic Models. A reason must then not send the student to a Model ID."""
-        return self._classroom_model_choice(auth_context) == AUTOMATIC_MODELS
+            raise VoiceConversationModelNotAllowedError(choice) from None
 
     def realtime_shelf_model_ids(self, auth_context: AuthContext | None) -> list[str]:
         return self._shelf_model_ids(auth_context, REALTIME_SHELF_KEY)
@@ -521,7 +517,7 @@ class ApiUseCase:
         if auth_context is None or auth_context.session_id is None:
             return self._openai_model_list([])
         return self._openai_model_list(
-            student_list_ids(self._classroom_model_choice(auth_context), ids)
+            student_list_ids(self.classroom_model_choice(auth_context), ids)
         )
 
     async def audio_speech_stream(
@@ -617,7 +613,7 @@ class ApiUseCase:
             )
             return
         if self._classroom_session(auth_context) and not choice_accepts_model(
-            self._classroom_model_choice(auth_context),
+            self.classroom_model_choice(auth_context),
             model_id,
             self._text_model_ids(auth_context),
         ):
@@ -790,7 +786,7 @@ class ApiUseCase:
         if not ids:
             raise disabled_error()
         if self._classroom_session(auth_context) and not choice_accepts_model(
-            self._classroom_model_choice(auth_context),
+            self.classroom_model_choice(auth_context),
             model_id,
             ids,
         ):
@@ -906,7 +902,7 @@ class ApiUseCase:
         """
         if self._is_personal_api_key(auth_context):
             return self._holder_template(auth_context), AUTOMATIC_MODELS
-        choice = self._classroom_model_choice(auth_context)
+        choice = self.classroom_model_choice(auth_context)
         getter = getattr(self.api_key_repo, "get_session_chat_language_models", None)
         if choice != AUTOMATIC_MODELS or not callable(getter):
             return None, choice
@@ -1247,7 +1243,8 @@ class ApiUseCase:
             and callable(getattr(self.api_key_repo, "get_classroom_model_choice", None))
         )
 
-    def _classroom_model_choice(self, auth_context: AuthContext | None) -> str | None:
+    def classroom_model_choice(self, auth_context: AuthContext | None) -> str | None:
+        """The Classroom Model Choice of the sitting. None: a Personal API Key, or a sitting with no choice yet."""
         if not self._classroom_session(auth_context):
             return None
         return self.api_key_repo.get_classroom_model_choice(auth_context.session_id)
