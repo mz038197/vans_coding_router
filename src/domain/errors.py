@@ -501,8 +501,9 @@ class VoiceConversationError(AppError):
 
 def _how_to_get_captions(choice: str | None) -> str:
     """For a program that wanted captions. `choice` is the Classroom Model Choice; None accepts both kinds of names."""
-    model = {AUTOMATIC_MODELS: "，模型用 vcr-auto", PICKED_MODELS: "，模型用「即時字幕」的模型名稱"}
-    return "如果要字幕，請在網址加 intent=transcription" + model.get(choice, "")
+    model = {AUTOMATIC_MODELS: " vcr-auto", PICKED_MODELS: "「即時字幕」的模型名稱"}
+    both = " vcr-auto 或「即時字幕」的模型名稱"
+    return "如果要字幕，請在網址加 intent=transcription，模型用" + model.get(choice, both)
 
 
 class VoiceConversationDisabledError(VoiceConversationError):

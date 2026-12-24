@@ -271,7 +271,7 @@ A program that is connected but reads nothing gets no reason. The conversation s
 | `voice_conversation_check_failed` | 1008 | The router could not check the key and the sitting, three times in a row. Connect again later |
 | `invalid_api_key` | 1008 | At the start: the key is wrong or expired, or the sitting has not started |
 | `voice_conversation_disabled` | 1008 | At the start: no realtime model is checked for this key |
-| `model_not_allowed` | 1008 | At the start: this key cannot use this model name for a conversation. A sitting with Automatic Models accepts only `vcr-auto`. For captions, add `&intent=transcription` to the address. With Automatic Models, use `vcr-auto`. With Picked Models, use a Model ID from the shelf 即時字幕 |
+| `model_not_allowed` | 1008 | At the start: this key cannot use this model name for a conversation. A sitting with Automatic Models accepts only `vcr-auto`. For captions, add `&intent=transcription` to the address. With Automatic Models, use `vcr-auto`. With Picked Models, use a Model ID from the shelf 即時字幕. With a Personal API Key, you can use either |
 | `voice_conversation_not_supported` | 1008 | At the start: the model is not an OpenAI model |
 | `voice_conversation_no_captions` | 1008 | At the start: `intent=transcription` with a Model ID on the realtime shelf |
 | `voice_conversation_user_required` | 1008 | At the start: the key has no holder |
