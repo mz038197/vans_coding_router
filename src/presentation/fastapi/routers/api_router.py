@@ -710,7 +710,7 @@ def create_api_router(
 
     @router.websocket("/v1/realtime/translations")
     async def realtime_translations(ws: WebSocket, model: str = Query(default="")):
-        _api_key, auth_context = await _accept(ws)
+        api_key, auth_context = await _accept(ws)
         if auth_context is None:
             return
         await translations.run(
@@ -719,6 +719,7 @@ def create_api_router(
             auth_context,
             partial(_close_relayed_session, ws),
             log_failure=partial(_log_relayed_session_failure, ws),
+            api_key=api_key,
             client_ip=_client_ip(ws),
         )
 

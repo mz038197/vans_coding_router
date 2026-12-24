@@ -11,7 +11,7 @@ from fastapi import WebSocket
 
 from src.application.realtime_translation_record import RealtimeTranslationRecord
 from src.application.relayed_session_lease import lease_openai_model
-from src.application.relayed_session_watch import SlowProgramWatch
+from src.application.relayed_session_watch import RelayedSessionWatch, refusal_now
 from src.application.running_relayed_sessions import (
     ConnectedSession,
     Lease,
@@ -21,7 +21,7 @@ from src.application.running_relayed_sessions import (
 from src.application.use_cases.api_use_case import ApiUseCase
 from src.domain.entities.auth import AuthContext
 from src.domain.errors import RealtimeTranslationNotSupportedError, RealtimeTranslationUserRequiredError
-from src.domain.realtime_translation import RealtimeTranslationTooSlowError
+from src.domain.realtime_translation_end import END_REASONS
 from src.domain.realtime_translation_words import RealtimeTranslationWords
 from src.domain.relayed_session_end import end_reason
 from src.infrastructure.gateways.realtime_proxy import (
@@ -60,6 +60,7 @@ class RealtimeTranslationUseCase:
         close_client: CloseClient,
         *,
         log_failure: Callable[[Exception], None],
+        api_key: str,
         client_ip: str | None = None,
     ) -> None:
         """Hold one translation until it ends. `close_client` gets the reason, also of a refusal.
@@ -78,6 +79,26 @@ class RealtimeTranslationUseCase:
                 sleep=self._sleep,
             )
             words = RealtimeTranslationWords()
+            watch = RelayedSessionWatch(
+                "Realtime Translation",
+                END_REASONS,
+                check=lambda: asyncio.to_thread(
+                    refusal_now,
+                    self._api.api_key_repo,
+                    api_key,
+                    auth,
+                    producing_model,
+                    self._api.realtime_translation_shelf_model_ids,
+                    END_REASONS,
+                ),
+                replaced=running.replaced,
+                sleep=self._sleep,
+            )
+
+            def begun() -> None:
+                # OpenAI can accept the connection and refuse then, so the connect alone proves nothing.
+                record.begin()
+                self._running.begin(running)
 
             def ended(_failure: Exception | None) -> None:
                 if words.begun:
@@ -90,8 +111,14 @@ class RealtimeTranslationUseCase:
                 upstream,
                 running.lease.target.provider_name,
                 close_client,
-                RealtimeTranslationEvents(words, begun=record.begin, sound_sent=record.sound_sent),
-                watch=SlowProgramWatch(RealtimeTranslationTooSlowError),
+                RealtimeTranslationEvents(
+                    words,
+                    begun=begun,
+                    sound_bytes=lambda: record.sound_bytes,
+                    sound_sent=record.sound_sent,
+                    active=watch.active,
+                ),
+                watch=watch,
                 sleep=self._sleep,
             )
             return ConnectedSession(relay, ended, lambda failure: record.finish(end_reason(failure)))

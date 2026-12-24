@@ -13,6 +13,11 @@ from websockets.exceptions import ConnectionClosed
 from src.domain.client_event_rules import ClientEventRefused
 from src.domain.errors import UpstreamTransportError
 from src.domain.realtime_translation import LAST_TRANSLATION_WAIT_SECONDS, opening_session_update
+from src.domain.realtime_translation_end import (
+    MOST_SOUND_BYTES,
+    RealtimeTranslationTooMuchSoundError,
+    is_new_translated_text,
+)
 from src.domain.realtime_translation_settings import CLOSE, check_translation_event
 from src.domain.realtime_translation_words import RealtimeTranslationWords
 from src.infrastructure.gateways.relayed_session import SendToOpenAI, ToProgram
@@ -28,13 +33,23 @@ class RealtimeTranslationEvents:
     last_events_seconds = LAST_TRANSLATION_WAIT_SECONDS
 
     def __init__(
-        self, words: RealtimeTranslationWords, *, begun: Callable[[], None], sound_sent: Callable[[int], None]
+        self,
+        words: RealtimeTranslationWords,
+        *,
+        begun: Callable[[], None],
+        sound_bytes: Callable[[], int],
+        sound_sent: Callable[[int], None],
+        active: Callable[[], None],
     ) -> None:
         self._words = words
         # Called one time, at the first event that shows that OpenAI took the translation.
         self._begun = begun
+        # All the sound that OpenAI got, in bytes.
+        self._sound_bytes = sound_bytes
         # Called with the length in bytes, after OpenAI got the sound.
         self._sound_sent = sound_sent
+        # Called for each sign that somebody uses the translation.
+        self._active = active
         # The program or the router asked OpenAI to end the session.
         self._close_asked = False
         self._closed = asyncio.Event()
@@ -49,9 +64,13 @@ class RealtimeTranslationEvents:
             return refused.as_event()
         if checked.kind == CLOSE:
             self._close_asked = True
+        if self._sound_bytes() + checked.sound_bytes > MOST_SOUND_BYTES:
+            raise RealtimeTranslationTooMuchSoundError()
         await send(checked.text)
         if checked.sound_bytes:
             self._sound_sent(checked.sound_bytes)
+            if self._sound_bytes() >= MOST_SOUND_BYTES:
+                raise RealtimeTranslationTooMuchSoundError()
         return None
 
     def from_openai(self, event: dict[str, Any], text: str) -> ToProgram:
@@ -59,6 +78,8 @@ class RealtimeTranslationEvents:
         self._words.hear(event)
         if self._words.begun and not had_begun:
             self._begun()
+        if is_new_translated_text(event):
+            self._active()
         kind = event.get("type")
         if kind == _CLOSED:
             if not self._close_asked:
