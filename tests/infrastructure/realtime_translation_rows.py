@@ -85,3 +85,40 @@ def check_translations_keep_their_usage(start_repository: Callable[[], RouterRep
     assert rows()["known"]["end_reason"] == "client_close"
     # Only "mine" adds a record. A row that lost its person cannot have one.
     assert token_usage() == [counted]
+
+
+def check_class_usage_has_the_translations(repo: RouterRepositoryBase) -> None:
+    teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")["id"]
+    repo.update_user(teacher, roles=["teacher"])
+    student = repo.upsert_google_user("student@school.edu", "Student")["id"]
+    klass = repo.create_class(teacher, "AI 素養", None)["id"]
+    sitting = repo.create_class_session(klass, teacher, "第一堂")
+    first, second = sitting["id"], repo.create_class_session(klass, teacher, "第二堂")["id"]
+    repo.redeem_invite(sitting["invite_code"], student)
+
+    def usage() -> tuple[dict | None, dict[int, dict | None]]:
+        [row] = repo.class_usage(teacher, klass)
+        return row["realtime_translations"], {s["session_id"]: s["realtime_translations"] for s in row["sessions"]}
+
+    assert usage() == (None, {first: None, second: None})
+
+    known = RealtimeTranslation(
+        translation_id="known", user_id=student, class_id=klass, session_id=first, model=MODEL, started_at=START,
+        sound_seconds=90.0, cost_usd=0.5, ended_at=START + timedelta(minutes=2), end_reason="client_close",
+    )
+    repo.finish_realtime_translation(known)
+    repo.finish_realtime_translation(replace(known, translation_id="again", sound_seconds=30.0, cost_usd=0.25))
+    repo.save_realtime_translation(
+        replace(known, translation_id="running", session_id=second, sound_seconds=15.0, cost_usd=None)
+    )
+    repo.save_realtime_translation(replace(known, translation_id="personal", class_id=None, session_id=None))
+    assert usage() == (
+        {"translations": 3, "sound_seconds": 135.0, "known_usd": 0.75, "unknown": 1, "running": 1},
+        {
+            first: {"translations": 2, "sound_seconds": 120.0, "known_usd": 0.75, "unknown": 0, "running": 0},
+            second: {"translations": 1, "sound_seconds": 15.0, "known_usd": 0.0, "unknown": 1, "running": 1},
+        },
+    )
+
+    repo.delete_prompt_logs_for_users([student])
+    assert usage() == (None, {first: None, second: None})

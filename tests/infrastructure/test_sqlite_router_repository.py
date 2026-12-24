@@ -26,7 +26,10 @@ from tests.infrastructure.live_transcribe_move_documents import (
     PARTLY_DAMAGED_MOVED,
     PARTLY_DAMAGED_TEXT,
 )
-from tests.infrastructure.realtime_translation_rows import check_translations_keep_their_usage
+from tests.infrastructure.realtime_translation_rows import (
+    check_class_usage_has_the_translations,
+    check_translations_keep_their_usage,
+)
 
 
 def _settings(tmp_path) -> RouterSettings:
@@ -1338,6 +1341,10 @@ def test_realtime_translations_keep_their_usage(tmp_path):
     check_translations_keep_their_usage(
         lambda: SqliteRouterRepository(str(tmp_path / "router.db"), _settings(tmp_path))
     )
+
+
+def test_class_usage_has_the_realtime_translations(tmp_path):
+    check_class_usage_has_the_translations(SqliteRouterRepository(str(tmp_path / "router.db"), _settings(tmp_path)))
 
 
 def _store_document_texts(repo: SqliteRouterRepository, texts: list) -> tuple[list[int], list[int]]:
