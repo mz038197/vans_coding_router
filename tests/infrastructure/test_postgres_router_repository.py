@@ -1,3 +1,4 @@
+import json
 import os
 import uuid
 from dataclasses import replace
@@ -19,6 +20,14 @@ from src.infrastructure.config import AuthSettings, DatabaseSettings, RouterSett
 from src.infrastructure.repositories.factory import build_router_repository
 from src.infrastructure.vscode.merge_chat_language_models import load_vans_template
 from tests.infrastructure.fresh_schema_snapshot import POSTGRES_ONLY_TABLE_COLUMNS, SHARED_TABLE_COLUMNS
+from tests.infrastructure.live_transcribe_move_documents import (
+    DAMAGED_TEXTS,
+    MOVED_DOCUMENT,
+    NOTHING_TO_MOVE,
+    OLD_DOCUMENT,
+    PARTLY_DAMAGED_MOVED,
+    PARTLY_DAMAGED_TEXT,
+)
 
 
 def _settings() -> RouterSettings:
@@ -863,3 +872,98 @@ def test_postgres_voice_conversations_keep_their_usage(postgres_repo):
     # Only "mine" adds a record. A row that lost its person cannot have one.
     assert token_usage() == [counted]
     assert repo.voice_conversation_cost(student, *december) == VoiceConversationCost(1, 0.5, 0, 1)
+
+
+def _store_document_texts(repo, texts: list) -> tuple[list[int], list[int]]:
+    """Write each text as it is, as the document of one sitting and of one Router Model Template."""
+    sessions, teachers = [], []
+    for index, text in enumerate(texts):
+        teacher = repo.upsert_google_user(f"teacher{index}@school.edu", "Teacher")
+        klass = repo.create_class(teacher["id"], f"C{index}", None)
+        sitting = repo.create_class_session(klass["id"], teacher["id"], "Week 1")
+        with repo._connect() as conn:
+            conn.execute(
+                "UPDATE class_sessions SET session_chat_language_models_json = %s WHERE id = %s", (text, sitting["id"])
+            )
+            conn.execute("DELETE FROM router_model_templates WHERE user_id = %s", (teacher["id"],))
+            # The template column is NOT NULL, so an empty text stands for a missing document.
+            conn.execute(
+                "INSERT INTO router_model_templates(user_id, document_json, updated_at) VALUES (%s, %s, 'before')",
+                (teacher["id"], text or ""),
+            )
+        sessions.append(sitting["id"])
+        teachers.append(teacher["id"])
+    return sessions, teachers
+
+
+def _stored_document_texts(repo) -> tuple[list, list]:
+    with repo._connect() as conn:
+        sittings = conn.execute(
+            "SELECT session_chat_language_models_json AS text FROM class_sessions ORDER BY id"
+        ).fetchall()
+        templates = conn.execute("SELECT document_json AS text FROM router_model_templates ORDER BY user_id").fetchall()
+    return [row["text"] for row in sittings], [row["text"] for row in templates]
+
+
+def _document_row_versions(repo) -> list:
+    """Postgres gives a row a new xmin and ctid on each write, also when the values stay the same."""
+    with repo._connect() as conn:
+        return conn.execute(
+            "SELECT xmin::text AS version, ctid::text AS place FROM class_sessions "
+            "UNION ALL SELECT xmin::text, ctid::text FROM router_model_templates ORDER BY 1, 2"
+        ).fetchall()
+
+
+def test_postgres_a_start_moves_the_captions_model_to_its_own_shelf_in_sittings_and_templates(postgres_repo):
+    [session_id], [teacher_id] = _store_document_texts(postgres_repo, [json.dumps(OLD_DOCUMENT, ensure_ascii=False)])
+
+    reopened = build_router_repository(_settings())
+
+    assert reopened.get_session_chat_language_models(session_id) == MOVED_DOCUMENT
+    assert reopened.get_router_model_template(teacher_id) == MOVED_DOCUMENT
+
+
+def test_postgres_a_second_start_writes_nothing_after_the_move(postgres_repo):
+    _store_document_texts(postgres_repo, [json.dumps(OLD_DOCUMENT, ensure_ascii=False)])
+    build_router_repository(_settings())
+    moved = _stored_document_texts(postgres_repo)
+    assert json.loads(moved[0][0]) == MOVED_DOCUMENT
+
+    before = _document_row_versions(postgres_repo)
+    build_router_repository(_settings())
+    assert _document_row_versions(postgres_repo) == before
+
+    assert _stored_document_texts(postgres_repo) == moved
+
+
+def test_postgres_a_start_writes_nothing_when_the_captions_model_is_not_on_the_file_transcription_shelf(postgres_repo):
+    texts = [json.dumps(document) for document in NOTHING_TO_MOVE]
+    _store_document_texts(postgres_repo, texts)
+
+    before = _document_row_versions(postgres_repo)
+    build_router_repository(_settings())
+    assert _document_row_versions(postgres_repo) == before
+
+    assert _stored_document_texts(postgres_repo) == (texts, texts)
+
+
+def test_postgres_a_start_keeps_damaged_documents_and_still_moves_the_others(postgres_repo):
+    old = json.dumps(OLD_DOCUMENT)
+    _store_document_texts(postgres_repo, [old, None, *DAMAGED_TEXTS, old])
+
+    build_router_repository(_settings())
+
+    sittings, templates = _stored_document_texts(postgres_repo)
+    assert sittings[1:-1] == [None, *DAMAGED_TEXTS]
+    assert templates[1:-1] == ["", *DAMAGED_TEXTS]
+    for text in (sittings[0], sittings[-1], templates[0], templates[-1]):
+        assert json.loads(text) == MOVED_DOCUMENT
+
+
+def test_postgres_a_start_moves_a_good_entry_next_to_damaged_parts(postgres_repo):
+    [session_id], [teacher_id] = _store_document_texts(postgres_repo, [PARTLY_DAMAGED_TEXT])
+
+    reopened = build_router_repository(_settings())
+
+    assert reopened.get_session_chat_language_models(session_id) == PARTLY_DAMAGED_MOVED
+    assert reopened.get_router_model_template(teacher_id) == PARTLY_DAMAGED_MOVED
