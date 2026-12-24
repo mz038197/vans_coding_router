@@ -3,22 +3,7 @@
 from __future__ import annotations
 
 from src.domain.errors import VoiceConversationError
-
-IDLE_SECONDS = 3 * 60
-LONGEST_SECONDS = 15 * 60
-RECHECK_SECONDS = 15
-# A check that takes longer counts as one without an answer.
-CHECK_WAIT_SECONDS = 10
-# One short failure of the database must not end the conversations of a whole class. After this many
-# checks without an answer, the router does not know that the conversation is still allowed, and ends it.
-UNANSWERED_CHECKS = 3
-# An OpenAI that takes no more data cannot hold up the end for longer than this.
-CLOSE_WAIT_SECONDS = 5
-# A program that plays while it reads gets the reason of the end after the sound that is already on its
-# way. The conversation at OpenAI has ended by then, so this wait costs nothing.
-REASON_WAIT_SECONDS = 2 * 60
-# A program that keeps up takes its last events in this time. After it, the waiting sound is dropped.
-LAST_SOUND_SECONDS = 1
+from src.domain.relayed_session_end import EndReasons
 
 # What the person does, as OpenAI hears it, and the answers of the model.
 _ACTIVITY_FROM_OPENAI = frozenset(
@@ -104,3 +89,15 @@ class VoiceConversationTooSlowError(VoiceConversationError):
             status_code=408,
             code="voice_conversation_too_slow",
         )
+
+
+END_REASONS = EndReasons(
+    idle=VoiceConversationIdleError,
+    too_long=VoiceConversationTooLongError,
+    too_slow=VoiceConversationTooSlowError,
+    replaced=VoiceConversationReplacedError,
+    check_failed=VoiceConversationCheckFailedError,
+    class_ended=VoiceConversationClassEndedError,
+    key_invalid=VoiceConversationKeyInvalidError,
+    model_removed=VoiceConversationModelRemovedError,
+)

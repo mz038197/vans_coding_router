@@ -10,7 +10,7 @@ from typing import Any
 from fastapi import WebSocket
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 
-from src.domain.voice_conversation_end import CLOSE_WAIT_SECONDS, REASON_WAIT_SECONDS
+from src.domain.relayed_session_end import CLOSE_WAIT_SECONDS, REASON_WAIT_SECONDS
 from src.infrastructure.gateways.realtime_proxy import stop_tasks
 
 Sleep = Callable[[float], Awaitable[Any]]

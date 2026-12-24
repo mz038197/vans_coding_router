@@ -1,64 +1,80 @@
-"""Watches one Voice Conversation, and tells when the router must end it (ADR 0118)."""
+"""Watches one session whose sound the router relays, and tells when the router must end it."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from typing import Any
 
-from src.domain.errors import VoiceConversationError
-from src.domain.voice_conversation_end import (
+from src.domain.entities.auth import AuthContext
+from src.domain.ports.router_repository import RouterRepositoryPort
+from src.domain.relayed_session_end import (
     CHECK_WAIT_SECONDS,
     IDLE_SECONDS,
     LONGEST_SECONDS,
     RECHECK_SECONDS,
     UNANSWERED_CHECKS,
-    VoiceConversationCheckFailedError,
-    VoiceConversationIdleError,
-    VoiceConversationReplacedError,
-    VoiceConversationTooLongError,
-    VoiceConversationTooSlowError,
-    is_activity_from_openai,
-    is_activity_of_program,
+    EndReasons,
 )
 from src.infrastructure.gateways.realtime_proxy import stop_tasks
 
 logger = logging.getLogger(__name__)
 
 
-class VoiceConversationWatch:
+def refusal_now(
+    repo: RouterRepositoryPort,
+    api_key: str,
+    auth: AuthContext,
+    model_id: str,
+    shelf_model_ids: Callable[[AuthContext], Collection[str]],
+    reasons: EndReasons,
+) -> Exception | None:
+    """Why the running session is not allowed any more. None: it still is. It reads the database."""
+    _context, refusal = repo.verify_api_key_with_reason(api_key, record_use=False)
+    if refusal in ("expired", "not_started") and auth.session_id is not None:
+        return reasons.class_ended()
+    if refusal is not None:
+        return reasons.key_invalid()
+    if model_id not in shelf_model_ids(auth):
+        return reasons.model_removed()
+    return None
+
+
+class RelayedSessionWatch:
     """It never sends anything itself, so a slow program or a slow OpenAI cannot hold it up."""
 
     def __init__(
         self,
+        name: str,
+        reasons: EndReasons,
         *,
-        answering: Callable[[], bool],
-        check: Callable[[], Awaitable[None]],
+        check: Callable[[], Awaitable[Exception | None]],
         replaced: asyncio.Event,
         sleep: Callable[[float], Awaitable[Any]],
+        busy: Callable[[], bool] = lambda: False,
     ) -> None:
-        self._answering = answering
-        # Raises a VoiceConversationError when the conversation is not allowed any more.
+        # Of the feature, for the log of the operator.
+        self._name = name
+        self._reasons = reasons
+        # Gives the reason when the session is not allowed any more. When it raises, it has no answer.
         self._check = check
         self._replaced = replaced
         self._sleep = sleep
+        # While it is true, the session cannot be idle. Its end must come with an `active`.
+        self._busy = busy
         self._active = asyncio.Event()
         self._too_slow = asyncio.Event()
 
-    def program_sent(self, kind: str) -> None:
-        if is_activity_of_program(kind):
-            self._active.set()
-
-    def openai_sent(self, kind: object) -> None:
-        if is_activity_from_openai(kind):
-            self._active.set()
+    def active(self) -> None:
+        """Somebody uses the session, so the idle time starts again."""
+        self._active.set()
 
     def program_is_too_slow(self) -> None:
         self._too_slow.set()
 
     async def run(self) -> None:
-        """Always ends with the reason why the router ends the conversation."""
+        """Always ends with the reason why the router ends the session."""
         rules = [
             asyncio.create_task(rule())
             for rule in (
@@ -79,34 +95,33 @@ class VoiceConversationWatch:
 
     async def _until_replaced(self) -> None:
         await self._replaced.wait()
-        raise VoiceConversationReplacedError()
+        raise self._reasons.replaced()
 
     async def _until_too_slow(self) -> None:
         await self._too_slow.wait()
-        raise VoiceConversationTooSlowError()
+        raise self._reasons.too_slow()
 
     async def _until_too_long(self) -> None:
         await self._sleep(LONGEST_SECONDS)
-        raise VoiceConversationTooLongError()
+        raise self._reasons.too_long()
 
     async def _until_idle(self) -> None:
         while True:
             self._active.clear()
             waits = [asyncio.ensure_future(self._active.wait())]
-            # The end of an answer is an activity too, so the 3 minutes start there.
-            if not self._answering():
+            if not self._busy():
                 waits.append(asyncio.ensure_future(self._sleep(IDLE_SECONDS)))
             try:
                 await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
                 if not self._active.is_set():
                     waits[-1].result()
-                    raise VoiceConversationIdleError()
+                    raise self._reasons.idle()
             finally:
                 await stop_tasks(*waits)
 
     async def _until_refused(self) -> None:
         unanswered = 0
-        check: asyncio.Future[None] | None = None
+        check: asyncio.Future[Exception | None] | None = None
         try:
             while True:
                 if check is None:
@@ -119,17 +134,18 @@ class VoiceConversationWatch:
                     await stop_tasks(timeout)
                 if check.done():
                     failure = check.exception()
+                    refusal = None if failure is not None else check.result()
                     check = None
+                    if refusal is not None:
+                        raise refusal
                     if failure is None:
                         unanswered = 0
                         continue
-                    if isinstance(failure, VoiceConversationError):
-                        raise failure
-                    logger.error("The check of a running Voice Conversation failed", exc_info=failure)
+                    logger.error("The check of a running %s failed", self._name, exc_info=failure)
                 # A check that hangs stays: a second one next to it would only take one more thread.
                 unanswered += 1
                 if unanswered >= UNANSWERED_CHECKS:
-                    raise VoiceConversationCheckFailedError()
+                    raise self._reasons.check_failed()
         finally:
             if check is not None:
                 await stop_tasks(check)
