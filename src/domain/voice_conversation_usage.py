@@ -10,7 +10,7 @@ from typing import Any
 
 from src.domain.errors import ServiceUnavailableError, UpstreamServiceError, VoiceConversationError
 
-# The router waits this long for the usage of an answer that it cancels at the end.
+# The router waits this long at the end for the usage of an answer that it cancels, and for the last captions.
 LAST_USAGE_WAIT_SECONDS = 5
 
 # Why a conversation ended. An end that the router makes has the `code` of its VoiceConversationError.
