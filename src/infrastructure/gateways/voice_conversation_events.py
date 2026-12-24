@@ -11,9 +11,10 @@ from typing import Any
 
 from websockets.exceptions import ConnectionClosed
 
+from src.domain.client_event_rules import ClientEventRefused
 from src.domain.voice_conversation import opening_session_update
 from src.domain.voice_conversation_end import is_activity_from_openai, is_activity_of_program
-from src.domain.voice_conversation_settings import ClientEventRefused, check_client_event
+from src.domain.voice_conversation_settings import check_client_event
 from src.domain.voice_conversation_usage import LAST_USAGE_WAIT_SECONDS, VoiceConversationUsage
 from src.domain.voice_conversation_words import VoiceConversationWords
 from src.infrastructure.gateways.relayed_session import SendToOpenAI, ToProgram
