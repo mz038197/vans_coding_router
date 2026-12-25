@@ -1,9 +1,12 @@
-"""Save checks for Auto Tiers and the selector shelf (ADR-0037, #69).
+"""Save checks for Auto Tiers and the selector shelf (ADR-0037, ADR-0122, #69).
 
-Every rule is checked on both saves: a sitting's Session Chat Language Models (PATCH)
-and the teacher's Router Model Template (PUT). A refused save answers 400 with a
-readable ``detail`` and leaves the stored document as it was.
+Every rule is checked on both saves: the Session Chat Language Models of a sitting on
+Automatic Models (PATCH) and the teacher's Router Model Template (PUT). A sitting on Picked
+Models, or with no choice stored, gets only the shape check. A refused save answers 400 with
+a readable ``detail`` and leaves the stored document as it was.
 """
+
+import asyncio
 
 import pytest
 
@@ -19,6 +22,10 @@ JEV = "openrouter@typesafe/jev-1.14"
 LIGHT = "ollama_cloud@light:cloud"
 STRONG = "ollama_cloud@strong:cloud"
 IMAGE = "openrouter@google/image-1"
+OLLAMA_DECISION = "ollama_cloud@clef:27b-cloud"
+OLLAMA_CHAT = "ollama_cloud@minimax-m3:cloud"
+OLLAMA_UNCLASSIFIED = "ollama_cloud@unknown:1b-cloud"
+SELECTOR_REFUSED = "自動選模架只接受 OpenRouter 或 Ollama Cloud 的決策模型"
 
 
 def _tier(tier_id, name, description="描述"):
@@ -46,19 +53,40 @@ def _document(*, tiers=None, selector=None, models=None):
 
 
 class _Saves:
-    """One teacher with a sitting and a template, and a catalog whose decisions list holds JEV."""
+    """One teacher with an automatic sitting and a template, and a catalog with a decision model of two providers."""
 
     def __init__(self, tmp_path):
         gateway = _catalog_gateway()
         gateway.gateways["openrouter"].models_by_modality = {
             "decisions": {"object": "list", "data": [{"id": "typesafe/jev-1.14", "name": "Jev"}]},
         }
+        gateway.gateways["ollama_cloud"].models_response = {
+            "object": "list",
+            "data": [
+                {"id": "clef:27b", "name": "clef", "capabilities": ["decision"]},
+                {"id": "minimax-m3:cloud", "name": "minimax-m3", "capabilities": ["completion"]},
+                {"id": "unknown:1b", "name": "unknown"},
+            ],
+        }
         self.client, self.repo, _ = _client(
             tmp_path, llm_gateway=gateway, providers=_classroom_providers()
         )
         teacher, klass, session = _owner_session(self.repo)
         self.cookies = _portal_cookie(self.repo, teacher["id"])
+        self.session_id = session["id"]
         self.session_url = f"/teacher/classes/{klass['id']}/sessions/{session['id']}"
+        self.choose("automatic")
+
+    def patch(self, **body):
+        return self.client.patch(self.session_url, cookies=self.cookies, json=body)
+
+    def choose(self, choice):
+        """Store a Classroom Model Choice; None is an old sitting that has none."""
+        with self.repo._connect() as conn:
+            conn.execute(
+                self.repo._sql("UPDATE class_sessions SET classroom_model_choice = ? WHERE id = ?"),
+                (choice, self.session_id),
+            )
 
     def save(self, target, document):
         if target == "sitting":
@@ -220,15 +248,23 @@ def test_moving_a_tiered_model_id_to_the_image_shelf_clears_its_tier(tmp_path, t
 
 
 @TARGETS
-def test_the_selector_shelf_takes_only_openrouter_decisions_list_ids(tmp_path, target):
+@pytest.mark.parametrize(
+    "other",
+    ["openrouter@minimax/minimax-m3", OLLAMA_CHAT, OLLAMA_UNCLASSIFIED, "openai@gpt-4o-mini-tts"],
+)
+def test_a_new_selector_id_must_be_a_decision_model_of_the_catalog(tmp_path, target, other):
     saves = _Saves(tmp_path)
-    other = "openrouter@minimax/minimax-m3"
 
     saves.assert_refused(
         target,
         _document(tiers=TWO_TIERS, selector=[other]),
-        f"自動選模架只接受 OpenRouter 決策清單的 Model ID：{other}",
+        f"{SELECTOR_REFUSED}：{other}",
     )
+
+
+@TARGETS
+def test_a_decision_model_can_be_on_the_selector_shelf_and_the_decision_shelf(tmp_path, target):
+    saves = _Saves(tmp_path)
     models = [
         {"id": LIGHT, "name": "light", "autoTier": "t-light"},
         {"id": STRONG, "name": "strong", "autoTier": "t-strong"},
@@ -242,6 +278,16 @@ def test_the_selector_shelf_takes_only_openrouter_decisions_list_ids(tmp_path, t
 
 
 @TARGETS
+def test_the_selector_shelf_takes_a_decision_model_of_ollama_cloud(tmp_path, target):
+    saves = _Saves(tmp_path)
+
+    response = saves.save(target, _document(tiers=TWO_TIERS, selector=[OLLAMA_DECISION, JEV]))
+
+    assert response.status_code == 200, response.text
+    assert saves.stored(target)[0]["selectorShelf"] == [OLLAMA_DECISION, JEV]
+
+
+@TARGETS
 def test_a_stored_selector_id_survives_a_catalog_that_no_longer_lists_it(tmp_path, target):
     saves = _Saves(tmp_path)
     assert saves.save(target, _document(tiers=TWO_TIERS, selector=[JEV])).status_code == 200
@@ -252,8 +298,97 @@ def test_a_stored_selector_id_survives_a_catalog_that_no_longer_lists_it(tmp_pat
     saves.assert_refused(
         target,
         _document(tiers=renamed, selector=[JEV, "openrouter@typesafe/jev-2"]),
-        "自動選模架只接受 OpenRouter 決策清單的 Model ID：openrouter@typesafe/jev-2",
+        f"{SELECTOR_REFUSED}：openrouter@typesafe/jev-2",
     )
+
+
+def test_a_new_selector_id_is_accepted_from_the_last_list_when_a_provider_cannot_be_read(tmp_path):
+    saves = _Saves(tmp_path)
+    portal = saves.client.app.state.portal_use_case
+    assert OLLAMA_DECISION in {item["id"] for item in portal._upstream_catalog.read_all()["models"]}
+
+    async def refused(*, output_modalities=None):
+        raise ValueError("list not readable")
+
+    portal._llm_gateway.gateways["ollama_cloud"].models = refused
+    asyncio.run(portal.fill_upstream_model_catalog())
+    assert "ollama_cloud" in portal._upstream_catalog.read_all()["unread_providers"]
+
+    response = saves.save("sitting", _document(tiers=TWO_TIERS, selector=[OLLAMA_DECISION]))
+
+    assert response.status_code == 200, response.text
+
+
+NOT_AUTOMATIC = pytest.mark.parametrize("choice", ["picked", None])
+UNTIERED = [
+    {"id": LIGHT, "name": "light", "autoTier": "t-light"},
+    {"id": STRONG, "name": "strong"},
+]
+
+
+@NOT_AUTOMATIC
+def test_a_sitting_that_is_not_automatic_saves_unfinished_tiers_and_keeps_them(tmp_path, choice):
+    saves = _Saves(tmp_path)
+    saves.choose(choice)
+    unfinished = [
+        # A text model with no tier, or on a tier that is gone.
+        _document(tiers=TWO_TIERS, selector=[JEV], models=UNTIERED),
+        _document(tiers=TWO_TIERS, models=[{"id": LIGHT, "name": "light", "autoTier": "t-gone"}]),
+        # Tiers that the teacher did not finish before the change to Picked Models.
+        _document(tiers=[_tier("a", "", "")], selector=[JEV], models=[]),
+        _document(tiers=[_tier("a", "同名"), _tier("b", "同名")], models=[]),
+    ]
+
+    for document in unfinished:
+        response = saves.save("sitting", document)
+
+        assert response.status_code == 200, response.text
+        sent, stored = document[0], saves.stored("sitting")[0]
+        assert stored["autoTiers"] == sent["autoTiers"]
+        assert stored.get("selectorShelf") == sent.get("selectorShelf")
+        assert [m.get("autoTier") for m in stored["models"]] == [m.get("autoTier") for m in sent["models"]]
+    assert saves.client.get(saves.session_url, cookies=saves.cookies).json()["classroom_model_choice"] == choice
+
+
+@pytest.mark.parametrize("choice", ["automatic", "picked", None])
+@pytest.mark.parametrize(
+    ("fields", "reason"),
+    [
+        ({"tiers": {"id": "a"}}, "難度格式錯誤"),
+        ({"tiers": ["a", "b"]}, "難度格式錯誤"),
+        ({"tiers": [{"name": "甲", "description": "描述"}, _tier("b", "乙")]}, "難度缺少 id"),
+        ({"tiers": [_tier("a", "甲"), _tier("a", "乙")]}, "難度 id「a」重複"),
+        ({"tiers": [_tier("a", 5), _tier("b", "乙")]}, "難度名稱不可空白"),
+        ({"tiers": [_tier("a", "甲", ["x"]), _tier("b", "乙")]}, "難度「甲」的難度說明不可空白"),
+        ({"selector": JEV}, "自動選模架格式錯誤"),
+        ({"selector": [5]}, "自動選模架格式錯誤"),
+        ({"tiers": TWO_TIERS, "models": [{"id": LIGHT, "autoTier": ["t-light"]}]}, f"Model ID {LIGHT} 的難度不存在"),
+    ],
+)
+def test_a_malformed_tier_or_selector_field_is_refused_for_each_choice(tmp_path, choice, fields, reason):
+    saves = _Saves(tmp_path)
+    saves.choose(choice)
+
+    saves.assert_refused("sitting", _document(**{"models": [], **fields}), reason)
+
+
+@pytest.mark.parametrize("stored", ["automatic", "picked", None])
+def test_a_document_is_checked_by_the_choice_of_the_same_request(tmp_path, stored):
+    saves = _Saves(tmp_path)
+    saves.choose(stored)
+    document = _document(tiers=TWO_TIERS, selector=[JEV], models=UNTIERED)
+    before = _sitting_state(saves)
+
+    refused = saves.patch(classroom_model_choice="automatic", session_chat_language_models=document)
+
+    assert refused.status_code == 400
+    assert refused.json()["detail"] == f"自動選模架有 Model ID 時，每個對話模型都要有難度：{STRONG}"
+    assert _sitting_state(saves) == before
+
+    accepted = saves.patch(classroom_model_choice="picked", session_chat_language_models=document)
+
+    assert accepted.status_code == 200, accepted.text
+    assert _sitting_state(saves)[0] == "picked"
 
 
 def _sitting_state(saves):
@@ -302,11 +437,11 @@ def test_a_refused_document_leaves_the_mode_unchanged_too(tmp_path):
         json={
             "classroom_model_choice": "picked",
             "session_chat_language_models": _document(
-                tiers=[_tier("a", "同名"), _tier("b", "同名")], models=[]
+                tiers={"a": "不是清單"}, models=[]
             ),
         },
     )
 
     assert response.status_code == 400
-    assert "難度名稱「同名」重複" in response.json()["detail"]
+    assert "難度格式錯誤" in response.json()["detail"]
     assert _sitting_state(saves) == before
