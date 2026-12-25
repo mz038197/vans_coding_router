@@ -2,8 +2,8 @@
 
 Every rule is checked on both saves: the Session Chat Language Models of a sitting on
 Automatic Models (PATCH) and the teacher's Router Model Template (PUT). A sitting on Picked
-Models, or with no choice stored, gets only the shape check. A refused save answers 400 with
-a readable ``detail`` and leaves the stored document as it was.
+Models, or with no choice stored, gets only the shape check and the check of a new selector id.
+A refused save answers 400 with a readable ``detail`` and leaves the stored document as it was.
 """
 
 import asyncio
@@ -73,6 +73,7 @@ class _Saves:
         )
         teacher, klass, session = _owner_session(self.repo)
         self.cookies = _portal_cookie(self.repo, teacher["id"])
+        self.class_id = klass["id"]
         self.session_id = session["id"]
         self.session_url = f"/teacher/classes/{klass['id']}/sessions/{session['id']}"
         self.choose("automatic")
@@ -87,6 +88,10 @@ class _Saves:
                 self.repo._sql("UPDATE class_sessions SET classroom_model_choice = ? WHERE id = ?"),
                 (choice, self.session_id),
             )
+
+    def store(self, document):
+        """Put a document in the sitting without the checks of a save."""
+        self.repo.update_class_session(self.class_id, self.session_id, session_chat_language_models=document)
 
     def save(self, target, document):
         if target == "sitting":
@@ -348,6 +353,36 @@ def test_a_sitting_that_is_not_automatic_saves_unfinished_tiers_and_keeps_them(t
         assert stored.get("selectorShelf") == sent.get("selectorShelf")
         assert [m.get("autoTier") for m in stored["models"]] == [m.get("autoTier") for m in sent["models"]]
     assert saves.client.get(saves.session_url, cookies=saves.cookies).json()["classroom_model_choice"] == choice
+
+
+@NOT_AUTOMATIC
+def test_a_chat_model_cannot_become_a_selector_through_a_different_choice(tmp_path, choice):
+    saves = _Saves(tmp_path)
+    saves.choose(choice)
+    document = _document(tiers=TWO_TIERS, selector=[OLLAMA_CHAT])
+    before = _sitting_state(saves)
+
+    refused = saves.patch(session_chat_language_models=document)
+
+    assert refused.status_code == 400
+    assert refused.json()["detail"] == f"{SELECTOR_REFUSED}：{OLLAMA_CHAT}"
+    assert _sitting_state(saves) == before
+    assert saves.patch(classroom_model_choice="automatic").status_code == 200
+    assert "selectorShelf" not in _sitting_state(saves)[1][0]
+
+
+@NOT_AUTOMATIC
+def test_a_stored_selector_that_cannot_judge_stays_under_every_choice(tmp_path, choice):
+    saves = _Saves(tmp_path)
+    saves.choose(choice)
+    document = _document(tiers=TWO_TIERS, selector=[OLLAMA_CHAT])
+    saves.store(document)
+
+    assert saves.patch(session_chat_language_models=document).status_code == 200
+    assert saves.patch(classroom_model_choice="automatic").status_code == 200
+    assert saves.patch(session_chat_language_models=document).status_code == 200
+
+    assert _sitting_state(saves)[1][0]["selectorShelf"] == [OLLAMA_CHAT]
 
 
 @pytest.mark.parametrize("choice", ["automatic", "picked", None])

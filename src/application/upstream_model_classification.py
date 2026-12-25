@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from src.application.audio_capability_list import AudioCapabilityList
-from src.application.openai_model_families import TEXT_SHELF_KEY, openai_model_features
+from src.application.openai_model_families import openai_model_features
 from src.domain.decision_model import DECISION_SHELF_KEY
 from src.domain.model_shelf import (
     EMBEDDINGS_SHELF_KEY,
@@ -17,6 +17,7 @@ from src.domain.model_shelf import (
     REALTIME_TRANSLATION_SHELF_KEY,
     SPEECH_SHELF_KEY,
     SPEECH_TRANSCRIPTION_SHELF_KEY,
+    TEXT_SHELF_KEY,
 )
 
 FEATURES = (

@@ -20,10 +20,8 @@ from src.domain.model_shelf import (
     REALTIME_TRANSLATION_SHELF_KEY,
     SPEECH_SHELF_KEY,
     SPEECH_TRANSCRIPTION_SHELF_KEY,
+    TEXT_SHELF_KEY,
 )
-
-# The text shelf has no flag in a model document (ADR 0121).
-TEXT_SHELF_KEY = "textShelf"
 
 # (features, family names). A family with no feature is a known kind that no feature uses.
 _TABLE: tuple[tuple[tuple[str, ...], str], ...] = (

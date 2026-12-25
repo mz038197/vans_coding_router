@@ -1,7 +1,9 @@
 """Save checks for Auto Tiers and the selector shelf (ADR-0037, ADR-0122).
 
 Selection runs only under Automatic Models and for a Router Model Template, so only these
-get the full check. Any other sitting gets the shape check, and its settings stay.
+get the full check. Any other sitting gets the shape check, and its settings stay. A new id on
+the selector shelf must be a decision model for each choice: a later change to Automatic Models
+accepts each id that is already stored.
 """
 
 from __future__ import annotations
@@ -53,18 +55,27 @@ def check_auto_tier_document(
             )
         raise _unknown_tier(model)
 
-    selector = selector_shelf_ids(document)
-    already_stored = set(selector_shelf_ids(previous))
-    for model_id in selector:
-        if model_id not in already_stored and model_id not in decision_model_ids:
-            raise ValueError(f"「誰來判斷」只接受 OpenRouter 或 Ollama Cloud 的決策模型：{model_id}")
+    check_new_selector_ids(document, previous=previous, decision_model_ids=decision_model_ids)
 
-    if selector:
+    if selector_shelf_ids(document):
         for model in text_shelf_models(document):
             if AUTO_TIER_KEY not in model:
                 raise ValueError(
                     f"選了「誰來判斷」時，每個對話模型都要有難度：{model['id']}"
                 )
+
+
+def check_new_selector_ids(
+    document: list[Any],
+    *,
+    previous: list[Any] | None,
+    decision_model_ids: set[str],
+) -> None:
+    """Refuse a selector-shelf id that cannot judge, unless ``previous`` has it already."""
+    already_stored = set(selector_shelf_ids(previous))
+    for model_id in selector_shelf_ids(document):
+        if model_id not in already_stored and model_id not in decision_model_ids:
+            raise ValueError(f"「誰來判斷」只接受 OpenRouter 或 Ollama Cloud 的決策模型：{model_id}")
 
 
 def check_auto_tier_shape(document: list[Any]) -> None:

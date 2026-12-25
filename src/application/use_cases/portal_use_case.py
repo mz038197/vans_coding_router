@@ -33,7 +33,11 @@ from src.infrastructure.vscode.merge_chat_language_models import load_vans_templ
 from src.domain.decision_model import DECISION_MODEL_UNCHANGED, DECISION_SHELF_KEY
 from src.domain.auto_tier import auto_tiers, would_select
 from src.domain.model_shelf import has_shelves, student_side_document
-from src.domain.auto_tier_save_check import check_auto_tier_document, check_auto_tier_shape
+from src.domain.auto_tier_save_check import (
+    check_auto_tier_document,
+    check_auto_tier_shape,
+    check_new_selector_ids,
+)
 from src.domain.model_document_upload import uploaded_model_document
 from src.domain.session_model_allowlist import (
     MODEL_ALLOWLIST_UNCHANGED,
@@ -493,7 +497,8 @@ class PortalUseCase:
             model_allowlist = validate_allowlist(model_allowlist, stored_document or [])
         if (
             session_chat_language_models is SESSION_CHAT_LANGUAGE_MODELS_UNCHANGED
-            and new_choice == AUTOMATIC_MODELS != stored_choice
+            and new_choice == AUTOMATIC_MODELS
+            and stored_choice != AUTOMATIC_MODELS
         ):
             # Without this, a request with only the choice would skip the check (ADR 0122).
             kept = None if model_allowlist is MODEL_ALLOWLIST_UNCHANGED else model_allowlist
@@ -673,18 +678,16 @@ class PortalUseCase:
 
     def _check_tiers(self, document: list[Any], *, previous: Any, choice: Any) -> None:
         """``choice`` is the Classroom Model Choice after the save. A template counts as Automatic Models."""
-        if choice != AUTOMATIC_MODELS:
-            check_auto_tier_shape(document)
+        decision_model_ids = {
+            item["id"]
+            for item in self._upstream_catalog.read_all()["models"]
+            if DECISION_SHELF_KEY in (item["features"] or [])
+        }
+        if choice == AUTOMATIC_MODELS:
+            check_auto_tier_document(document, previous=previous, decision_model_ids=decision_model_ids)
             return
-        check_auto_tier_document(
-            document,
-            previous=previous,
-            decision_model_ids={
-                item["id"]
-                for item in self._upstream_catalog.read_all()["models"]
-                if DECISION_SHELF_KEY in (item["features"] or [])
-            },
-        )
+        check_auto_tier_shape(document)
+        check_new_selector_ids(document, previous=previous, decision_model_ids=decision_model_ids)
 
     def chat_language_models_template(
         self,

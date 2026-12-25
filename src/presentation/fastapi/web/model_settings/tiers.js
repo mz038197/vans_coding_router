@@ -179,9 +179,9 @@
 
   function judgeProblems(draft, catalog, base) {
     if (hasBrokenJudges(draft)) return [{ tab: 'judge', text: '「誰來判斷」的資料壞了，要重新設定' }];
-    if (!isAutomatic(draft)) return [];
     const judges = judgesOf(draft);
     if (!judges.length) {
+      if (!isAutomatic(draft)) return [];
       return textIds(draft).length ? [{ tab: 'judge', text: '還沒選誰來判斷難度，vcr-auto 會照清單順序用模型', blocks: false }] : [];
     }
     // With no catalog the page cannot know. The server checks it.
@@ -189,7 +189,9 @@
     const stored = base ? judgesOf(base) : [];
     return judges.flatMap((id) => {
       const name = judgeName(catalog, id);
+      // For each choice: after a change to 自動選, the server accepts each stored judge.
       if (!stored.includes(id) && !canJudge(catalog, id)) return [{ tab: 'judge', text: `${name} 不能判斷難度，要移除`, model: id }];
+      if (!isAutomatic(draft)) return [];
       const mark = catalogRules.markOf(catalog, 'decisionShelf', id);
       if (mark !== 'gone' && mark !== 'cannot') return [];
       return [{ tab: 'judge', text: `${name}：${mark === 'gone' ? '廠商清單已經沒有' : '不能判斷難度'}`, model: id, blocks: false }];

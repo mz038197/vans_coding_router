@@ -40,12 +40,11 @@ def test_the_catalog_of_the_table_is_the_catalog_of_the_server(saves):
         assert features[model["id"]] == model["features"]
 
 
-# Each case starts from its own stored document. With no full check, that document can have a
-# selector that no provider lists now.
+# Each case starts from its own stored document. An old version of the router can have stored a
+# selector that cannot judge, so this does not go through a save.
 @pytest.mark.parametrize("case", CASES, ids=[case["name"] for case in CASES])
 def test_a_sitting_save_has_the_result_of_the_table(saves, case):
-    saves.choose("picked")
-    assert saves.save("sitting", case.get("stored", EMPTY)).status_code == 200
+    saves.store(case.get("stored", EMPTY))
     saves.choose(case["choice"])
     _check(saves, "sitting", case)
 

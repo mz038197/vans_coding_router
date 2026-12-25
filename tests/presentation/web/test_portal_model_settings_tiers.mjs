@@ -192,6 +192,17 @@ test("without 自動選, data that stops the save can still be repaired", () => 
   assert.doesNotMatch(feature(draft), /data-tier-of="openai@b"/);
 });
 
+test("without 自動選, a new model that cannot judge shows 誰來判斷, and the teacher can remove it", () => {
+  for (const mode of ["picked", null]) {
+    const base = open({}, mode);
+    const draft = open({ selectorShelf: [JEV, "openai@a"] }, mode);
+    const over = { base, problems: rules.problems(draft, CATALOG, base) };
+    assert.deepEqual(tabs(feature(draft, over)), [["models", false], ["judge", true]]);
+    assert.match(feature(draft, { ...over, tab: "judge" }), /data-act="remove" data-id="openai@a"/);
+    assert.deepEqual(problems(tiers.removeJudge(draft, "openai@a"), { base }), []);
+  }
+});
+
 test("the tab 難度: fields, limits, models and buttons", () => {
   const html = feature(tiers.addTier(open()), { tab: "tiers" });
   assert.equal(html.match(/maxlength="20"/g).length, 3);
