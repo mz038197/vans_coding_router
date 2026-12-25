@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -294,3 +295,92 @@ def test_empty_speech_decision_lists_still_succeed(tmp_path):
         json={"model": "vcr-auto", "input": "hi", "voice": "alloy"},
     )
     assert refused.status_code == 403
+
+
+SECOND_TEXT_ID = "ollama_cloud@second-text:cloud"
+
+
+def _untiered_document() -> list[dict]:
+    """A selector and one text model that has no tier: Automatic Models refuses it."""
+    return [
+        {
+            "name": "VCRouter",
+            "vendor": "customendpoint",
+            "autoTiers": [
+                {"id": "t-light", "name": "輕量", "description": "語法小問題"},
+                {"id": "t-strong", "name": "困難", "description": "跨檔案除錯"},
+            ],
+            "selectorShelf": [DECISION_ID],
+            "models": [
+                {"id": TEXT_ID, "name": "text", "autoTier": "t-light"},
+                {"id": SECOND_TEXT_ID, "name": "second"},
+            ],
+        }
+    ]
+
+
+def _choice_sitting(tmp_path, *, choice: str | None, document: list[dict] | None):
+    """A PATCH and a read of one sitting that already has this choice and this document."""
+    client, repo = _client(tmp_path)
+    _key, teacher, klass, session = _sitting(client, repo, choice=choice)
+    if document is not None:
+        repo.update_class_session(klass["id"], session["id"], session_chat_language_models=document)
+    url = f"/teacher/classes/{klass['id']}/sessions/{session['id']}"
+    cookies = _portal_cookie(repo, teacher["id"])
+
+    def patch(headers=None, **body):
+        return client.patch(url, cookies=cookies, json=body, headers=headers)
+
+    def state():
+        stored = client.get(url, cookies=cookies).json()
+        return stored["classroom_model_choice"], stored["session_chat_language_models"]
+
+    return patch, state
+
+
+@pytest.mark.parametrize("choice", ["picked", None])
+@pytest.mark.parametrize("headers", [None, {"X-Vans-Invocation-Channel": "webmcp"}], ids=["portal", "webmcp"])
+def test_a_change_to_automatic_alone_checks_the_stored_document(tmp_path, choice, headers):
+    patch, state = _choice_sitting(tmp_path, choice=choice, document=_untiered_document())
+    before = state()
+
+    refused = patch(headers, classroom_model_choice="automatic", name="新名稱")
+
+    assert refused.status_code == 400
+    assert refused.json()["detail"] == f"自動選模架有 Model ID 時，每個對話模型都要有難度：{SECOND_TEXT_ID}"
+    assert state() == before
+    assert before[0] == choice
+
+
+@pytest.mark.parametrize("choice", ["picked", None])
+def test_a_change_to_automatic_keeps_a_stored_selector_that_no_list_shows(tmp_path, choice):
+    document = _untiered_document()
+    document[0]["models"][1]["autoTier"] = "t-strong"
+    patch, state = _choice_sitting(tmp_path, choice=choice, document=document)
+
+    assert patch(classroom_model_choice="automatic").status_code == 200
+
+    assert state() == ("automatic", document)
+
+
+def test_a_change_to_automatic_checks_what_the_allowlist_of_the_same_request_leaves(tmp_path):
+    patch, state = _choice_sitting(tmp_path, choice="picked", document=_untiered_document())
+
+    assert patch(classroom_model_choice="automatic", model_allowlist=[SECOND_TEXT_ID]).status_code == 400
+    assert state() == ("picked", _untiered_document())
+
+    assert patch(classroom_model_choice="automatic", model_allowlist=[TEXT_ID]).status_code == 200
+    choice, document = state()
+    assert choice == "automatic"
+    assert [model["id"] for model in document[0]["models"]] == [TEXT_ID]
+
+
+def test_a_request_that_does_not_change_the_choice_leaves_an_old_document_alone(tmp_path):
+    patch, state = _choice_sitting(tmp_path, choice="automatic", document=_untiered_document())
+
+    assert patch(name="新名稱").status_code == 200
+    assert patch(classroom_model_choice="automatic").status_code == 200
+    assert patch(model_allowlist=[SECOND_TEXT_ID]).status_code == 200
+    assert patch(classroom_model_choice="picked").status_code == 200
+
+    assert state()[0] == "picked"

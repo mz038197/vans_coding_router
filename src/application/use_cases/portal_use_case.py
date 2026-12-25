@@ -28,17 +28,18 @@ from src.infrastructure.config import (
     settings_summary,
 )
 from src.infrastructure.repositories.router_repository_helpers import parse_dt
-from src.domain.classroom_model_choice import CLASSROOM_MODEL_CHOICE_UNCHANGED
+from src.domain.classroom_model_choice import AUTOMATIC_MODELS, CLASSROOM_MODEL_CHOICE_UNCHANGED
 from src.domain.vcr_auto import classroom_student_chat_document, classroom_vscode_model_list
 from src.infrastructure.vscode.merge_chat_language_models import load_vans_template
-from src.domain.decision_model import DECISION_MODEL_UNCHANGED
+from src.domain.decision_model import DECISION_MODEL_UNCHANGED, DECISION_SHELF_KEY
 from src.domain.auto_tier import auto_tiers, would_select
 from src.domain.model_shelf import has_shelves, student_side_document
-from src.domain.auto_tier_save_check import check_auto_tier_document
+from src.domain.auto_tier_save_check import check_auto_tier_document, check_auto_tier_shape
 from src.domain.model_document_upload import uploaded_model_document
 from src.domain.session_model_allowlist import (
     MODEL_ALLOWLIST_UNCHANGED,
     SESSION_CHAT_LANGUAGE_MODELS_UNCHANGED,
+    filter_chat_language_models,
     normalize_session_chat_language_models,
     validate_allowlist,
 )
@@ -489,14 +490,32 @@ class PortalUseCase:
         ):
             raise ValueError("座位上限必須為正整數")
         existing = self.get_session(user_id, class_id, session_id)
+        stored_document = (existing or {}).get("session_chat_language_models")
+        stored_choice = (existing or {}).get("classroom_model_choice")
+        new_choice = (
+            stored_choice
+            if classroom_model_choice is CLASSROOM_MODEL_CHOICE_UNCHANGED
+            else classroom_model_choice
+        )
         if session_chat_language_models is not SESSION_CHAT_LANGUAGE_MODELS_UNCHANGED:
             session_chat_language_models = self._checked_document(
                 session_chat_language_models,
-                previous=(existing or {}).get("session_chat_language_models"),
+                previous=stored_document,
+                choice=new_choice,
             )
         if model_allowlist is not MODEL_ALLOWLIST_UNCHANGED and model_allowlist is not None:
-            document = (existing or {}).get("session_chat_language_models") or []
-            model_allowlist = validate_allowlist(model_allowlist, document)
+            model_allowlist = validate_allowlist(model_allowlist, stored_document or [])
+        if (
+            session_chat_language_models is SESSION_CHAT_LANGUAGE_MODELS_UNCHANGED
+            and new_choice == AUTOMATIC_MODELS != stored_choice
+        ):
+            # Without this, a request with only the choice would skip the check (ADR 0122).
+            kept = None if model_allowlist is MODEL_ALLOWLIST_UNCHANGED else model_allowlist
+            self._check_tiers(
+                filter_chat_language_models(stored_document or [], kept),
+                previous=stored_document,
+                choice=new_choice,
+            )
         changes = invocation_arguments or self._session_change_arguments(
             session_at=session_at,
             expires_at=expires_at,
@@ -646,6 +665,7 @@ class PortalUseCase:
         normalized = self._checked_document(
             document,
             previous=self.repo.get_router_model_template(user_id),
+            choice=AUTOMATIC_MODELS,
         )
         return self.repo.save_router_model_template(user_id, normalized)
 
@@ -656,22 +676,29 @@ class PortalUseCase:
         self._assert_teacher(user_id)
         return uploaded_model_document(current, uploaded)
 
-    def _checked_document(self, document: Any, *, previous: Any) -> list[dict[str, Any]]:
+    def _checked_document(self, document: Any, *, previous: Any, choice: Any) -> list[dict[str, Any]]:
         """The save-time form of a sitting document or template; ValueError refuses the save."""
         if has_shelves(previous) and not (isinstance(document, list) and has_shelves(document)):
             # An old page does not know `shelves` (ADR 0121). Its save would remove them.
             raise ValueError("這份模型設定已經有新的格式，這個頁面太舊，不能儲存。請重新整理頁面再試一次")
         normalized = normalize_session_chat_language_models(document)
+        self._check_tiers(normalized, previous=previous, choice=choice)
+        return normalized
+
+    def _check_tiers(self, document: list[Any], *, previous: Any, choice: Any) -> None:
+        """``choice`` is the Classroom Model Choice after the save. A template counts as Automatic Models."""
+        if choice != AUTOMATIC_MODELS:
+            check_auto_tier_shape(document)
+            return
         check_auto_tier_document(
-            normalized,
+            document,
             previous=previous,
-            decision_list_ids={
+            decision_model_ids={
                 item["id"]
-                for item in self._upstream_catalog.read("decisions")["models"]
-                if item.get("provider") == "openrouter"
+                for item in self._upstream_catalog.read_all()["models"]
+                if DECISION_SHELF_KEY in (item["features"] or [])
             },
         )
-        return normalized
 
     def chat_language_models_template(
         self,
