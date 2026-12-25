@@ -347,7 +347,9 @@ class ApiUseCase:
         async def call(model_id: str) -> dict[str, Any]:
             return await self.gateway.embeddings_create({**body, "model": model_id})
 
-        hit = await walker.run(self._shelf_model_ids(auth_context, EMBEDDINGS_SHELF_KEY), call)
+        # Only the first model: vectors of different models cannot be compared (ADR 0121).
+        first_model = self._shelf_model_ids(auth_context, EMBEDDINGS_SHELF_KEY)[:1]
+        hit = await walker.run(first_model, call)
         self._log_embeddings_request(
             {**body, "model": hit.model_id},
             api_key,
