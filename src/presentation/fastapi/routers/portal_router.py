@@ -41,6 +41,8 @@ PORTAL_HTML_PATH = WEB_DIR / "portal.html"
 PORTAL_CSS_PATH = WEB_DIR / "portal.css"
 PORTAL_WEBMCP_PATH = WEB_DIR / "portal_webmcp.js"
 PORTAL_AVATAR_MENU_PATH = WEB_DIR / "avatar_menu.js"
+# The files of the model settings page (ADR 0122), by the name in their URL.
+PORTAL_MODEL_SETTINGS_PATHS = {path.name: path for path in (WEB_DIR / "model_settings").iterdir()}
 PORTAL_SESSION_LAYOUT_PROTOTYPE_JS = WEB_DIR / "session_layout_prototype.js"
 PORTAL_SESSION_LAYOUT_PROTOTYPE_HTML = WEB_DIR / "session_layout_prototype.html"
 PORTAL_BRAND_ICON_PATH = WEB_DIR / "brand-icon.svg"
@@ -272,6 +274,18 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         return Response(
             content=PORTAL_AVATAR_MENU_PATH.read_text(encoding="utf-8"),
             media_type="text/javascript",
+        )
+
+    @router.get("/portal/static/model_settings/{name}")
+    async def portal_model_settings_file(name: str):
+        path = PORTAL_MODEL_SETTINGS_PATHS.get(name)
+        if path is None:
+            raise HTTPException(status_code=404, detail="model settings file not found")
+        return Response(
+            content=path.read_text(encoding="utf-8"),
+            media_type="text/css" if path.suffix == ".css" else "text/javascript",
+            # These files work only with the portal.html of the same deploy.
+            headers={"Cache-Control": "no-cache"},
         )
 
     @router.get("/portal/static/brand-icon.svg")

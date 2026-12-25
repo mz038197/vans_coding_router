@@ -22,7 +22,11 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/js-yaml/4.1.1/js-yaml.min.js"></script>
   <script src="/portal/static/portal_webmcp.js"></script>
   <script src="/portal/static/avatar_menu.js?v=avatar-menu-1"></script>
+  <script src="/portal/static/model_settings/draft.js"></script>
+  <script src="/portal/static/model_settings/view.js"></script>
+  <script src="/portal/static/model_settings/page.js"></script>
   <link rel="stylesheet" href="/portal/static/portal.css?v=avatar-menu-1" />
+  <link rel="stylesheet" href="/portal/static/model_settings/page.css" />
 </head>
 <body>
   <div id="loginShell">
@@ -92,6 +96,7 @@
         <span id="portalSessionNoticeText"></span>
         <a id="portalSessionNoticeAction" class="btn-secondary" href="/signin"></a>
       </div>
+      <div id="modelSettingsPage" class="model-settings" hidden></div>
       <section id="teacher" class="glass-card hidden">
         <div class="teacher-layout glass-panel">
           <nav class="app-sidebar" id="teacherMenu" aria-label="老師功能">
@@ -1992,6 +1997,40 @@
         showTab(restoredTab || currentTeacherTabId());
       }
       enhancePortalWithWebMcp();
+    }
+
+    // The model settings page (ADR 0122) takes the place of the tabs while the URL names a Class
+    // Session: /portal?model_settings=<class id>/<session id>. The wizard is still the entry.
+    function openModelSettingsFromUrl() {
+      const { page } = window.VansModelSettings;
+      const target = page.targetFromUrl(location.search);
+      const host = document.getElementById('modelSettingsPage');
+      if (!target || document.getElementById('teacher').classList.contains('hidden')) return;
+      host.hidden = false;
+      document.body.classList.add('has-model-settings');
+      page.mount({
+        host,
+        source: page.classSessionSource({ request: api, ...target, placeOf: modelSettingsPlace }),
+        onLeave: () => leaveModelSettings(target.classId),
+        skipsWarning: () => portalLeaving,
+      });
+    }
+
+    function modelSettingsPlace(session) {
+      const course = teacherClasses.find((item) => item.id === session.class_id);
+      const when = session.session_at ? formatLocalDateTime(session.session_at) : '';
+      return [course && course.name, sessionDisplayName(session), when].filter(Boolean).join('｜');
+    }
+
+    // Back to 我的課程, with the course of that Class Session.
+    function leaveModelSettings(classId) {
+      history.replaceState(null, '', location.pathname);
+      document.getElementById('modelSettingsPage').hidden = true;
+      document.body.classList.remove('has-model-settings');
+      const select = document.getElementById('courseSelect');
+      if ([...select.options].some((option) => option.value === String(classId))) select.value = String(classId);
+      showTab('classTab');
+      select.focus();
     }
 
     function syncCourseSelect() {
@@ -6430,6 +6469,7 @@ snippets:
     initLogin()
       .catch(() => showLoginShell());
     refresh()
+      .then(openModelSettingsFromUrl)
       .catch(() => showLoginShell());
     portalSessionCheckTimer = setInterval(() => { checkPortalSession(); }, 15000);
   </script>
