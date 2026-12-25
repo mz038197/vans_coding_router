@@ -935,7 +935,17 @@
     }
 
     // The models on one shelf of the sitting, in order. `shelf` is textShelf or the flag of another shelf.
+    // Same rule as src/domain/model_shelf.py: `shelves` decides when the document has it (ADR 0121).
     function sessionShelfModels(session, shelf) {
+      const isShelves = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+      const document = session.session_chat_language_models;
+      const stored = (Array.isArray(document) ? document : [])
+        .map((provider) => provider && provider.shelves)
+        .filter(isShelves);
+      if (stored.length) {
+        const ids = new Set(stored.flatMap((shelves) => (Array.isArray(shelves[shelf]) ? shelves[shelf] : [])));
+        return [...ids].map((id) => sessionModels(session).find((model) => model.id === id)).filter(Boolean);
+      }
       const shelfFlags = ['decisionShelf', 'imageShelf', 'embeddingsShelf', 'speechShelf', 'speechTranscriptionShelf', 'liveShelf', 'realtimeShelf', 'realtimeTranscriptionShelf', 'realtimeTranslationShelf'];
       return sessionModels(session).filter((model) => (
         shelf === 'textShelf' ? !shelfFlags.some((flag) => model[flag] === true) : model[shelf] === true

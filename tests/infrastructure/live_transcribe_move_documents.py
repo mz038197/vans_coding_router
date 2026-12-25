@@ -44,6 +44,47 @@ NOTHING_TO_MOVE = [
     [{"models": [{"id": "openai@gpt-transcribe", "speechTranscriptionShelf": True}]}],
 ]
 
+# The teacher put the captions model on both speech shelves with `shelves` (ADR 0121). A start leaves it there.
+SHELVES_DOCUMENT = [
+    {
+        "name": "VCRouter",
+        "vendor": "customendpoint",
+        "shelves": {
+            "textShelf": ["ollama@two", "ollama@one"],
+            "imageShelf": ["ollama@one"],
+            "speechTranscriptionShelf": [CAPTIONS],
+            "realtimeTranscriptionShelf": ["openai@gpt-transcribe", CAPTIONS],
+        },
+        "models": [
+            {"id": "ollama@two", "name": "二"},
+            {"id": "ollama@one", "name": "一"},
+            {"id": CAPTIONS, "name": "字幕", "speechTranscriptionShelf": True, "realtimeTranscriptionShelf": True},
+            {"id": "openai@gpt-transcribe", "name": "檔案", "realtimeTranscriptionShelf": True},
+        ],
+    }
+]
+
+
+def check_repository_reads_shelves(repo, session_id: int, teacher_id: int) -> None:
+    """What a repository answers for a sitting and a template with SHELVES_DOCUMENT."""
+    [provider] = SHELVES_DOCUMENT
+    for shelf, ids in provider["shelves"].items():
+        assert repo.get_shelf_model_ids(session_id, shelf) == ids
+    assert repo.get_shelf_model_ids(session_id, "liveShelf") == []
+    assert repo.get_session_model_allowlist(session_id) == ["ollama@two", "ollama@one"]
+    assert repo.get_session_chat_language_models(session_id) == SHELVES_DOCUMENT
+    assert repo.get_router_model_template(teacher_id) == SHELVES_DOCUMENT
+
+
+def check_allowlist_change_keeps_the_other_shelves(repo, session_id: int) -> None:
+    class_id = repo.get_class_session(session_id)["class_id"]
+    changed = repo.update_class_session(class_id, session_id, model_allowlist=["ollama@two"])
+    assert changed["model_allowlist"] == ["ollama@two"]
+    assert repo.get_shelf_model_ids(session_id, "imageShelf") == ["ollama@one"]
+    assert repo.get_shelf_model_ids(session_id, "speechTranscriptionShelf") == [CAPTIONS]
+    assert repo.get_shelf_model_ids(session_id, "realtimeTranscriptionShelf") == ["openai@gpt-transcribe", CAPTIONS]
+
+
 _ENTRY = json.dumps({"id": CAPTIONS, "speechTranscriptionShelf": True})
 
 # Stored text that is empty or damaged. The start must leave each one as it is.

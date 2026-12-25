@@ -476,6 +476,9 @@ class ApiUseCase:
     ) -> dict[str, Any]:
         return self._shelf_student_list(auth_context, REALTIME_TRANSCRIPTION_SHELF_KEY)
 
+    def realtime_transcription_shelf_model_ids(self, auth_context: AuthContext | None) -> list[str]:
+        return self._shelf_model_ids(auth_context, REALTIME_TRANSCRIPTION_SHELF_KEY)
+
     async def realtime_translation_models(
         self,
         auth_context: AuthContext | None = None,
@@ -661,8 +664,6 @@ class ApiUseCase:
         if not callable(getter):
             return
         if not is_model_allowed(model_id, getter(auth_context.session_id)):
-            raise ModelNotAllowedError()
-        if model_id and model_id in self._shelf_model_ids(auth_context, DECISION_SHELF_KEY):
             raise ModelNotAllowedError()
 
     def validate_model_allowed(

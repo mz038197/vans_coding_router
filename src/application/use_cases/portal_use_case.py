@@ -32,7 +32,7 @@ from src.domain.vcr_auto import classroom_student_chat_document, classroom_vscod
 from src.infrastructure.vscode.merge_chat_language_models import load_vans_template
 from src.domain.decision_model import DECISION_MODEL_UNCHANGED
 from src.domain.auto_tier import auto_tiers, would_select
-from src.domain.model_shelf import student_side_document
+from src.domain.model_shelf import has_shelves, student_side_document
 from src.domain.auto_tier_save_check import check_auto_tier_document
 from src.domain.model_document_upload import uploaded_model_document
 from src.domain.session_model_allowlist import (
@@ -651,6 +651,9 @@ class PortalUseCase:
 
     def _checked_document(self, document: Any, *, previous: Any) -> list[dict[str, Any]]:
         """The save-time form of a sitting document or template; ValueError refuses the save."""
+        if has_shelves(previous) and not (isinstance(document, list) and has_shelves(document)):
+            # An old page does not know `shelves` (ADR 0121). Its save would remove them.
+            raise ValueError("這份模型設定已經有新的格式，這個頁面太舊，不能儲存。請重新整理頁面再試一次")
         normalized = normalize_session_chat_language_models(document)
         check_auto_tier_document(
             normalized,

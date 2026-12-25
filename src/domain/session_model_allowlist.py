@@ -5,8 +5,13 @@ import json
 from typing import Any
 
 from src.domain.model_shelf import (
-    ROUTER_ONLY_DOCUMENT_KEYS,
+    AUTO_TIERS_KEY,
+    SELECTOR_SHELF_KEY,
+    SHELVES_KEY,
     TEXT_SHELF_KEY,
+    checked_shelves,
+    document_providers,
+    document_with_shelves,
     enforce_single_shelf,
     shelf_model_ids,
     with_text_shelf_limited_to,
@@ -141,10 +146,11 @@ def normalize_session_chat_language_models(document: Any) -> list[dict[str, Any]
     collected: list[dict[str, Any]] = []
     seen: set[str] = set()
     router_only: dict[str, Any] = {}
+    with_shelves = any(SHELVES_KEY in provider for provider in document_providers(document))
     for provider in document:
         if not isinstance(provider, dict):
             raise ValueError("Session Chat Language Models 必須是一個 VCRouter customendpoint 提供者")
-        for key in ROUTER_ONLY_DOCUMENT_KEYS:
+        for key in (AUTO_TIERS_KEY, SELECTOR_SHELF_KEY):
             if key in provider and key not in router_only:
                 router_only[key] = copy.deepcopy(provider[key])
         models = provider.get("models")
@@ -165,9 +171,10 @@ def normalize_session_chat_language_models(document: Any) -> list[dict[str, Any]
             restenciled["id"] = model_id
             restenciled["url"] = VCROUTER_STENCIL["url"]
             restenciled["requestHeaders"] = copy.deepcopy(VCROUTER_STENCIL["requestHeaders"])
-            enforce_single_shelf(restenciled)
+            if not with_shelves:
+                enforce_single_shelf(restenciled)
             collected.append(restenciled)
-    return [
+    normalized = [
         {
             "name": VCROUTER_STENCIL["name"],
             "vendor": VCROUTER_STENCIL["vendor"],
@@ -177,3 +184,4 @@ def normalize_session_chat_language_models(document: Any) -> list[dict[str, Any]
             "models": collected,
         }
     ]
+    return document_with_shelves(normalized, checked_shelves(document)) if with_shelves else normalized

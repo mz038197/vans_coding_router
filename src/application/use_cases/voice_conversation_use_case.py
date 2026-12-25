@@ -67,10 +67,15 @@ class VoiceConversationUseCase:
         """Whether this address gives a conversation. False: captions, with the rules of captions.
 
         Only the address decides (ADR 0119). The shelf of that feature decides later if it is allowed.
+        A named model that is only for conversations gets a reason of its own.
         """
         if intent != TRANSCRIPTION_INTENT:
             return True
-        if model_id != VCR_AUTO_MODEL_ID and model_id in self._api.realtime_shelf_model_ids(auth):
+        if (
+            model_id != VCR_AUTO_MODEL_ID
+            and model_id in self._api.realtime_shelf_model_ids(auth)
+            and model_id not in self._api.realtime_transcription_shelf_model_ids(auth)
+        ):
             raise VoiceConversationNoCaptionsError(self._api.classroom_model_choice(auth))
         return False
 

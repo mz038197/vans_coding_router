@@ -373,6 +373,16 @@ test("the card of a sitting reads the shelf flags of an old document, in documen
   assert.deepEqual(cardShelves(null), {});
 });
 
+test("the card of a sitting reads only `shelves` when the document has it", () => {
+  const document = [{
+    shelves: { textShelf: ["a@two", "a@one", "a@gone", "a@two"], imageShelf: ["a@one"], liveShelf: "x" },
+    models: [{ id: "a@one", speechShelf: true }, { id: "a@two" }, { id: "a@three" }],
+  }];
+  assert.deepEqual(cardShelves(document), { textShelf: ["a@two", "a@one"], imageShelf: ["a@one"] });
+  assert.deepEqual(cardShelves([{ shelves: {}, models: [{ id: "a@one" }] }]), {});
+  assert.deepEqual(cardShelves([{ shelves: [], models: [{ id: "a@one" }] }]), { textShelf: ["a@one"] });
+});
+
 test("課堂設定 has a 網路搜尋與讀取 switch that patches web_search_enabled", () => {
   const cell = extractNamedFunction(portalHtml, "sessionCapabilitiesCell");
   assert.match(cell, /網路搜尋與讀取 \$\{searchOn/);
