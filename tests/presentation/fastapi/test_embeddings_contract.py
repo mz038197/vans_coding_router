@@ -1,11 +1,17 @@
 """Embeddings requests follow the embeddings shelf the way image generation follows its shelf."""
 
+import asyncio
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api_test_utils import build_test_client
 from fakes import FakeLLMGateway, FakeRequestLogger
 from infrastructure.test_routing_gateway import FakeGateway
+from presentation.fastapi.test_vcr_auto_walk import CREDIT, _Harness, _install, _json_response, _provider
 from src.application.use_cases.api_use_case import ApiUseCase
 from src.application.use_cases.auth_use_case import AuthUseCase
 from src.domain.errors import UpstreamServiceError
@@ -287,3 +293,153 @@ def test_personal_api_key_embeddings_follow_the_holder_template(tmp_path):
     )
     assert refused.status_code == 403
     assert refused.json()["error"]["code"] == "embeddings_disabled"
+
+
+OPENAI_ID = "openai@text-embedding-3-small"
+OPENAI_UPSTREAM = "text-embedding-3-small"
+# Each rule must be the same with one model on the shelf and with several.
+SHELVES = {"one model": [EMBEDDINGS_ID], "two models": [EMBEDDINGS_ID, OPENAI_ID]}
+
+
+def _embedding_reply(model: str) -> dict:
+    return {
+        "object": "list",
+        "model": model,
+        "data": [{"object": "embedding", "index": 0, "embedding": VECTOR}],
+        "usage": {"prompt_tokens": 4, "total_tokens": 4},
+    }
+
+
+class _EmbeddingsWorld:
+    """Real key pools for two providers, with a fake HTTP client behind each one."""
+
+    def __init__(self, tmp_path, key: str, shelf: list[str], *, choice: str = "automatic", timeout: float = 30):
+        self.harness = _Harness(tmp_path, cap=1, timeout=timeout)
+        self.first = self.harness.openrouter
+        self.second = _provider("openai", cap=1, timeout=timeout)
+        self.harness.gateway.gateways["openai"] = self.second
+        _install(self.first, _json_response(200, _embedding_reply(UPSTREAM_MODEL)))
+        _install(self.second, _json_response(200, _embedding_reply(OPENAI_UPSTREAM)))
+        repo, teacher = self.harness.repo, self.harness.teacher
+        document = [
+            {
+                "name": "VCRouter",
+                "vendor": "customendpoint",
+                # Only `shelves` gives the order.
+                "models": [{"id": model_id, "name": model_id} for model_id in reversed(shelf)],
+                "shelves": {"embeddingsShelf": shelf},
+            }
+        ]
+        if key == "personal":
+            repo.save_router_model_template(teacher["id"], document)
+            self.headers = {"Authorization": f"Bearer {repo.issue_long_lived_key(teacher['id'])}"}
+        else:
+            repo.update_class_session(
+                self.harness.klass["id"],
+                self.harness.session["id"],
+                session_chat_language_models=document,
+                classroom_model_choice=choice,
+            )
+            self.headers = self.harness.headers
+
+    async def post(self, model: str = "vcr-auto") -> httpx.Response:
+        transport = httpx.ASGITransport(app=self.harness.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+            return await http.post("/v1/embeddings", headers=self.headers, json={"model": model, "input": "cat"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["classroom", "personal"])
+@pytest.mark.parametrize("shelf", SHELVES.values(), ids=SHELVES)
+@pytest.mark.parametrize(
+    ("status", "body", "message"),
+    [
+        (402, CREDIT, "Insufficient credits"),
+        (429, {"error": {"message": "Rate limit exceeded"}}, "Rate limit exceeded"),
+        (503, {"error": {"message": "Overloaded"}}, "Overloaded"),
+    ],
+    ids=["quota used up", "rate limit", "overloaded"],
+)
+async def test_auto_embeddings_give_the_refusal_of_the_first_model(tmp_path, key, shelf, status, body, message):
+    world = _EmbeddingsWorld(tmp_path, key, shelf)
+    world.first._client.request = AsyncMock(return_value=_json_response(status, body))
+    response = await world.post()
+    assert response.status_code == status
+    assert message in response.json()["error"]["message"]
+    assert world.first._client.request.await_count == 1
+    assert world.second._client.request.await_count == 0
+    assert world.harness.logs() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["classroom", "personal"])
+@pytest.mark.parametrize("shelf", SHELVES.values(), ids=SHELVES)
+async def test_auto_embeddings_fail_when_the_first_model_has_no_usable_key(tmp_path, key, shelf):
+    world = _EmbeddingsWorld(tmp_path, key, shelf)
+    world.first._pool.quarantine(0, "Insufficient credits")
+    response = await world.post()
+    assert response.status_code == 402
+    assert response.json()["error"]["message"] == "Insufficient credits"
+    assert world.first._client.request.await_count == 0
+    assert world.second._client.request.await_count == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["classroom", "personal"])
+@pytest.mark.parametrize("shelf", SHELVES.values(), ids=SHELVES)
+async def test_auto_embeddings_wait_for_the_full_pool_of_the_first_model(tmp_path, key, shelf):
+    world = _EmbeddingsWorld(tmp_path, key, shelf)
+    held = await world.first._pool.acquire()
+    call = asyncio.create_task(world.post())
+    async with asyncio.timeout(10):
+        while not call.done() and world.first.pool_status()["waiting"] == 0:
+            await asyncio.sleep(0.01)
+    assert not call.done()
+    assert world.first._client.request.await_count == 0
+    await world.first._pool.release(held)
+    response = await call
+    assert response.status_code == 200
+    assert response.json()["model"] == UPSTREAM_MODEL
+    assert world.first._client.request.await_count == 1
+    assert world.second._client.request.await_count == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["classroom", "personal"])
+@pytest.mark.parametrize("shelf", SHELVES.values(), ids=SHELVES)
+async def test_auto_embeddings_are_busy_when_the_wait_for_the_first_model_ends(tmp_path, key, shelf):
+    world = _EmbeddingsWorld(tmp_path, key, shelf, timeout=0.05)
+    held = await world.first._pool.acquire()
+    response = await world.post()
+    await world.first._pool.release(held)
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "upstream_busy"
+    assert "queue timeout" in response.json()["error"]["message"]
+    assert world.first._client.request.await_count == 0
+    assert world.second._client.request.await_count == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("key", "choice"), [("classroom", "picked"), ("personal", "automatic")])
+async def test_a_named_embeddings_model_can_be_any_model_of_the_shelf(tmp_path, key, choice):
+    world = _EmbeddingsWorld(tmp_path, key, [EMBEDDINGS_ID, OPENAI_ID], choice=choice)
+    for model_id, upstream_model in ((EMBEDDINGS_ID, UPSTREAM_MODEL), (OPENAI_ID, OPENAI_UPSTREAM)):
+        response = await world.post(model_id)
+        assert response.status_code == 200
+        assert response.json()["model"] == upstream_model
+    assert world.first._client.request.await_count == 1
+    assert world.second._client.request.await_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model", ["vcr-auto", OPENAI_ID])
+async def test_an_openai_embeddings_model_goes_to_the_embeddings_address_of_openai(tmp_path, model):
+    world = _EmbeddingsWorld(tmp_path, "personal", [OPENAI_ID])
+    response = await world.post(model)
+    assert response.status_code == 200
+    assert response.json()["data"][0]["embedding"] == VECTOR
+    sent = world.second._client.request.await_args
+    assert sent.args == ("POST", "https://openai.test/v1/embeddings")
+    assert sent.kwargs["json"] == {"model": OPENAI_UPSTREAM, "input": "cat"}
+    assert sent.kwargs["headers"]["Authorization"] == "Bearer openai-key"
+    assert world.first._client.request.await_count == 0
