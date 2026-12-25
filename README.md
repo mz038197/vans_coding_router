@@ -122,6 +122,11 @@ Supported endpoints:
 - `POST /v1/responses`
 - `POST /v1/images` (OpenRouter image generation; model ID e.g. `openrouter@black-forest-labs/flux.2-pro`)
 - `GET /v1/images/models`
+- `POST /v1/embeddings` (text to vectors; needs a Model ID on the shelf 嵌入, e.g. `openai@text-embedding-3-small`, or `vcr-auto`)
+  - `vcr-auto` uses only the first model of the shelf. Vectors of different models cannot be compared, so the router never changes to the second model.
+  - When the first model has no quota left, has no usable key or is too busy, you get an error. When all its places are in use, your request waits for a free place.
+  - When the teacher puts another model first, make the vectors that you stored again.
+- `GET /v1/embeddings/models` (the Model IDs of the shelf 嵌入)
 - `POST /v1/audio/speech` (TTS; classroom keys must name a speech-shelf Model ID, e.g. `openai@gpt-4o-mini-tts`)
 - `POST /v1/audio/transcriptions` (file STT; classroom keys must name a speech-transcription-shelf Model ID, e.g. `openai@gpt-transcribe`; `stream=true` works only with an OpenAI model: an OpenRouter model returns 400, and `vcr-auto` leaves OpenRouter models out)
   - `gpt-live-transcribe` gives captions only. For a sound file, use another model, such as `openai@gpt-transcribe`.
@@ -491,6 +496,10 @@ Image generation, Speech, File Transcription, and captions for a Classroom API K
 - Admin emails receive `admin`, `teacher`, and `student` roles.
 - Other new users receive `student`.
 - Teachers create classes and class sessions.
+- Teachers set the models of a class session on the page 課堂模型設定. The page has one part for each feature, such as 文字對話, 生圖 and 語音轉文字.
+  - A model can be on several features. Each feature has its own order, and `vcr-auto` uses the order of that feature. For 文字對話, it can first choose a difficulty, and then use the order in that difficulty.
+  - 學生怎麼用模型 has two choices. 自動選 (Automatic Models) accepts only `vcr-auto`. 學生自己選 (Picked Models) accepts only the Model IDs of the feature.
+  - 預設模型設定 opens the same page for the Router Model Template. A new class session gets a copy of it, and the Personal API Key of the teacher uses it.
 - A class session runs from a start time to an end time; both are set at creation and stay editable.
 - Teachers can patch a session expiry; issued session API keys are updated to the same expiry.
 - Usage is recorded after upstream responses and surfaced per class/student/session.

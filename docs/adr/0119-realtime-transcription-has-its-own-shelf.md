@@ -1,6 +1,6 @@
 # Realtime Transcription has its own shelf, and only the address picks the feature
 
-Status: accepted (VC-536). Amends ADR 0025: File Transcription and Realtime Transcription no longer share a shelf. Amends ADR 0118: Realtime Transcription uses the new shelf. The shelf of a named Model ID no longer picks the feature on `/v1/realtime`. The Prompt Logs of Realtime Transcription belong to 即時字幕.
+Status: accepted (VC-536). Amended by ADR 0121: a Model ID can be on both transcription shelves, and the start step does not change a document that has `shelves`. Amended by ADR 0123: the Portal offers only OpenAI models for 即時字幕. Amends ADR 0025: File Transcription and Realtime Transcription no longer share a shelf. Amends ADR 0118: Realtime Transcription uses the new shelf. The shelf of a named Model ID no longer picks the feature on `/v1/realtime`. The Prompt Logs of Realtime Transcription belong to 即時字幕.
 
 File Transcription and Realtime Transcription shared the speech-transcription shelf (ADR 0025). A teacher could not see which model gives which feature. `vcr-auto` with `intent=transcription` could also take a model that does not give captions through the router, such as one of OpenRouter. The owner wants one shelf for each feature: the teacher decides the model, and a feature with no model is off.
 

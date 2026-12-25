@@ -401,8 +401,8 @@ def test_portal_session_row_shows_model_allowlist_editor(tmp_path):
     html = client.get("/portal").text
     assert "session-layout" in html
     assert "sessionModelAllowlistCell" in html
-    assert "beginEditSessionChatLanguageModels" in html
-    assert 'id="editSessionChatModelsModal"' in html
+    assert "openModelSettings(" in html
+    assert 'id="modelSettingsPage"' in html
     assert "全不選" in html
     assert "session_chat_language_models" in html
     assert "downloadInstallScript" in html

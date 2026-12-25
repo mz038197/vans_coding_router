@@ -27,6 +27,9 @@ from tests.infrastructure.live_transcribe_move_documents import (
     OLD_DOCUMENT,
     PARTLY_DAMAGED_MOVED,
     PARTLY_DAMAGED_TEXT,
+    SHELVES_DOCUMENT,
+    check_allowlist_change_keeps_the_other_shelves,
+    check_repository_reads_shelves,
 )
 from tests.infrastructure.realtime_translation_rows import (
     check_class_usage_has_the_translations,
@@ -979,3 +982,20 @@ def test_postgres_a_start_moves_a_good_entry_next_to_damaged_parts(postgres_repo
 
     assert reopened.get_session_chat_language_models(session_id) == PARTLY_DAMAGED_MOVED
     assert reopened.get_router_model_template(teacher_id) == PARTLY_DAMAGED_MOVED
+
+
+def test_postgres_a_document_with_shelves_is_read_and_a_start_does_not_change_its_text(postgres_repo):
+    text = json.dumps(SHELVES_DOCUMENT, ensure_ascii=False, indent=1)
+    [session_id], [teacher_id] = _store_document_texts(postgres_repo, [text])
+
+    before = _document_row_versions(postgres_repo)
+    reopened = build_router_repository(_settings())
+
+    check_repository_reads_shelves(reopened, session_id, teacher_id)
+    assert _document_row_versions(postgres_repo) == before
+    assert _stored_document_texts(postgres_repo) == ([text], [text])
+
+
+def test_postgres_an_allowlist_change_takes_a_model_off_the_text_shelf_only(postgres_repo):
+    [session_id], _ = _store_document_texts(postgres_repo, [json.dumps(SHELVES_DOCUMENT)])
+    check_allowlist_change_keeps_the_other_shelves(postgres_repo, session_id)

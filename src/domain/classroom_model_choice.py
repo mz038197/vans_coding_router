@@ -8,7 +8,7 @@ CLASSROOM_MODEL_CHOICE_UNCHANGED = object()
 def normalize_classroom_model_choice(value: object) -> str:
     if value == PICKED_MODELS or value == AUTOMATIC_MODELS:
         return value
-    raise ValueError("模型選擇只能是學生自選或自動")
+    raise ValueError("只能選「自動選」或「學生自己選」")
 
 
 def _vcr_auto() -> str:

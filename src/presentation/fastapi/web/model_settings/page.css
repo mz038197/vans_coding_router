@@ -1,0 +1,207 @@
+/* The model settings page (ADR 0122). The tokens are in portal.css. */
+.has-model-settings .page-main > :not(.model-settings, .portal-session-notice),
+.has-model-settings #appShell .teacher-menu-button { display: none !important; }
+.has-model-settings #appShell .page-main {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: var(--nav-height) 24px 64px;
+}
+
+/* The page itself gets the focus when it opens. */
+.model-settings:focus { outline: none; }
+.model-settings [hidden] { display: none; }
+.model-settings :is(h1, h2, h3, p, ol, ul) { margin: 0; padding: 0; }
+.model-settings :is(button, input) { margin: 0; }
+.model-settings :focus-visible { outline: 2px solid var(--text-primary); outline-offset: 2px; }
+.model-settings h2 { font-size: 20px; line-height: 28px; }
+.model-settings h3 { font-size: 14px; line-height: 20px; }
+.ms-hint { color: var(--text-muted); }
+.model-settings .ms-hint:only-child, .model-settings > .ms-warning { margin: 24px 0 12px; }
+.ms-warning { color: var(--warning); }
+.ms-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.model-settings button { background: none; color: inherit; padding: 0; font-weight: 500; }
+.model-settings button:disabled { cursor: default; }
+.model-settings .ms-btn {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-base);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+.model-settings a.ms-btn { display: inline-flex; align-items: center; border-radius: var(--radius); font-size: 14px; text-decoration: none; }
+.model-settings .ms-btn:hover { background: var(--bg-muted); }
+.model-settings .ms-btn.is-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.model-settings .ms-btn.is-primary:hover { background: var(--accent-hover); }
+.model-settings .ms-btn.is-small { height: 28px; padding: 0 10px; font-size: 12px; }
+.model-settings .ms-link { margin-left: 12px; text-decoration: underline; text-underline-offset: 3px; }
+.model-settings .ms-icon-btn { display: inline-grid; place-items: center; width: 28px; height: 28px; color: var(--text-muted); }
+.model-settings .ms-icon-btn:hover:not(:disabled) { background: var(--bg-muted); color: var(--text-primary); }
+.model-settings .ms-icon-btn:disabled { opacity: 0.3; }
+.ms-icon-btn svg { width: 16px; height: 16px; }
+
+/* 儲存 stays at the top right, below the bar of the Portal. */
+.ms-top {
+  position: sticky;
+  top: var(--nav-height);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 64px;
+  padding: 8px 0;
+  background: var(--bg-base);
+  border-bottom: 1px solid var(--border-glass);
+}
+.ms-title { flex: 1; min-width: 0; }
+.ms-title h1 { font-size: 16px; line-height: 24px; }
+.ms-title p { font-size: 12px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ms-status { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.ms-actions { display: flex; gap: 8px; }
+.ms-menu { position: relative; }
+.ms-menu-list { position: absolute; top: 100%; right: 0; z-index: 1; display: grid; min-width: 160px; margin-top: 4px; padding: 4px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--bg-base); }
+.model-settings .ms-menu-list button { height: 36px; padding: 0 12px; text-align: left; white-space: nowrap; }
+.model-settings .ms-menu-list button:hover { background: var(--bg-muted); }
+.ms-id { display: none; font-size: 12px; color: var(--text-muted); }
+.shows-ids .ms-id { display: block; }
+
+.ms-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  min-width: 0;
+  margin: 16px 0 0;
+  padding: 12px 16px;
+  border: 1px solid var(--border-glass);
+  border-radius: var(--radius);
+}
+.ms-choice.is-unset { border-color: var(--warning); }
+.ms-choice.is-unset p { color: var(--warning); }
+.ms-choice legend { float: left; padding: 0; }
+.ms-choice :is(legend, .ms-choice-label, strong) { font-weight: 600; }
+.ms-choice :is(legend, .ms-choice-label) small { display: block; font-size: 12px; font-weight: 400; color: var(--text-muted); }
+.ms-choice p { flex: 1; min-width: 200px; color: var(--text-muted); }
+.ms-segments { display: inline-flex; padding: 2px; border-radius: var(--radius); background: var(--bg-muted); }
+.ms-segments label { position: relative; cursor: pointer; }
+.ms-segments input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.ms-segments span { display: block; padding: 6px 16px; border-radius: var(--radius); font-weight: 500; line-height: 20px; color: var(--text-muted); white-space: nowrap; }
+.ms-segments input:checked + span { background: var(--bg-base); color: var(--text-primary); box-shadow: 0 0 0 1px var(--border-strong); }
+.ms-segments input:focus-visible + span { outline: 2px solid var(--text-primary); outline-offset: 2px; }
+
+/* The Router Model Template: a yellow frame, so it does not look like a Class Session. */
+.model-settings.is-template { margin-top: 16px; padding: 0 20px 24px; border: 2px solid var(--brand-yellow); border-radius: var(--radius); }
+.is-template .ms-top { border-bottom: 2px solid var(--brand-yellow); }
+.model-settings .ms-template-note { margin-top: 16px; padding: 10px 12px; border-left: 4px solid var(--brand-yellow); border-radius: var(--radius); background: var(--surface-2); }
+
+.ms-columns { display: grid; grid-template-columns: 208px minmax(0, 1fr); gap: 40px; align-items: start; padding-top: 24px; }
+.ms-nav { position: sticky; top: calc(var(--nav-height) + 88px); display: flex; flex-direction: column; gap: 2px; }
+.model-settings .ms-nav button { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 12px; text-align: left; white-space: nowrap; color: var(--text-primary); }
+.model-settings .ms-nav button.is-off { color: var(--text-muted); }
+.model-settings .ms-nav button:hover { background: var(--surface-2); }
+.model-settings .ms-nav button[aria-current] { background: var(--bg-muted); color: var(--text-primary); font-weight: 600; }
+.ms-nav svg { flex: none; width: 18px; height: 18px; }
+.ms-dot { flex: none; width: 7px; height: 7px; margin-left: -4px; border-radius: 50%; background: var(--warning-fill); }
+.ms-count { margin-left: auto; font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+
+.model-settings .ms-says { margin-top: 12px; padding: 10px 12px; border-radius: var(--radius); background: var(--surface-2); color: var(--text-muted); }
+.ms-list-head { display: flex; align-items: center; gap: 8px; margin: 24px 0 8px; }
+.ms-list-head span { flex: 1; font-size: 12px; color: var(--text-muted); }
+.model-settings .ms-undo { margin-bottom: 8px; padding: 8px 12px; border-radius: var(--radius); background: var(--bg-muted); }
+.ms-empty { padding: 24px; border: 1px dashed var(--border-strong); border-radius: var(--radius); text-align: center; color: var(--text-muted); }
+.ms-empty strong { display: block; color: var(--text-primary); font-weight: 600; }
+
+.ms-tabs { display: flex; gap: 24px; margin-top: 20px; border-bottom: 1px solid var(--border-glass); overflow-x: auto; }
+.model-settings .ms-tabs button { display: flex; align-items: center; gap: 10px; height: 36px; border-radius: 0; color: var(--text-muted); white-space: nowrap; }
+.model-settings .ms-tabs button:hover { color: var(--text-primary); }
+.model-settings .ms-tabs button[aria-current] { color: var(--text-primary); font-weight: 600; box-shadow: inset 0 -2px 0 var(--text-primary); }
+.model-settings .ms-tabs button:focus-visible { outline-offset: -2px; }
+.model-settings .ms-tab-hint { margin: 16px 0 12px; }
+.model-settings .ms-tab-notes { margin: 16px 0; }
+.ms-tier { display: flex; align-items: flex-start; gap: 10px; padding: 16px 8px 16px 12px; }
+.ms-tier .ms-number { padding-top: 6px; }
+.ms-tier-fields { flex: 1; display: grid; gap: 8px; min-width: 0; font-size: 12px; }
+.ms-tier-fields input { width: 176px; max-width: 100%; height: 32px; padding: 0 10px; font-size: 14px; font-weight: 600; }
+.ms-tier-fields textarea { width: 100%; margin: 0; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface-1); color: var(--text-primary); font: inherit; font-size: 14px; line-height: 20px; resize: vertical; }
+.ms-tier-models { color: var(--text-muted); overflow-wrap: anywhere; }
+.ms-tier-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; font-size: 12px; color: var(--text-muted); }
+.ms-empty .ms-btn { margin-top: 12px; }
+.model-settings .ms-tier-of { flex: none; width: 128px; height: 32px; margin: 0; padding: 0 8px; font-size: 14px; }
+.model-settings .ms-tier-of.has-problem { border-color: var(--warning); color: var(--warning); }
+
+.ms-rows { list-style: none; border: 1px solid var(--border-glass); border-radius: var(--radius); }
+.ms-rows > li + li { border-top: 1px solid var(--border-glass); }
+.ms-row { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 6px 8px 6px 12px; }
+.ms-row[draggable] { cursor: grab; }
+.ms-number { flex: none; width: 20px; text-align: center; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.ms-who { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ms-who small { display: block; font-size: 12px; color: var(--text-muted); }
+.ms-name { font-weight: 500; }
+.ms-used { margin-left: 8px; font-size: 12px; color: var(--text-muted); }
+.ms-mark { display: inline-block; margin-left: 8px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 999px; font-size: 12px; line-height: 18px; color: var(--text-muted); white-space: nowrap; }
+.ms-mark.is-warning { border-color: var(--warning); color: var(--warning); }
+.model-settings .ms-unread { margin-bottom: 8px; }
+.ms-row-buttons { flex: none; display: flex; }
+.ms-row-group.is-dragged { opacity: 0.4; }
+.ms-row-group.is-over-before { box-shadow: inset 0 2px 0 var(--text-primary); }
+.ms-row-group.is-over-after { box-shadow: inset 0 -2px 0 var(--text-primary); }
+
+.ms-settings { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 16px; padding: 12px 12px 16px 42px; border-top: 1px solid var(--border-glass); background: var(--surface-2); font-size: 12px; color: var(--text-muted); }
+.ms-settings label { display: grid; gap: 4px; }
+.ms-settings input { width: 160px; height: 32px; padding: 0 10px; font-size: 14px; }
+.ms-settings input[data-field="name"] { width: 240px; max-width: 100%; }
+.ms-settings label:has([type="checkbox"]) { display: flex; align-items: center; gap: 8px; height: 32px; }
+.ms-settings input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); }
+
+.model-settings dialog { color: var(--text-primary); background: var(--bg-base); color-scheme: var(--color-scheme); }
+.model-settings dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
+.model-settings .ms-drawer {
+  width: min(560px, 100%);
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0 0 0 auto;
+  padding: 24px;
+  border: 0;
+  border-left: 1px solid var(--border-glass);
+  overflow: auto;
+}
+.ms-drawer-head { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; }
+.ms-drawer-head h2 { flex: 1; }
+.ms-drawer .ms-warning { margin-bottom: 12px; }
+.ms-filters { display: grid; gap: 8px; margin-bottom: 16px; }
+.ms-filters input { width: 100%; height: 36px; padding: 0 12px; font-size: 14px; }
+.ms-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.model-settings .ms-chip { height: 28px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 999px; font-size: 12px; white-space: nowrap; }
+.model-settings .ms-chip:hover { background: var(--bg-muted); }
+.model-settings .ms-chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.model-settings .ms-fold { display: flex; align-items: center; gap: 4px; height: 32px; margin-top: 12px; color: var(--text-muted); }
+.model-settings .ms-fold:hover { color: var(--text-primary); }
+.ms-fold svg { width: 16px; height: 16px; }
+.ms-fold[aria-expanded="true"] svg { transform: rotate(90deg); }
+.model-settings .ms-fold-hint { margin: 4px 0 8px 20px; }
+.model-settings .ms-dialog { width: min(440px, calc(100% - 32px)); padding: 24px; border: 1px solid var(--border-strong); border-radius: var(--radius); }
+.ms-dialog h2 { font-size: 16px; line-height: 24px; }
+.ms-dialog p { margin-top: 8px; overflow-wrap: anywhere; }
+.model-settings .ms-reasons { display: grid; gap: 8px; margin-top: 12px; max-height: 50dvh; overflow: auto; list-style: none; }
+.model-settings .ms-reasons .ms-link { margin: 2px; text-align: left; overflow-wrap: anywhere; }
+.ms-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 24px; }
+
+@media (max-width: 860px) {
+  .has-model-settings #appShell .page-main { padding-left: 16px; padding-right: 16px; }
+  .model-settings.is-template { padding: 0 12px 16px; }
+  .ms-columns { grid-template-columns: minmax(0, 1fr); gap: 16px; padding-top: 16px; }
+  .ms-nav { position: static; flex-direction: row; overflow-x: auto; padding: 4px; margin: 0 -4px; }
+  .ms-nav button { flex: none; }
+}
+@media (max-width: 480px) {
+  .ms-top { flex-wrap: wrap; gap: 4px 8px; }
+  .ms-title { flex-basis: 100%; }
+  .ms-status { flex: 1; }
+  .ms-actions { margin-left: auto; }
+  .ms-row { flex-wrap: wrap; }
+  .ms-row-group .ms-row-buttons { margin-left: auto; }
+  .ms-row-group .ms-who { flex-basis: calc(100% - 60px); }
+  .ms-settings { padding-left: 12px; }
+}

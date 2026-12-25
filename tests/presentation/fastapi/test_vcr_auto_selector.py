@@ -6,6 +6,7 @@ chat calls share the OpenRouter client, so calls are told apart by URL.
 
 import asyncio
 import logging
+import time
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -25,6 +26,7 @@ from test_vcr_auto_walk import (
 from src.domain.vcr_auto import SELECTOR_USAGE_ENDPOINT, VCR_AUTO_MODEL_ID
 
 SELECTOR = "openrouter@typesafe/jev-1.14"
+OLLAMA_SELECTOR = "ollama_cloud@clef:27b-cloud"
 LIGHT = "openrouter@vendor/light"
 STANDARD = "ollama_cloud@standard:cloud"
 STRONG = "openrouter@vendor/strong"
@@ -78,13 +80,14 @@ def _decision(probabilities: dict[str, float]) -> dict:
 class _Upstream:
     """Routes both provider clients and records chat calls in order.
 
-    OpenRouter /systemone answers the selector; every other call is chat.
+    /systemone of either provider answers the selector; every other call is chat.
     """
 
     def __init__(self, harness: _Harness, selector_reply, chat_replies: dict | None = None):
         self.selector_reply = selector_reply
         self.chat_replies = chat_replies or {}
         self.selector_bodies: list[dict] = []
+        self.selector_urls: list[str] = []
         self.chat: list[str] = []
         harness.openrouter._client.request = AsyncMock(side_effect=self._route)
         harness.ollama._client.request = AsyncMock(side_effect=self._route)
@@ -92,6 +95,7 @@ class _Upstream:
     async def _route(self, method, url, **kwargs):
         if url.endswith("/systemone"):
             self.selector_bodies.append(kwargs["json"])
+            self.selector_urls.append(url)
             reply = self.selector_reply
             if asyncio.iscoroutinefunction(reply):
                 return await reply()
@@ -306,6 +310,50 @@ def test_selector_failure_keeps_document_order_without_error_logs(harness: _Harn
     assert len(upstream.selector_bodies) == 1
     assert upstream.chat == ["vendor/light"]
     assert [r for r in caplog.records if r.levelno >= logging.ERROR] == []
+
+
+def test_an_ollama_cloud_selector_orders_the_walk(harness: _Harness):
+    _set_document(harness, _selector_document(selector=[OLLAMA_SELECTOR]))
+    upstream = _Upstream(
+        harness,
+        _json_response(200, _decision({"輕量": 0.05, "一般": 0.9, "困難": 0.05})),
+        {"standard:cloud": _json_response(402, CREDIT)},
+    )
+
+    response = _chat(harness)
+
+    assert response.status_code == 200, response.text
+    assert [body["model"] for body in upstream.selector_bodies] == ["clef:27b-cloud"]
+    assert upstream.selector_urls == [f"{harness.ollama.provider.base_url}/systemone"]
+    assert upstream.chat == ["standard:cloud", "vendor/strong"]
+
+
+async def _slower_than_the_limit():
+    await asyncio.sleep(10)
+
+
+@pytest.mark.parametrize(
+    "selector_reply",
+    [
+        _json_response(500, {"error": {"message": "boom"}}),
+        _json_response(400, {"error": {"message": "refused"}}),
+        _json_response(200, {"id": "g", "answers": {}}),
+        _slower_than_the_limit,
+    ],
+    ids=["500", "400", "unreadable", "over-1.5-seconds"],
+)
+def test_an_ollama_cloud_selector_that_fails_keeps_shelf_order(harness: _Harness, selector_reply):
+    """With the real limit of 1.5 seconds."""
+    _set_document(harness, _selector_document(selector=[OLLAMA_SELECTOR]))
+    upstream = _Upstream(harness, selector_reply)
+
+    started = time.monotonic()
+    response = _chat(harness)
+
+    assert response.status_code == 200, response.text
+    assert time.monotonic() - started < 5
+    assert len(upstream.selector_bodies) == 1
+    assert upstream.chat == ["vendor/light"]
 
 
 def _assert_selector_not_called(harness: _Harness, upstream: _Upstream, response) -> None:

@@ -131,7 +131,11 @@ class AnthropicGateway:
         listed = response.json()
         return {
             "data": [
-                {"id": item["id"], "name": item.get("display_name") or item["id"]}
+                {
+                    "id": item["id"],
+                    "name": item.get("display_name") or item["id"],
+                    "capabilities": item.get("capabilities"),
+                }
                 for item in ((listed.get("data") if isinstance(listed, dict) else None) or [])
                 if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"]
             ]

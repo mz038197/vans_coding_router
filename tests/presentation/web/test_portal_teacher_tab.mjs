@@ -341,10 +341,68 @@ test("the sitting's capability chips name Live, Realtime, Realtime Translation a
   assert.match(cell, /chip\('即時口譯', translationOn/);
   assert.match(cell, /sessionHasShelf\(session, 'realtimeTranslationShelf'\)/);
   assert.doesNotMatch(cell, /即時語音轉文字/);
-  assert.match(extractNamedFunction(portalHtml, "sessionTextModels"), /'liveShelf'/);
-  assert.match(extractNamedFunction(portalHtml, "sessionTextModels"), /'realtimeShelf'/);
-  assert.match(extractNamedFunction(portalHtml, "sessionTextModels"), /'realtimeTranscriptionShelf'/);
-  assert.match(extractNamedFunction(portalHtml, "sessionTextModels"), /'realtimeTranslationShelf'/);
+});
+
+const SHELVES = [
+  "textShelf", "decisionShelf", "imageShelf", "embeddingsShelf", "speechShelf", "speechTranscriptionShelf",
+  "liveShelf", "realtimeShelf", "realtimeTranscriptionShelf", "realtimeTranslationShelf",
+];
+
+// What a sitting's card shows for its document: the Model IDs of each shelf that has one.
+function cardShelves(document) {
+  const context = {};
+  vm.createContext(context);
+  const names = ["sessionModels", "sessionShelfModels", "sessionHasShelf"];
+  vm.runInContext(names.map((name) => extractNamedFunction(portalHtml, name)).join("\n"), context);
+  const session = { session_chat_language_models: document };
+  const found = {};
+  for (const shelf of SHELVES) {
+    const ids = Array.from(context.sessionShelfModels(session, shelf), (model) => model.id);
+    assert.equal(context.sessionHasShelf(session, shelf), ids.length > 0);
+    if (ids.length) found[shelf] = ids;
+  }
+  return found;
+}
+
+test("the card of a sitting reads the shelf flags of an old document, in document order", () => {
+  const flagged = SHELVES.slice(1).map((shelf) => ({ id: `openai@${shelf}`, [shelf]: true }));
+  assert.deepEqual(cardShelves([{ models: [{ id: "a@one" }, ...flagged] }, null, { models: [{ id: "a@two", imageShelf: false }, null] }]), {
+    textShelf: ["a@one", "a@two"],
+    ...Object.fromEntries(SHELVES.slice(1).map((shelf) => [shelf, [`openai@${shelf}`]])),
+  });
+  assert.deepEqual(cardShelves(null), {});
+});
+
+test("the card of a sitting reads only `shelves` when the document has it", () => {
+  const document = [{
+    shelves: { textShelf: ["a@two", "a@one", "a@gone", "a@two"], imageShelf: ["a@one"], liveShelf: "x" },
+    models: [{ id: "a@one", speechShelf: true }, { id: "a@two" }, { id: "a@three" }],
+  }];
+  assert.deepEqual(cardShelves(document), { textShelf: ["a@two", "a@one"], imageShelf: ["a@one"] });
+  assert.deepEqual(cardShelves([{ shelves: {}, models: [{ id: "a@one" }] }]), {});
+  assert.deepEqual(cardShelves([{ shelves: [], models: [{ id: "a@one" }] }]), { textShelf: ["a@one"] });
+});
+
+test("a model on several features turns on the chip of each one, and is in the list of 對話模型", () => {
+  const context = {};
+  vm.createContext(context);
+  const names = ["escapeHtml", "sessionModels", "sessionShelfModels", "sessionHasShelf", "sessionPromptLoggingEnabled",
+    "sessionWebSearchEnabled", "sessionCapabilitiesCell", "sessionModelChoiceLabel", "sessionAutoSelectionBadge",
+    "modelIdPrefix", "upstreamLogoHtml", "shortModelName", "modelLabelHtml", "sessionModelListHtml", "sessionModelAllowlistCell"];
+  vm.runInContext(names.map((name) => extractNamedFunction(portalHtml, name)).join("\n"), context);
+  const row = (shelves, fields = {}) => {
+    const session = { id: 34, session_chat_language_models: [{ shelves, models: [{ id: "openai@both", name: "兩用" }, { id: "openai@image", name: "只生圖" }] }], ...fields };
+    const chips = [...context.sessionCapabilitiesCell(12, session, false).matchAll(/is-on"[^>]*>([^<]+) 開</g)].map((found) => found[1]);
+    return { chips, models: context.sessionModelAllowlistCell(12, session).replace(/<[^>]*>/g, " ") };
+  };
+  const both = row({ textShelf: ["openai@both"], imageShelf: ["openai@image", "openai@both"], realtimeTranscriptionShelf: ["openai@both"], speechTranscriptionShelf: ["openai@both"] });
+  assert.deepEqual(both.chips.filter((name) => name !== "Prompt"), ["生圖", "語音轉文字（STT）", "即時字幕"]);
+  assert.match(both.models, /兩用/);
+  assert.doesNotMatch(both.models, /只生圖/);
+  assert.match(both.models, /學生怎麼用模型：還沒選/);
+  assert.match(row({}, { classroom_model_choice: "picked" }).models, /學生怎麼用模型：學生自己選/);
+  assert.match(row({}, { classroom_model_choice: "automatic" }).models, /尚未勾選對話模型.*學生怎麼用模型：自動選|學生怎麼用模型：自動選.*尚未勾選對話模型/s);
+  assert.match(row({}, { auto_selection_active: true }).models, /照難度選/);
 });
 
 test("課堂設定 has a 網路搜尋與讀取 switch that patches web_search_enabled", () => {
@@ -374,7 +432,6 @@ test("failed class-settings saves do not switch tab", () => {
   for (const name of [
     "saveEditExpiresModal",
     "saveEditCatalogModal",
-    "saveSessionChatLanguageModels",
     "beginEditSessionName",
     "beginEditSessionSeatLimit",
     "endSessionNow",
@@ -401,61 +458,6 @@ test("Prompt Log model cell shows the model tag, and the tier name and confidenc
   assert.doesNotMatch(untiered, /class="hint"/);
   assert.equal(sandbox.renderLogModel({ model: "x", tier_name: "<b>", tier_confidence: 1 }).includes("<b>"), false);
   assert.match(extractNamedFunction(portalHtml, "renderPromptLogTable"), /renderLogModel\(item, names\)/);
-});
-
-function modelEditorSandbox(extra = {}) {
-  const stencil = portalHtml.match(/const VCROUTER_STENCIL = \{[\s\S]*?\n {4}\};/)[0];
-  const code = [
-    stencil,
-    ...["modelsFromDocument", "draftFromDocument", "documentFromDraft", "stencilDraftModel",
-      "uploadedSessionChatModelsDraft"].map((name) => extractNamedFunction(portalHtml, name)),
-  ].join("\n");
-  const sandbox = { ...extra };
-  vm.runInNewContext(
-    `${code}\nthis.draftFromDocument = draftFromDocument;\nthis.documentFromDraft = documentFromDraft;\n` +
-      "this.uploadedSessionChatModelsDraft = uploadedSessionChatModelsDraft;",
-    sandbox,
-  );
-  return sandbox;
-}
-
-const TIERED_DOCUMENT = [{
-  name: "VCRouter",
-  vendor: "customendpoint",
-  autoTiers: [{ id: "t-light", name: "輕量", description: "小問題" }, { id: "t-hard", name: "困難", description: "大問題" }],
-  selectorShelf: ["openrouter@typesafe/jev-1.14"],
-  models: [{ id: "ollama_cloud@light:cloud", name: "light", autoTier: "t-light" }],
-}];
-
-test("下載目前清單 carries the draft's tiers, selector shelf, and model tiers", () => {
-  const sandbox = modelEditorSandbox();
-  const out = JSON.parse(JSON.stringify(sandbox.documentFromDraft(sandbox.draftFromDocument(TIERED_DOCUMENT))));
-  assert.deepEqual(out[0].autoTiers, TIERED_DOCUMENT[0].autoTiers);
-  assert.deepEqual(out[0].selectorShelf, TIERED_DOCUMENT[0].selectorShelf);
-  assert.equal(out[0].models[0].autoTier, "t-light");
-  assert.match(extractNamedFunction(portalHtml, "downloadCurrentSessionChatModels"), /documentFromDraft\(sessionChatModelsDraft\)/);
-});
-
-test("upload asks the Portal to merge the file into the open draft", async () => {
-  const calls = [];
-  const sandbox = modelEditorSandbox({
-    api: async (path, options) => {
-      calls.push({ path, options });
-      return TIERED_DOCUMENT;
-    },
-  });
-  const draft = sandbox.draftFromDocument([]);
-  const next = await sandbox.uploadedSessionChatModelsDraft(JSON.stringify(TIERED_DOCUMENT), draft);
-  assert.equal(calls[0].path, "/teacher/session-chat-language-models/upload");
-  assert.equal(calls[0].options.method, "POST");
-  const body = JSON.parse(calls[0].options.body);
-  assert.deepEqual(body.uploaded, TIERED_DOCUMENT);
-  assert.equal(body.current[0].models.length, 0);
-  assert.deepEqual(JSON.parse(JSON.stringify(next.autoTiers)), TIERED_DOCUMENT[0].autoTiers);
-  assert.equal(next.models[0].autoTier, "t-light");
-
-  await assert.rejects(sandbox.uploadedSessionChatModelsDraft("{", draft), /JSON 無法解析/);
-  assert.equal(calls.length, 1);
 });
 
 test("我的對話紀錄 table drops the student column and keeps the detail button", () => {

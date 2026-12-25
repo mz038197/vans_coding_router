@@ -41,6 +41,8 @@ PORTAL_HTML_PATH = WEB_DIR / "portal.html"
 PORTAL_CSS_PATH = WEB_DIR / "portal.css"
 PORTAL_WEBMCP_PATH = WEB_DIR / "portal_webmcp.js"
 PORTAL_AVATAR_MENU_PATH = WEB_DIR / "avatar_menu.js"
+# The files of the model settings page (ADR 0122), by the name in their URL.
+PORTAL_MODEL_SETTINGS_PATHS = {path.name: path for path in (WEB_DIR / "model_settings").iterdir()}
 PORTAL_SESSION_LAYOUT_PROTOTYPE_JS = WEB_DIR / "session_layout_prototype.js"
 PORTAL_SESSION_LAYOUT_PROTOTYPE_HTML = WEB_DIR / "session_layout_prototype.html"
 PORTAL_BRAND_ICON_PATH = WEB_DIR / "brand-icon.svg"
@@ -88,6 +90,7 @@ class RouterModelTemplateRequest(BaseModel):
 class ModelDocumentUploadRequest(BaseModel):
     current: Any = None
     uploaded: Any
+    classroom_model_choice: str | None = None
 
 
 class ClassRequest(BaseModel):
@@ -274,6 +277,18 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
             media_type="text/javascript",
         )
 
+    @router.get("/portal/static/model_settings/{name}")
+    async def portal_model_settings_file(name: str):
+        path = PORTAL_MODEL_SETTINGS_PATHS.get(name)
+        if path is None:
+            raise HTTPException(status_code=404, detail="model settings file not found")
+        return Response(
+            content=path.read_text(encoding="utf-8"),
+            media_type="text/css" if path.suffix == ".css" else "text/javascript",
+            # These files work only with the portal.html of the same deploy.
+            headers={"Cache-Control": "no-cache"},
+        )
+
     @router.get("/portal/static/brand-icon.svg")
     async def portal_brand_icon():
         if not PORTAL_BRAND_ICON_PATH.is_file():
@@ -405,6 +420,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
                 current_user_id(session_user_id),
                 data.current,
                 data.uploaded,
+                data.classroom_model_choice,
             )
         )
 
@@ -586,22 +602,16 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
             logger.exception("Upstream pools request failed")
             raise HTTPException(status_code=500, detail="伺服器錯誤，請稍後再試") from None
 
-    @router.get("/teacher/upstream-model-catalog")
-    async def upstream_model_catalog(
-        output_modalities: str | None = None,
+    @router.get("/teacher/upstream-model-catalog/full")
+    async def full_upstream_model_catalog(
         session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie),
     ):
         try:
-            return await portal_use_case.upstream_model_catalog(
-                current_user_id(session_user_id),
-                output_modalities=output_modalities,
-            )
+            return await portal_use_case.full_upstream_model_catalog(current_user_id(session_user_id))
         except HTTPException:
             raise
         except PermissionError:
             raise HTTPException(status_code=403, detail="權限不足") from None
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from None
         except Exception:
             logger.exception("Upstream Model Catalog request failed")
             raise HTTPException(status_code=500, detail="伺服器錯誤，請稍後再試") from None

@@ -145,10 +145,11 @@ def test_new_class_session_copies_the_owner_template_once(tmp_path):
     assert "ollama_cloud@later:cloud" not in listed.text
 
 
-def test_portal_page_loads_the_logged_in_teachers_template(tmp_path):
+def test_portal_page_opens_the_logged_in_teachers_template(tmp_path):
     client, _, _ = _client(tmp_path)
     page = client.get("/portal")
     assert page.status_code == 200
     assert "預設模型設定" in page.text
+    assert "openModelSettings('template/key')" in page.text
     assert "/teacher/router-model-template" in page.text
     assert "api('/extension/chat-language-models')" not in page.text

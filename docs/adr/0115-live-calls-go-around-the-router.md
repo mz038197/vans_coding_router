@@ -1,6 +1,6 @@
 # Live Calls go around the router, and Heartbeats and a monthly limit keep them in check
 
-Status: proposed (VC-328).
+Status: proposed (VC-328). Amended by ADR 0121: a Model ID can be on more than one shelf.
 
 A teaching companion (vans-buddy) needs a spoken conversation with OpenAI GPT-Live, with video when the person shows a camera or a screen. The audio and the video must go straight between the person's computer and OpenAI, because a relay through the router adds delay and cost. But the OpenAI key must stay in the router, the owner pays for every minute, and OpenAI bills by time and not by token. So the router must start a call that it cannot see, know when nobody uses it, and stop it when the money for the month is used.
 

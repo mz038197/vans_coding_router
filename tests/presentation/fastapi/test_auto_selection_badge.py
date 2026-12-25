@@ -1,4 +1,4 @@
-"""The class-list 「自動選模」 badge condition (ADR-0037, #73).
+"""The class-list 「照難度選」 badge condition (ADR-0037, #73).
 
 Each session row carries ``auto_selection_active``: true when the sitting is on
 Automatic Models, its selector shelf holds a Model ID, and its text shelf uses at

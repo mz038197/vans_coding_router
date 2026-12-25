@@ -20,8 +20,7 @@ from src.domain.auto_tier import TierSelection, without_auto_tiers
 from src.domain.model_shelf import (
     REALTIME_TRANSCRIPTION_SHELF_KEY,
     SPEECH_TRANSCRIPTION_SHELF_KEY,
-    document_providers,
-    is_speech_transcription_shelf_model,
+    move_model,
     shelf_model_ids,
     student_side_document,
 )
@@ -109,15 +108,9 @@ def _with_live_transcribe_moved(stored: str | bytes) -> str | None:
     try:
         text = stored.decode("utf-8") if isinstance(stored, bytes) else stored
         document = parse_session_chat_language_models_json(text)
-        moved = False
-        for provider in document_providers(document):
-            models = provider.get("models")
-            for model in models if isinstance(models, list) else []:
-                if is_speech_transcription_shelf_model(model) and model["id"] == _LIVE_TRANSCRIBE:
-                    del model[SPEECH_TRANSCRIPTION_SHELF_KEY]
-                    model[REALTIME_TRANSCRIPTION_SHELF_KEY] = True
-                    moved = True
-        if not moved:
+        if not move_model(
+            document, _LIVE_TRANSCRIBE, SPEECH_TRANSCRIPTION_SHELF_KEY, REALTIME_TRANSCRIPTION_SHELF_KEY
+        ):
             return None
         result = dump_session_chat_language_models_json(document)
         # A lone surrogate parses, but no database can store it again.
@@ -1201,9 +1194,7 @@ class RouterRepositoryBase(
             data.pop("session_chat_language_models_json", None)
         )
         data["session_chat_language_models"] = document
-        data["model_allowlist"] = allowlist_from_document(
-            student_side_document(document)
-        )
+        data["model_allowlist"] = allowlist_from_document(document)
         stored = data.get("decision_model")
         data["decision_model"] = stored if isinstance(stored, str) else ""
         return data
@@ -1425,7 +1416,7 @@ class RouterRepositoryBase(
             )
             if document is None:
                 return []
-            return allowlist_from_document(student_side_document(document))
+            return allowlist_from_document(document)
 
     def classroom_api_key_session_allowlist(
         self, api_key: str

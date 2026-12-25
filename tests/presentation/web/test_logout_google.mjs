@@ -40,6 +40,8 @@ function loadLogout(page, logoutResponse = { success: true }) {
     },
   };
   const context = {
+    modelSettingsPage: null,
+    portalLeaving: false,
     location,
     async api(url, options) {
       calls.api.push([url, options?.method]);

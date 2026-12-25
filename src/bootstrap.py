@@ -86,7 +86,9 @@ def build_container(
         else None
     )
     live_use_case = LiveUseCase(api_use_case, api_key_repo, effective_settings.live, live_gateway)
-    portal_use_case = PortalUseCase(api_key_repo, settings, llm_gateway=llm_gateway)
+    portal_use_case = PortalUseCase(
+        api_key_repo, settings, llm_gateway=llm_gateway, audio_capabilities=audio_capabilities
+    )
     oauth_use_case = (
         OAuthUseCase(api_key_repo, portal_use_case, effective_settings, oauth_signing_key)
         if oauth_signing_key is not None
