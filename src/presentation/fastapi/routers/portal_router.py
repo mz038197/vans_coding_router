@@ -17,7 +17,7 @@ from src.infrastructure.auth.client_api_key import normalize_api_key
 from src.infrastructure.auth.google_oauth import GoogleOAuthService
 from src.infrastructure.config import RouterSettings
 from src.domain.decision_model import DECISION_MODEL_UNCHANGED
-from src.domain.classroom_model_choice import CLASSROOM_MODEL_CHOICE_UNCHANGED
+from src.domain.classroom_model_choice import AUTOMATIC_MODELS, CLASSROOM_MODEL_CHOICE_UNCHANGED
 from src.domain.session_model_allowlist import (
     MODEL_ALLOWLIST_UNCHANGED,
     SESSION_CHAT_LANGUAGE_MODELS_UNCHANGED,
@@ -90,6 +90,8 @@ class RouterModelTemplateRequest(BaseModel):
 class ModelDocumentUploadRequest(BaseModel):
     current: Any = None
     uploaded: Any
+    # The wizard does not send its choice (until VC-585). It then gets the full check of the tiers.
+    classroom_model_choice: str | None = AUTOMATIC_MODELS
 
 
 class ClassRequest(BaseModel):
@@ -419,6 +421,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
                 current_user_id(session_user_id),
                 data.current,
                 data.uploaded,
+                data.classroom_model_choice,
             )
         )
 

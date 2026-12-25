@@ -1,7 +1,7 @@
 // The model settings page (ADR 0122): its state, its requests and its events.
 // The rules of the draft are in draft.js. The HTML is in view.js.
 (function (root) {
-  const { draft: rules, view } = root.VansModelSettings;
+  const { draft: rules, view, settingsFile } = root.VansModelSettings;
 
   // ?model_settings=<class id>/<session id>
   function targetFromUrl(search) {
@@ -22,6 +22,7 @@
       open: async () => read(await request(url)),
       save: async (draft) => read(await request(url, { method: 'PATCH', body: JSON.stringify(rules.saveBody(draft)) })),
       readCatalog: () => request('/teacher/upstream-model-catalog/full'),
+      ...settingsFile.fileRequests({ request, fileName: `session-chat-language-models-${sessionId}.json` }),
     };
   }
 
@@ -86,12 +87,13 @@
   }
 
   // Draws the page in `host`. `onLeave` runs when the teacher goes back to the course.
-  // `skipsWarning` is true when the Portal itself leaves the page.
-  async function mount({ host, source, onLeave, skipsWarning = () => false }) {
+  // `skipsWarning` is true when the Portal itself leaves the page. `downloadFile` gets a name and a text.
+  async function mount({ host, source, onLeave, downloadFile, skipsWarning = () => false }) {
     const editor = createEditor(source);
     const { state } = editor;
     // What is only on the screen.
-    const ui = { shelf: rules.TEXT_SHELF, openModel: null, savedNow: false };
+    // `loadedDraft` is the draft as a file gave it. A later change makes another draft.
+    const ui = { shelf: rules.TEXT_SHELF, openModel: null, savedNow: false, loadedDraft: null };
     const listeners = new AbortController();
 
     const slot = (name) => host.querySelector(`[data-slot="${name}"]`);
@@ -118,8 +120,15 @@
       wanted.map(byKey).find(Boolean)?.focus();
     }
 
+    function statusText() {
+      const isLoaded = state.draft === ui.loadedDraft;
+      if (state.saving) return '儲存中…';
+      if (editor.isDirty()) return isLoaded ? '已載入檔案，尚未儲存' : '尚未儲存';
+      if (ui.savedNow) return '已儲存';
+      return isLoaded ? '檔案和現在的設定一樣' : '';
+    }
     function drawStatus() {
-      slot('status').textContent = state.saving ? '儲存中…' : editor.isDirty() ? '尚未儲存' : ui.savedNow ? '已儲存' : '';
+      slot('status').textContent = statusText();
     }
     function drawChoice() {
       slot('choice').innerHTML = view.choiceHtml(state.draft);
@@ -177,11 +186,23 @@
     function leave() {
       listeners.abort();
       host.innerHTML = '';
+      host.classList.remove('shows-ids');
       onLeave();
     }
 
+    const menuActions = settingsFile.mountMenu({
+      host, editor, source, downloadFile, signal: listeners.signal,
+      onLoaded() {
+        Object.assign(ui, { savedNow: false, loadedDraft: state.draft });
+        drawAll();
+        announce(statusText());
+      },
+      onFailed: (kind, err) => showMessage({ kind, text: reasonOf(err) }),
+    });
+
     // The keys are the `data-act` values of view.js.
     const ACTIONS = {
+      ...menuActions,
       async save() {
         if (state.saving) return;
         const saving = editor.save();

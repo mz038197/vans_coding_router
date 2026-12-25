@@ -56,6 +56,12 @@
 .ms-title p { font-size: 12px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ms-status { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
 .ms-actions { display: flex; gap: 8px; }
+.ms-menu { position: relative; }
+.ms-menu-list { position: absolute; top: 100%; right: 0; z-index: 1; display: grid; min-width: 160px; margin-top: 4px; padding: 4px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--bg-base); }
+.model-settings .ms-menu-list button { height: 36px; padding: 0 12px; text-align: left; white-space: nowrap; }
+.model-settings .ms-menu-list button:hover { background: var(--bg-muted); }
+.ms-id { display: none; font-size: 12px; color: var(--text-muted); }
+.shows-ids .ms-id { display: block; }
 
 .ms-choice {
   display: flex;

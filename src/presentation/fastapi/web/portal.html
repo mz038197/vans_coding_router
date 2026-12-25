@@ -23,6 +23,7 @@
   <script src="/portal/static/portal_webmcp.js"></script>
   <script src="/portal/static/avatar_menu.js?v=avatar-menu-1"></script>
   <script src="/portal/static/model_settings/draft.js"></script>
+  <script src="/portal/static/model_settings/settings_file.js"></script>
   <script src="/portal/static/model_settings/view.js"></script>
   <script src="/portal/static/model_settings/page.js"></script>
   <link rel="stylesheet" href="/portal/static/portal.css?v=avatar-menu-1" />
@@ -2013,6 +2014,7 @@
         source: page.classSessionSource({ request: api, ...target, placeOf: modelSettingsPlace }),
         onLeave: () => leaveModelSettings(target.classId),
         skipsWarning: () => portalLeaving,
+        downloadFile: downloadTextFile,
       });
     }
 
@@ -4989,9 +4991,8 @@ snippets:
       if (picked) picked.focus();
     }
 
-    // Upload: the Portal merges the file into the open draft. Every Model ID lands on
-    // the text shelf, legal file tiers are taken with each model's tier, and the file's
-    // selector shelf is ignored. Nothing is stored until 儲存.
+    // Upload: the Portal merges the file into the open draft (ADR 0121). This draft has no
+    // `shelves`, so it reads the flags of the answer. Nothing is stored until 儲存.
     async function uploadedSessionChatModelsDraft(raw, draft) {
       let parsed;
       try {
