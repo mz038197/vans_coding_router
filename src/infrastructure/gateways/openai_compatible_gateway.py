@@ -375,6 +375,8 @@ class OpenAICompatibleGateway:
             return {"ok": False, "error": str(exc), "pool": pool}
 
     async def models(self, *, output_modalities: str | None = None) -> dict[str, Any]:
+        if self.provider.name == "ollama_cloud":
+            return await self._ollama_cloud_models()
         path = "/models"
         if self.provider.name == "openrouter" and output_modalities in {
             "text",
@@ -387,6 +389,26 @@ class OpenAICompatibleGateway:
             path = f"/models?output_modalities={output_modalities}"
         response = await self._request("GET", path, use_pool=False)
         return self._json_or_error(response)
+
+    async def _ollama_cloud_models(self) -> dict[str, Any]:
+        """Ollama's own list in the shape of `/models`. Only this list has `capabilities` (ADR 0123)."""
+        self._require_base_url()
+        listed = self._json_or_error(
+            await self._request(
+                "GET", "/api/tags", use_pool=False, base_url=derive_ollama_native_base(self.provider.base_url)
+            )
+        )
+        models = listed.get("models")
+        if not isinstance(models, list):
+            raise UpstreamServiceError(status_code=502, backend=self.provider.name, body=listed)
+        return {
+            "object": "list",
+            "data": [
+                {"id": item["name"], "object": "model", "capabilities": item.get("capabilities")}
+                for item in models
+                if isinstance(item, dict) and isinstance(item.get("name"), str) and item["name"]
+            ],
+        }
 
     async def chat_completions_nonstream(self, req: ChatCompletionRequest) -> dict[str, Any]:
         payload = await self._prepare_chat_payload(req, stream=False)
@@ -515,11 +537,13 @@ class OpenAICompatibleGateway:
         path: str,
         *,
         use_pool: bool = True,
+        base_url: str | None = None,
         **kwargs: Any,
     ) -> httpx.Response:
         await self.startup()
         assert self._client is not None
         self._require_base_url()
+        url = f"{base_url or self.provider.base_url}{path}"
         pool = self._ensure_pool() if use_pool else None
         if pool is None:
             index: int | None = None
@@ -527,7 +551,7 @@ class OpenAICompatibleGateway:
                 headers = self._headers()
                 return await self._client.request(
                     method,
-                    f"{self.provider.base_url}{path}",
+                    url,
                     headers=headers,
                     **kwargs,
                 )
@@ -551,7 +575,7 @@ class OpenAICompatibleGateway:
                 headers = self._headers(api_key=pool.key_at(index))
                 response = await self._client.request(
                     method,
-                    f"{self.provider.base_url}{path}",
+                    url,
                     headers=headers,
                     **kwargs,
                 )

@@ -15,6 +15,7 @@ from src.domain.errors import (
 )
 from src.domain.ports.router_repository import RouterRepositoryPort
 from src.domain.log_resource_type import endpoints_of_resource_type
+from src.application.audio_capability_list import AudioCapabilityList
 from src.application.upstream_model_catalog import (
     CATALOG_FETCH_TIMEOUT_SEC,
     CATALOG_RETRY_DELAYS_SEC,
@@ -72,6 +73,7 @@ class PortalUseCase:
         llm_gateway: Any | None = None,
         catalog_fetch_timeout_sec: float = CATALOG_FETCH_TIMEOUT_SEC,
         catalog_retry_delays_sec: tuple[float, ...] = CATALOG_RETRY_DELAYS_SEC,
+        audio_capabilities: AudioCapabilityList | None = None,
     ):
         self.repo = repo
         self.standings = Standings(repo)
@@ -84,6 +86,7 @@ class PortalUseCase:
             llm_gateway,
             fetch_timeout_sec=catalog_fetch_timeout_sec,
             retry_delays_sec=catalog_retry_delays_sec,
+            audio_capabilities=audio_capabilities,
         )
 
     async def fill_upstream_model_catalog(self) -> None:
@@ -223,6 +226,10 @@ class PortalUseCase:
             )
         requested = output_modalities or "text"
         return self._upstream_catalog.read(requested)
+
+    async def full_upstream_model_catalog(self, user_id: int) -> dict[str, Any]:
+        self._assert_teacher(user_id)
+        return self._upstream_catalog.read_all()
 
     async def release_key_quarantine(
         self,

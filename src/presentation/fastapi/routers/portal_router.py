@@ -606,6 +606,20 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
             logger.exception("Upstream Model Catalog request failed")
             raise HTTPException(status_code=500, detail="伺服器錯誤，請稍後再試") from None
 
+    @router.get("/teacher/upstream-model-catalog/full")
+    async def full_upstream_model_catalog(
+        session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie),
+    ):
+        try:
+            return await portal_use_case.full_upstream_model_catalog(current_user_id(session_user_id))
+        except HTTPException:
+            raise
+        except PermissionError:
+            raise HTTPException(status_code=403, detail="權限不足") from None
+        except Exception:
+            logger.exception("Upstream Model Catalog request failed")
+            raise HTTPException(status_code=500, detail="伺服器錯誤，請稍後再試") from None
+
     @router.post("/teacher/upstream-pools/{provider}/keys/{key_index}/quarantine-release")
     async def release_key_quarantine(
         provider: str,
