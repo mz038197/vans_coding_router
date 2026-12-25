@@ -99,6 +99,8 @@ realtime:
   # Captions of the person's words: US dollars for one minute.
   caption_prices:
     "openai@gpt-transcribe": 0.0045
-  # Realtime Translations: US dollars for one minute of sound, with silence.
+  # Realtime Translations: US dollars for one minute of sound, with silence. The text of the original words
+  # costs extra while a program turns it on: gpt-realtime-whisper.
   translation_prices:
     "openai@gpt-realtime-translate": 0.034
+    "openai@gpt-realtime-whisper": 0.017

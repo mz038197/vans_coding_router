@@ -55,7 +55,11 @@ def test_shipped_configs_have_the_official_prices(name):
             ),
         }
         assert current.realtime.caption_prices == {"openai@gpt-transcribe": 0.0045}
-        assert current.realtime.translation_prices == {"openai@gpt-realtime-translate": 0.034}
+        # The model pages of OpenAI on 2026-12-25.
+        assert current.realtime.translation_prices == {
+            "openai@gpt-realtime-translate": 0.034,
+            "openai@gpt-realtime-whisper": 0.017,
+        }
 
 
 @pytest.mark.parametrize(

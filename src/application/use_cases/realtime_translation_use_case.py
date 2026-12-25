@@ -21,7 +21,9 @@ from src.application.running_relayed_sessions import (
 from src.application.use_cases.api_use_case import ApiUseCase
 from src.domain.entities.auth import AuthContext
 from src.domain.errors import RealtimeTranslationNotSupportedError, RealtimeTranslationUserRequiredError
+from src.domain.realtime_translation import ORIGINAL_WORDS_MODEL_ID
 from src.domain.realtime_translation_end import END_REASONS
+from src.domain.realtime_translation_usage import TranslationPrices
 from src.domain.realtime_translation_words import RealtimeTranslationWords
 from src.domain.relayed_session_end import end_reason
 from src.infrastructure.gateways.realtime_proxy import (
@@ -46,7 +48,7 @@ class RealtimeTranslationUseCase:
     ) -> None:
         self._api = api
         self._connect = connect
-        # US dollars for one minute of sound.
+        # US dollars for one minute of sound, by Model ID. The original words have a model of their own.
         self._prices = prices or {}
         self._clock = clock
         self._sleep = sleep
@@ -74,7 +76,10 @@ class RealtimeTranslationUseCase:
                 self._api.api_key_repo,
                 auth,
                 producing_model,
-                self._prices.get(producing_model),
+                TranslationPrices(
+                    translation=self._prices.get(producing_model),
+                    original_words=self._prices.get(ORIGINAL_WORDS_MODEL_ID),
+                ),
                 clock=self._clock,
                 sleep=self._sleep,
             )

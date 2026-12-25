@@ -50,7 +50,7 @@ PRICES = {
 }
 # US dollars for one minute.
 CAPTION_PRICES = {"openai@gpt-transcribe": 0.0045}
-TRANSLATION_PRICES = {TRANSLATE: 0.034}
+TRANSLATION_PRICES = {TRANSLATE: 0.034, "openai@gpt-realtime-whisper": 0.017}
 
 
 # OpenAI sends this first in each session that it takes. `VoiceWorld.open` hides it from the test.
@@ -287,7 +287,13 @@ class VoiceWorld:
         self.student = self.repo.upsert_google_user("student@school.edu", "Student")
         self.key = self.repo.redeem_invite(self.session["invite_code"], self.student["id"])["api_key"]
 
-    def client_for(self, api: ApiUseCase, *, caption_prices: Mapping[str, float] = CAPTION_PRICES) -> TestClient:
+    def client_for(
+        self,
+        api: ApiUseCase,
+        *,
+        caption_prices: Mapping[str, float] = CAPTION_PRICES,
+        translation_prices: Mapping[str, float] = TRANSLATION_PRICES,
+    ) -> TestClient:
         auth = AuthUseCase(api_key_repo=api.api_key_repo)
         app = FastAPI()
         register_error_handlers(app)
@@ -299,7 +305,7 @@ class VoiceWorld:
                 realtime_connect=self.openai.connect,
                 realtime_prices=PRICES,
                 realtime_caption_prices=caption_prices,
-                realtime_translation_prices=TRANSLATION_PRICES,
+                realtime_translation_prices=translation_prices,
                 realtime_clock=self.clock,
                 realtime_sleep=self.clock.sleep,
             )
