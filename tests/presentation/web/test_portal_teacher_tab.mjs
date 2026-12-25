@@ -341,10 +341,36 @@ test("the sitting's capability chips name Live, Realtime, Realtime Translation a
   assert.match(cell, /chip\('即時口譯', translationOn/);
   assert.match(cell, /sessionHasShelf\(session, 'realtimeTranslationShelf'\)/);
   assert.doesNotMatch(cell, /即時語音轉文字/);
-  assert.match(extractNamedFunction(portalHtml, "sessionTextModels"), /'liveShelf'/);
-  assert.match(extractNamedFunction(portalHtml, "sessionTextModels"), /'realtimeShelf'/);
-  assert.match(extractNamedFunction(portalHtml, "sessionTextModels"), /'realtimeTranscriptionShelf'/);
-  assert.match(extractNamedFunction(portalHtml, "sessionTextModels"), /'realtimeTranslationShelf'/);
+});
+
+const SHELVES = [
+  "textShelf", "decisionShelf", "imageShelf", "embeddingsShelf", "speechShelf", "speechTranscriptionShelf",
+  "liveShelf", "realtimeShelf", "realtimeTranscriptionShelf", "realtimeTranslationShelf",
+];
+
+// What a sitting's card shows for its document: the Model IDs of each shelf that has one.
+function cardShelves(document) {
+  const context = {};
+  vm.createContext(context);
+  const names = ["sessionModels", "sessionShelfModels", "sessionHasShelf"];
+  vm.runInContext(names.map((name) => extractNamedFunction(portalHtml, name)).join("\n"), context);
+  const session = { session_chat_language_models: document };
+  const found = {};
+  for (const shelf of SHELVES) {
+    const ids = Array.from(context.sessionShelfModels(session, shelf), (model) => model.id);
+    assert.equal(context.sessionHasShelf(session, shelf), ids.length > 0);
+    if (ids.length) found[shelf] = ids;
+  }
+  return found;
+}
+
+test("the card of a sitting reads the shelf flags of an old document, in document order", () => {
+  const flagged = SHELVES.slice(1).map((shelf) => ({ id: `openai@${shelf}`, [shelf]: true }));
+  assert.deepEqual(cardShelves([{ models: [{ id: "a@one" }, ...flagged] }, null, { models: [{ id: "a@two", imageShelf: false }, null] }]), {
+    textShelf: ["a@one", "a@two"],
+    ...Object.fromEntries(SHELVES.slice(1).map((shelf) => [shelf, [`openai@${shelf}`]])),
+  });
+  assert.deepEqual(cardShelves(null), {});
 });
 
 test("課堂設定 has a 網路搜尋與讀取 switch that patches web_search_enabled", () => {

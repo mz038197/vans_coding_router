@@ -1,10 +1,8 @@
-from src.domain.decision_model import is_decision_shelf_model
 from src.domain.model_shelf import (
     LIVE_SHELF_KEY,
     REALTIME_SHELF_KEY,
     REALTIME_TRANSCRIPTION_SHELF_KEY,
     REALTIME_TRANSLATION_SHELF_KEY,
-    is_image_shelf_model,
     shelf_model_ids,
     student_side_document,
 )
@@ -14,12 +12,17 @@ import pytest
 
 
 def test_shelf_check_qualifies_a_non_openrouter_model():
-    decision = {"id": "ollama_cloud@kimi-k3:cloud", "decisionShelf": True}
-    image = {"id": "openai@gpt-4o", "imageShelf": True}
-    assert is_decision_shelf_model(decision) is True
-    assert is_image_shelf_model(image) is True
-    assert is_decision_shelf_model({"id": "openrouter@minimax/minimax-m3"}) is False
-    assert is_image_shelf_model({"id": "openrouter@minimax/minimax-m3"}) is False
+    document = [
+        {
+            "models": [
+                {"id": "ollama_cloud@kimi-k3:cloud", "decisionShelf": True},
+                {"id": "openai@gpt-4o", "imageShelf": True},
+                {"id": "openrouter@minimax/minimax-m3"},
+            ]
+        }
+    ]
+    assert shelf_model_ids(document, "decisionShelf") == ["ollama_cloud@kimi-k3:cloud"]
+    assert shelf_model_ids(document, "imageShelf") == ["openai@gpt-4o"]
 
 
 LIVE_ID = "openai@gpt-live-1.2"
@@ -126,3 +129,21 @@ def test_a_model_cannot_be_on_the_translation_shelf_and_another_shelf(other):
         normalize_session_chat_language_models(
             [{"models": [{"id": TRANSLATE_ID, "realtimeTranslationShelf": True, other: True}]}]
         )
+
+
+def test_a_student_chat_document_keeps_the_damaged_parts_of_an_old_document():
+    document = [
+        None,
+        {"models": 7, "autoTiers": []},
+        {
+            "name": "VCRouter",
+            "selectorShelf": ["openrouter@x"],
+            "models": [None, {"name": "no id"}, {"id": "a", "autoTier": "t"}, {"id": "b", "imageShelf": True}, {"id": "a"}],
+        },
+    ]
+    assert student_side_document(document) == [
+        None,
+        {"models": 7},
+        {"name": "VCRouter", "models": [None, {"name": "no id"}, {"id": "a"}, {"id": "a"}]},
+    ]
+    assert student_side_document(None) is None

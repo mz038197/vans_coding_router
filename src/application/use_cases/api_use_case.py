@@ -54,7 +54,7 @@ from src.domain.model_shelf import (
     REALTIME_TRANSLATION_SHELF_KEY,
     SPEECH_SHELF_KEY,
     SPEECH_TRANSCRIPTION_SHELF_KEY,
-    student_side_document,
+    TEXT_SHELF_KEY,
     shelf_model_ids,
 )
 from src.domain.classroom_model_choice import AUTOMATIC_MODELS, choice_accepts_model, student_list_ids
@@ -62,7 +62,7 @@ from src.domain.vcr_auto import SELECTOR_USAGE_ENDPOINT, VCR_AUTO_MODEL_ID
 from src.domain.voice_conversation import is_openai_model
 from src.domain.entities.auth import AuthContext
 from src.domain.entities.chat import ChatCompletionRequest, ChatMessage
-from src.domain.session_model_allowlist import allowlist_from_document, is_model_allowed
+from src.domain.session_model_allowlist import is_model_allowed
 from src.domain.errors import (
     DecisionDisabledError,
     EmbeddingsDisabledError,
@@ -839,8 +839,7 @@ class ApiUseCase:
 
     def _shelf_model_ids(self, auth_context: AuthContext | None, shelf_key: str) -> list[str]:
         if self._is_personal_api_key(auth_context):
-            ids = shelf_model_ids(self._holder_template(auth_context), shelf_key)
-            return [model_id for model_id in ids if isinstance(model_id, str) and model_id]
+            return shelf_model_ids(self._holder_template(auth_context), shelf_key)
         if auth_context is None or auth_context.session_id is None:
             return []
         getter = getattr(self.api_key_repo, "get_shelf_model_ids", None)
@@ -851,8 +850,7 @@ class ApiUseCase:
 
     def _text_model_ids(self, auth_context: AuthContext | None) -> list[str]:
         if self._is_personal_api_key(auth_context):
-            ids = allowlist_from_document(student_side_document(self._holder_template(auth_context))) or []
-            return [model_id for model_id in ids if isinstance(model_id, str) and model_id]
+            return shelf_model_ids(self._holder_template(auth_context), TEXT_SHELF_KEY)
         if auth_context is None or auth_context.session_id is None:
             return []
         getter = getattr(self.api_key_repo, "get_session_model_allowlist", None)

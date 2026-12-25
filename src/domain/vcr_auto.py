@@ -4,9 +4,10 @@ from typing import Any
 
 from src.domain.classroom_model_choice import PICKED_MODELS
 from src.domain.model_shelf import (
-    is_non_text_shelf_model,
+    document_providers,
     student_side_document,
     student_side_model,
+    text_shelf_models,
 )
 
 VCR_AUTO_MODEL_ID = "vcr-auto"
@@ -48,18 +49,7 @@ def classroom_student_chat_document(
 
 
 def _shipped_text_model(shipped: list[Any]) -> tuple[dict[str, Any], dict[str, Any]]:
-    for provider in shipped:
-        if not isinstance(provider, dict):
-            continue
-        models = provider.get("models")
-        if not isinstance(models, list):
-            continue
-        for model in models:
-            if (
-                isinstance(model, dict)
-                and isinstance(model.get("id"), str)
-                and model["id"]
-                and not is_non_text_shelf_model(model)
-            ):
-                return provider, model
+    for provider in document_providers(shipped):
+        for model in text_shelf_models([provider]):
+            return provider, model
     raise ValueError("shipped text model is missing")

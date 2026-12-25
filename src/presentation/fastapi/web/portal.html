@@ -934,9 +934,12 @@
       return '未設定';
     }
 
-    function sessionTextModels(session) {
+    // The models on one shelf of the sitting, in order. `shelf` is textShelf or the flag of another shelf.
+    function sessionShelfModels(session, shelf) {
       const shelfFlags = ['decisionShelf', 'imageShelf', 'embeddingsShelf', 'speechShelf', 'speechTranscriptionShelf', 'liveShelf', 'realtimeShelf', 'realtimeTranscriptionShelf', 'realtimeTranslationShelf'];
-      return sessionModels(session).filter((model) => !shelfFlags.some((flag) => model[flag] === true));
+      return sessionModels(session).filter((model) => (
+        shelf === 'textShelf' ? !shelfFlags.some((flag) => model[flag] === true) : model[shelf] === true
+      ));
     }
 
     // An upstream's logo, named for screen readers (and on hover unless `hover` is false, so a
@@ -992,7 +995,7 @@
 
     function sessionModelAllowlistCell(classId, session) {
       const edit = `<button type="button" class="btn-link session-model-settings-btn" onclick="beginEditSessionChatLanguageModels(${classId}, ${session.id})">模型設定</button>`;
-      const chat = sessionTextModels(session);
+      const chat = sessionShelfModels(session, 'textShelf');
       const list = chat.length ? sessionModelListHtml(chat) : '<span class="hint">尚未勾選對話模型</span>';
       return `<div class="session-models">
         <div class="session-models-head">
@@ -3813,8 +3816,8 @@ snippets:
       }
     }
 
-    function sessionHasShelf(session, flag) {
-      return sessionModels(session).some((model) => model[flag] === true);
+    function sessionHasShelf(session, shelf) {
+      return sessionShelfModels(session, shelf).length > 0;
     }
 
     function sessionPromptLoggingEnabled(session) {

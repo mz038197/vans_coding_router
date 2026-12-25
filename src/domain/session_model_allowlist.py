@@ -4,11 +4,12 @@ import copy
 import json
 from typing import Any
 
-from src.domain.auto_tier import AUTO_TIER_KEY
 from src.domain.model_shelf import (
     ROUTER_ONLY_DOCUMENT_KEYS,
+    TEXT_SHELF_KEY,
     enforce_single_shelf,
-    is_non_text_shelf_model,
+    shelf_model_ids,
+    with_text_shelf_limited_to,
 )
 
 MODEL_ALLOWLIST_UNCHANGED = object()
@@ -82,9 +83,10 @@ def dump_session_chat_language_models_json(document: list[Any] | None) -> str | 
 
 
 def allowlist_from_document(document: list[Any] | None) -> list[str] | None:
+    """The Session Model Allowlist: the text shelf of the document. None when there is no document."""
     if document is None:
         return None
-    return template_model_ids(document)
+    return shelf_model_ids(document, TEXT_SHELF_KEY)
 
 
 def validate_allowlist(allowlist: list[str], template: list[Any]) -> list[str]:
@@ -105,23 +107,9 @@ def filter_chat_language_models(
     template: list[Any],
     allowlist: list[str] | None,
 ) -> list[Any]:
-    result = copy.deepcopy(template)
     if allowlist is None:
-        return result
-    allowed = set(allowlist)
-    for provider in result:
-        if not isinstance(provider, dict):
-            continue
-        models = provider.get("models")
-        if not isinstance(models, list):
-            continue
-        provider["models"] = [
-            model
-            for model in models
-            if isinstance(model, dict)
-            and (model.get("id") in allowed or is_non_text_shelf_model(model))
-        ]
-    return result
+        return copy.deepcopy(template)
+    return with_text_shelf_limited_to(template, set(allowlist))
 
 
 def is_model_allowed(model_id: str, allowlist: list[str] | None) -> bool:
@@ -178,8 +166,6 @@ def normalize_session_chat_language_models(document: Any) -> list[dict[str, Any]
             restenciled["url"] = VCROUTER_STENCIL["url"]
             restenciled["requestHeaders"] = copy.deepcopy(VCROUTER_STENCIL["requestHeaders"])
             enforce_single_shelf(restenciled)
-            if is_non_text_shelf_model(restenciled):
-                restenciled.pop(AUTO_TIER_KEY, None)
             collected.append(restenciled)
     return [
         {
