@@ -670,11 +670,11 @@ class PortalUseCase:
         return self.repo.save_router_model_template(user_id, normalized)
 
     def draft_after_upload(
-        self, user_id: int, current: Any, uploaded: Any
+        self, user_id: int, current: Any, uploaded: Any, choice: str | None
     ) -> list[dict[str, Any]]:
         """The editor draft after an upload; nothing is stored until the teacher saves it."""
         self._assert_teacher(user_id)
-        return uploaded_model_document(current, uploaded)
+        return uploaded_model_document(current, uploaded, choice)
 
     def _checked_document(self, document: Any, *, previous: Any, choice: Any) -> list[dict[str, Any]]:
         """The save-time form of a sitting document or template; ValueError refuses the save."""

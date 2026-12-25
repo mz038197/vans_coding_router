@@ -5,7 +5,7 @@ from tests.presentation.fastapi.test_portal_router import _client
 
 @pytest.mark.parametrize(
     ("name", "media_type"),
-    [("catalog.js", "text/javascript"), ("tiers.js", "text/javascript"), ("draft.js", "text/javascript"), ("view.js", "text/javascript"), ("tiers_view.js", "text/javascript"), ("page.js", "text/javascript"), ("page.css", "text/css")],
+    [("catalog.js", "text/javascript"), ("tiers.js", "text/javascript"), ("draft.js", "text/javascript"), ("settings_file.js", "text/javascript"), ("view.js", "text/javascript"), ("tiers_view.js", "text/javascript"), ("page.js", "text/javascript"), ("page.css", "text/css")],
 )
 def test_portal_serves_the_model_settings_files(tmp_path, name, media_type):
     client, _, _ = _client(tmp_path)

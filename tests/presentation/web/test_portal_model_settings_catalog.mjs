@@ -96,7 +96,7 @@ test("the filters show which one is on, and the search text cannot add HTML", ()
 test("a model in the list shows the types of this feature, and none when its provider gives none", () => {
   const row = (id) => textOf(picker().split("<li ").find((part) => part.includes(`data-id="${id}"`)));
   assert.match(row("anthropic@claude"), /Anthropic · 看圖片、思考/);
-  assert.match(`${row("openai@gpt-5")}`, /OpenAI 加入/);
+  assert.match(`${row("openai@gpt-5")}`, /OpenAI openai@gpt-5 加入/);
 });
 
 test("with fewer than three models that can do the feature there is no search and no filter", () => {

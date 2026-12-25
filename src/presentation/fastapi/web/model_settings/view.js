@@ -89,9 +89,12 @@
       <p class="ms-hidden" role="status" data-slot="announce"></p>`;
   }
 
-  // The place of 更多.
+  // settings_file.js runs these actions.
   function menuHtml() {
-    return '';
+    const item = (act, label) => `<button type="button" data-act="${act}">${label}</button>`;
+    return `<div class="ms-menu"><button type="button" class="ms-btn" data-act="menu" data-key="menu" aria-expanded="false" aria-controls="msMenu">更多</button>
+      <div class="ms-menu-list" id="msMenu" data-menu hidden>${item('upload', '上傳清單…')}${item('download-template', '下載範本')}${item('download-current', '下載目前清單')}${item('ids', '顯示模型 ID')}</div>
+      <input type="file" data-settings-file accept=".json,application/json" aria-label="上傳清單" hidden></div>`;
   }
 
   function choiceHtml(draft) {
@@ -198,7 +201,7 @@
   function whoHtml(id, name, after = '', types = []) {
     const provider = providerOf(id);
     const logo = PROVIDERS[provider]?.logo ?? 'unknown';
-    return `<i class="upstream-logo upstream-logo-${logo}" aria-hidden="true"></i><span class="ms-who" title="${escapeHtml(id)}"><span class="ms-name">${name}</span>${after}<small>${escapeHtml(providerLabel(provider))}${types.length ? ` · ${types.map((type) => TYPE_LABELS[type]).join('、')}` : ''}</small></span>`;
+    return `<i class="upstream-logo upstream-logo-${logo}" aria-hidden="true"></i><span class="ms-who" title="${escapeHtml(id)}"><span class="ms-name">${name}</span>${after}<small>${escapeHtml(providerLabel(provider))}${types.length ? ` · ${types.map((type) => TYPE_LABELS[type]).join('、')}` : ''}</small><code class="ms-id">${escapeHtml(id)}</code></span>`;
   }
 
   function modelSettingsHtml(model) {
@@ -277,7 +280,11 @@
     if (kind === 'blocked') {
       return shell('還不能儲存', tiersView().reasonsHtml(problems), '<button type="button" class="ms-btn" data-act="close-dialog">關閉</button>');
     }
-    return shell('沒有儲存', `<p>${escapeHtml(text)}</p><p>你的修改還在，改好後可以再儲存。</p>`,
+    const [title, after] = {
+      'file-refused': ['沒有載入檔案', '設定沒有改變。'],
+      'template-unread': ['沒有下載範本', '晚一點再試一次。'],
+    }[kind] ?? ['沒有儲存', '你的修改還在，改好後可以再儲存。'];
+    return shell(title, `<p>${escapeHtml(text)}</p><p>${after}</p>`,
       '<button type="button" class="ms-btn is-primary" data-act="close-dialog">知道了</button>');
   }
 

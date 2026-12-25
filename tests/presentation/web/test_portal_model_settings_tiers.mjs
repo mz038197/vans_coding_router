@@ -6,10 +6,10 @@ import vm from "node:vm";
 const web = "../../../src/presentation/fastapi/web/model_settings/";
 const window = {};
 const context = vm.createContext({ window, URLSearchParams });
-for (const file of ["catalog.js", "tiers.js", "draft.js", "view.js", "tiers_view.js", "page.js"]) {
+for (const file of ["catalog.js", "tiers.js", "draft.js", "settings_file.js", "view.js", "tiers_view.js", "page.js"]) {
   vm.runInContext(readFileSync(new URL(web + file, import.meta.url), "utf8"), context);
 }
-const { draft: rules, tiers, view, tiersView, page } = window.VansModelSettings;
+const { draft: rules, tiers, view, tiersView, page, settingsFile } = window.VansModelSettings;
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const textOf = (html) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 
@@ -275,4 +275,35 @@ test("the page opens without the usual difficulties too", async () => {
   const editor = editorWith({ document: DOCUMENT, mode: "automatic", defaults: async () => { throw new Error("x"); } });
   await editor.open();
   assert.deepEqual(names(editor.state.draft), ["輕量", "困難"]);
+});
+
+test("after an upload, the tabs and the problems are those of the file", async () => {
+  const uploaded = [{
+    autoTiers: [{ id: "x", name: "檔案的難度", description: "" }, TWO[1]],
+    selectorShelf: [CLEF, "openai@a"],
+    shelves: { textShelf: ["openai@a", "openai@new"] },
+    models: [{ id: "openai@a", name: "A", autoTier: "x" }, { id: "openai@new", name: "New" }],
+  }];
+  const answers = {
+    "/teacher/classes/1/sessions/2": { session_chat_language_models: DOCUMENT, classroom_model_choice: "automatic" },
+    "/teacher/session-chat-language-models/upload": uploaded,
+    "/teacher/upstream-model-catalog/full": CATALOG,
+    "/teacher/auto-tier-defaults": { items: DEFAULTS },
+  };
+  const source = page.classSessionSource({ request: async (url) => plain(answers[url]), classId: 1, sessionId: 2 });
+  const editor = page.createEditor(source);
+  await editor.open();
+  await editor.readCatalog();
+  assert.deepEqual(plain(editor.problems()), []);
+
+  await settingsFile.load(editor, source, { text: async () => JSON.stringify(uploaded) });
+
+  const { draft, base } = editor.state;
+  assert.deepEqual(plain(editor.problems()).filter((problem) => problem.blocks).map((problem) => problem.text), [
+    "New 還沒選難度", "「檔案的難度」還沒有說明", "a 不能判斷難度，要移除",
+  ]);
+  const shown = (tab) => feature(draft, { tab, base, problems: editor.problems() });
+  assert.deepEqual(tabs(shown("models")), [["models", true], ["tiers", true], ["judge", true]]);
+  assert.match(shown("tiers"), /value="檔案的難度"/);
+  assert.deepEqual([...shown("judge").matchAll(/data-model="([^"]+)"/g)].map((m) => m[1]), [CLEF, "openai@a"]);
 });
