@@ -318,6 +318,7 @@ for (const [name, answer, reason] of [
     await settle();
     assert.match(page.message(), /要放棄修改嗎/);
     page.escape();
+    await settle();
     assert.match(page.message(), reason);
     page.escape();
     assert.equal(page.message(), "", "one time");
@@ -354,6 +355,36 @@ test("a message that waits behind the question goes away when the teacher signs 
   state.signedIn = false;
   await assert.rejects(page.api("/auth/me"));
   assert.match(page.message(), /登入已經過期/, "the next end has its own message");
+});
+
+test("the page asks the server again before it says that the sign-in ended", async () => {
+  const { state, server } = classServer();
+  const page = await openPage(server);
+  edit(page);
+  page.click("cancel");
+  state.signedIn = false;
+  await assert.rejects(page.api("/auth/me"));
+  // The teacher signs in in another tab, and no call of this page ran since then.
+  state.signedIn = true;
+  page.escape();
+  await settle();
+  assert.equal(page.message(), "");
+});
+
+test("the end of the sign-in does not take the place of the reason of a refused save", async () => {
+  const { state, server } = classServer();
+  const page = await openPage((url, method) => (method === "PATCH" ? { status: 400, body: { detail: "不能這樣存" } } : server(url, method)));
+  edit(page);
+  page.click("save");
+  page.click("cancel");
+  await settle();
+  state.signedIn = false;
+  await assert.rejects(page.api("/auth/me"));
+  page.escape();
+  assert.match(page.message(), /不能這樣存/);
+  page.escape();
+  await settle();
+  assert.match(page.message(), /登入已經過期/);
 });
 
 test("a new sign-in does not take away the reason of a refused save that waits behind the question", async () => {

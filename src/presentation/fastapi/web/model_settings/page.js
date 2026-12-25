@@ -19,6 +19,7 @@
   const commonRequests = ({ request, fileName }) => ({
     readCatalog: () => request('/teacher/upstream-model-catalog/full'),
     readTierDefaults: async () => (await request('/teacher/auto-tier-defaults')).items ?? [],
+    checkSignIn: () => request('/auth/me'),
     ...settingsFile.fileRequests({ request, fileName }),
   });
 
@@ -238,10 +239,17 @@
     // the place of a question that the teacher did not answer yet.
     let shownMessage = null;
     let nextMessage = null;
+    // The sign-in ended while a message was open. The teacher can sign in again before the message
+    // closes, so the page then asks the server and does not keep a message.
+    let mustCheckSignIn = false;
 
     function showMessage(message) {
       if (dialog('message').open) {
-        if (message.kind !== shownMessage.kind) nextMessage = message;
+        if (message.kind === shownMessage.kind) return;
+        if (message.kind === 'signed-out') {
+          mustCheckSignIn = true;
+          ui.toldSignedOut = false;
+        } else nextMessage = message;
         return;
       }
       shownMessage = message;
@@ -270,7 +278,6 @@
     // A call worked, so the next end of the sign-in is a new one.
     function noteSignedIn() {
       ui.toldSignedOut = false;
-      if (nextMessage?.kind === 'signed-out') nextMessage = null;
     }
 
     /* ---------- What the teacher does ---------- */
@@ -362,6 +369,7 @@
       discard() {
         answerDiscard(true);
         nextMessage = null;
+        mustCheckSignIn = false;
         dialog('message').close();
       },
       leave,
@@ -513,6 +521,11 @@
       const message = nextMessage;
       nextMessage = null;
       if (message) showMessage(message);
+      else if (mustCheckSignIn) {
+        mustCheckSignIn = false;
+        // At a 401 the Portal calls `tellSignedOut`.
+        source.checkSignIn().catch(() => {});
+      }
     }, { capture: true, signal: listeners.signal });
 
     let dragged = null;
