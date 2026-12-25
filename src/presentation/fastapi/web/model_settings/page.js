@@ -234,7 +234,17 @@
       setTimeout(() => { if (slot(name)) slot(name).textContent = text; }, 50);
     }
 
+    // The message on the screen, and one that came while it was open. A new message never takes
+    // the place of a question that the teacher did not answer yet.
+    let shownMessage = null;
+    let nextMessage = null;
+
     function showMessage(message) {
+      if (dialog('message').open) {
+        if (message.kind !== shownMessage.kind) nextMessage = message;
+        return;
+      }
+      shownMessage = message;
       if (message.kind === 'signed-out') ui.toldSignedOut = true;
       dialog('message').innerHTML = view.dialogHtml(message);
       dialog('message').showModal();
@@ -253,7 +263,7 @@
 
     // For a call that is not a save. The Portal repeats some calls, so this says each end one time.
     function tellSignedOut() {
-      if (state.saving || ui.toldSignedOut || dialog('message').open) return;
+      if (state.saving || ui.toldSignedOut) return;
       showMessage({ kind: 'signed-out' });
     }
 
@@ -350,6 +360,7 @@
       },
       discard() {
         answerDiscard(true);
+        nextMessage = null;
         dialog('message').close();
       },
       leave,
@@ -496,7 +507,11 @@
     // The close event of a dialog does not bubble, so this listens on the way down.
     host.addEventListener('close', (event) => {
       if (event.target === dialog('picker')) byKey('open-picker')?.focus();
-      if (event.target === dialog('message')) answerDiscard(false);
+      if (event.target !== dialog('message')) return;
+      answerDiscard(false);
+      const message = nextMessage;
+      nextMessage = null;
+      if (message) showMessage(message);
     }, { capture: true, signal: listeners.signal });
 
     let dragged = null;

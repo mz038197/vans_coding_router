@@ -303,3 +303,39 @@ for (const [name, find] of [
     assert.deepEqual(page.probeKeys(), []);
   });
 }
+
+for (const [name, answer, reason] of [
+  ["the end of the sign-in", (state) => { state.signedIn = false; }, /登入已經過期/],
+  ["another account", (state) => { state.userId = 8; }, /另一個帳號/],
+]) {
+  test(`a save that fails for ${name} does not take away the question, and says the reason after it`, async () => {
+    const { state, server } = classServer();
+    const page = await openPage(server);
+    edit(page);
+    answer(state);
+    page.click("save");
+    page.click("cancel");
+    await settle();
+    assert.match(page.message(), /要放棄修改嗎/);
+    page.escape();
+    assert.match(page.message(), reason);
+    page.escape();
+    assert.equal(page.message(), "", "one time");
+    assert.equal(page.status(), "尚未儲存");
+  });
+}
+
+test("a save that fails says nothing more when the teacher gives up the edits", async () => {
+  const { state, server } = classServer();
+  const page = await openPage(server);
+  edit(page);
+  state.signedIn = false;
+  page.click("save");
+  page.click("cancel");
+  await settle();
+  page.click("discard");
+  await settle();
+  page.escape();
+  assert.equal(page.seen.left, 1);
+  assert.equal(page.message(), "");
+});
