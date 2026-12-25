@@ -270,6 +270,7 @@
     // A call worked, so the next end of the sign-in is a new one.
     function noteSignedIn() {
       ui.toldSignedOut = false;
+      if (nextMessage?.kind === 'signed-out') nextMessage = null;
     }
 
     /* ---------- What the teacher does ---------- */

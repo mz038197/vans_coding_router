@@ -339,3 +339,31 @@ test("a save that fails says nothing more when the teacher gives up the edits", 
   assert.equal(page.seen.left, 1);
   assert.equal(page.message(), "");
 });
+
+test("a message that waits behind the question goes away when the teacher signs in again", async () => {
+  const { state, server } = classServer();
+  const page = await openPage(server);
+  edit(page);
+  page.click("cancel");
+  state.signedIn = false;
+  await assert.rejects(page.api("/auth/me"));
+  state.signedIn = true;
+  await page.api("/auth/me");
+  page.escape();
+  assert.equal(page.message(), "");
+  state.signedIn = false;
+  await assert.rejects(page.api("/auth/me"));
+  assert.match(page.message(), /登入已經過期/, "the next end has its own message");
+});
+
+test("a new sign-in does not take away the reason of a refused save that waits behind the question", async () => {
+  const { server } = classServer();
+  const page = await openPage((url, method) => (method === "PATCH" ? { status: 400, body: { detail: "不能這樣存" } } : server(url, method)));
+  edit(page);
+  page.click("save");
+  page.click("cancel");
+  await settle();
+  await page.api("/auth/me");
+  page.escape();
+  assert.match(page.message(), /不能這樣存/);
+});
