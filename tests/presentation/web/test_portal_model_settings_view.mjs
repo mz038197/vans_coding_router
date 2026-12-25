@@ -53,6 +53,14 @@ test("each feature has its own explanation, and says when sound or pictures go t
   const sends = Object.keys(LABELS).filter((shelf, i) => texts[i].includes("會送到 OpenAI"));
   assert.deepEqual(sends, ["realtimeTranscriptionShelf", "realtimeShelf", "liveShelf", "realtimeTranslationShelf"]);
   assert.match(texts[Object.keys(LABELS).indexOf("liveShelf")], /聲音和影像會送到 OpenAI/);
+  // OpenRouter has models for this feature too.
+  assert.match(texts[Object.keys(LABELS).indexOf("speechTranscriptionShelf")], /聲音會送到模型的廠商，例如 OpenAI。/);
+});
+
+test("the open list to add has its own place for what a screen reader says", () => {
+  const drawer = view.frameHtml({ title: "", place: "" }).match(/<dialog[^>]*data-dialog="picker"[^>]*>(.*?)<\/dialog>/s)[1];
+  // A new drawing of the list must not replace that place.
+  assert.match(drawer, /<div data-slot="picker"><\/div>\s*<p class="ms-hidden" role="status" data-slot="announce-picker"><\/p>/);
 });
 
 test("a feature with no model says that it is off", () => {

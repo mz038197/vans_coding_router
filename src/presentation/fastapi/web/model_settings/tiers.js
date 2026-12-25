@@ -46,10 +46,17 @@
   const useDefaultTiers = (draft, defaults) => withTiers(draft, defaults.map(({ id, name, description }) => ({ id, name, description })));
 
   // A class that never had difficulties starts with the usual ones under 自動選.
-  // An empty list is the choice of the teacher, and stays.
+  // An empty list is what the teacher made on this page, and stays.
   function withDefaultTiers(draft, defaults) {
     if (!isAutomatic(draft) || !defaults.length || (draft.provider.autoTiers ?? null) !== null) return draft;
     return useDefaultTiers(draft, defaults);
+  }
+
+  // For a document from the server or from a file: an empty list there is the same as none.
+  function openedWithDefaultTiers(draft, defaults) {
+    const tiers = draft.provider.autoTiers;
+    const isEmpty = Array.isArray(tiers) && !tiers.length;
+    return withDefaultTiers(isEmpty ? withTiers(draft, undefined) : draft, defaults);
   }
 
   function addTier(draft) {
@@ -212,6 +219,7 @@
       modelsOfTier,
       useDefaultTiers,
       withDefaultTiers,
+      openedWithDefaultTiers,
       addTier,
       removeTier,
       moveTier,

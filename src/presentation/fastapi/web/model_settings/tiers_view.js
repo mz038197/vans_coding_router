@@ -61,7 +61,7 @@
     if (tierRules.hasBrokenTiers(draft)) return reset('重新設定難度');
     const tiers = tierRules.tiersOf(draft);
     const isFull = tiers.length >= tierRules.COUNT_MAX;
-    return `<p class="ms-hint ms-tab-hint">由上到下越來越難。判斷的模型會讀這些說明。</p>
+    return `<p class="ms-hint ms-tab-hint">由上到下越來越難。判斷的模型會讀這些說明。修改說明可能影響自動選的結果。</p>
       ${tiers.length ? `<ol class="ms-rows">${tiers.map((tier, index) => tierHtml(ctx, tier, index, tiers.length)).join('')}</ol>`
         : `<div class="ms-empty"><strong>還沒有難度</strong>${ctx.tierDefaults?.length ? reset('用預設的難度') : '新增兩個以上，再幫每個模型選難度。'}</div>`}
       <div class="ms-tier-add"><button type="button" class="ms-btn is-small" data-act="add-tier" data-key="add-tier"${isFull ? ' disabled' : ''}>＋ 新增難度</button><span>${tierRules.COUNT_MIN} 到 ${tierRules.COUNT_MAX} 個。還有模型的難度不能刪除。</span></div>`;

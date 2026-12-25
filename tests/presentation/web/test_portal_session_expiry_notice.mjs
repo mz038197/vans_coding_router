@@ -168,6 +168,7 @@ function portalPage({ respond, now = at("2026-12-14T10:00:00Z"), activeTab = "in
     avatarMenu: avatar,
     portalSignedIn: false,
     portalLeaving: false,
+    modelSettingsPage: null,
     portalSessionExpiresAt: null,
     upstreamPoolsTimer: 11,
     courseCardTimer: 12,

@@ -53,18 +53,20 @@
 
   const reasonOf = (err) => (err?.name === 'TypeError' ? '連不到伺服器，請再試一次。' : err?.message || '伺服器沒有說明原因。');
 
+  const isSignInEnd = (err) => err?.status === 401;
+
   // The state of the page, with no DOM. `base` is the draft that the server has.
   function createEditor(source) {
-    const state = { place: '', draft: null, base: null, openError: '', saving: false, refusal: '', catalog: null, catalogError: '', tierDefaults: [] };
-    const ready = (draft) => tierRules.withDefaultTiers(draft, state.tierDefaults);
+    const state = { place: '', draft: null, base: null, openError: '', saving: false, refusal: '', isSignedOut: false, catalog: null, catalogError: '', tierDefaults: [] };
+    const opened = (draft) => tierRules.openedWithDefaultTiers(draft, state.tierDefaults);
 
     async function open() {
       try {
         // Without the usual difficulties the page still works.
-        const [opened, tierDefaults] = await Promise.all([source.open(), source.readTierDefaults().catch(() => [])]);
+        const [answer, tierDefaults] = await Promise.all([source.open(), source.readTierDefaults().catch(() => [])]);
         state.tierDefaults = tierDefaults;
-        const draft = ready(opened.draft);
-        Object.assign(state, { place: opened.place, draft, base: draft });
+        const draft = opened(answer.draft);
+        Object.assign(state, { place: answer.place, draft, base: draft });
       } catch (err) {
         state.openError = reasonOf(err);
       }
@@ -80,7 +82,12 @@
     }
 
     function change(rule) {
-      state.draft = ready(rule(state.draft));
+      state.draft = tierRules.withDefaultTiers(rule(state.draft), state.tierDefaults);
+    }
+
+    // The draft of a file takes the place of this one.
+    function replace(draft) {
+      state.draft = opened(draft);
     }
 
     const problems = () => rules.problems(state.draft, state.catalog, state.base);
@@ -88,10 +95,11 @@
     const isDirty = () => Boolean(state.draft) && rules.isChanged(state.draft, state.base);
 
     // True when the server has the draft. When it refuses, `refusal` has the reason and the draft stays.
+    // `isSignedOut` is true when the reason is the end of the sign-in.
     async function save() {
       if (state.saving) return false;
       const sent = state.draft;
-      Object.assign(state, { saving: true, refusal: '' });
+      Object.assign(state, { saving: true, refusal: '', isSignedOut: false });
       try {
         const saved = await source.save(sent);
         state.base = saved.draft;
@@ -99,14 +107,14 @@
         if (state.draft === sent) state.draft = saved.draft;
         return true;
       } catch (err) {
-        state.refusal = reasonOf(err);
+        Object.assign(state, { refusal: reasonOf(err), isSignedOut: isSignInEnd(err) });
         return false;
       } finally {
         state.saving = false;
       }
     }
 
-    return { state, open, readCatalog, change, problems, isDirty, save };
+    return { state, open, readCatalog, change, replace, problems, isDirty, save };
   }
 
   // The value of a model setting for the draft. Undefined: the value is not good.
@@ -119,12 +127,13 @@
 
   // Draws the page in `host`. `onLeave` runs when the teacher goes back.
   // `skipsWarning` is true when the Portal itself leaves the page. `downloadFile` gets a name and a text.
-  async function mount({ host, source, onLeave, downloadFile, skipsWarning = () => false }) {
+  // Gives what the Portal needs before it leaves: `isDirty`, `canDiscard` and `tellSignedOut`.
+  function mount({ host, source, onLeave, downloadFile, skipsWarning = () => false }) {
     const editor = createEditor(source);
     const { state } = editor;
     // What is only on the screen.
     // `loadedDraft` is the draft as a file gave it. A later change makes another draft.
-    const ui = { shelf: rules.TEXT_SHELF, tab: 'models', reasons: [], openModel: null, savedNow: false, loadedDraft: null, filters: catalogRules.NO_FILTERS, showsUnclassified: false };
+    const ui = { shelf: rules.TEXT_SHELF, tab: 'models', reasons: [], openModel: null, savedNow: false, loadedDraft: null, filters: catalogRules.NO_FILTERS, showsUnclassified: null, toldSignedOut: false };
     const listeners = new AbortController();
 
     const slot = (name) => host.querySelector(`[data-slot="${name}"]`);
@@ -180,7 +189,7 @@
       slot('feature').innerHTML = view.featureHtml(viewContext());
     }
     function drawPicker() {
-      if (dialog('picker').open) dialog('picker').innerHTML = view.pickerHtml(viewContext());
+      if (dialog('picker').open) slot('picker').innerHTML = view.pickerHtml(viewContext());
     }
     // While the teacher types in a difficulty: all that depends on it, and not the fields.
     function drawTierNotes() {
@@ -192,14 +201,34 @@
     const drawAll = (...keys) => drawAnd([drawStatus, drawChoice, drawNav, drawFeature, drawPicker], ...keys);
 
     // A screen reader reads the same text again only when the slot was empty before.
+    // While a dialog is open, it reads only what is in the dialog.
     function announce(text) {
-      slot('announce').textContent = '';
-      setTimeout(() => { if (slot('announce')) slot('announce').textContent = text; }, 50);
+      const name = dialog('picker').open ? 'announce-picker' : 'announce';
+      slot(name).textContent = '';
+      setTimeout(() => { if (slot(name)) slot(name).textContent = text; }, 50);
     }
 
     function showMessage(message) {
       dialog('message').innerHTML = view.dialogHtml(message);
       dialog('message').showModal();
+    }
+    const showFailure = (kind, err) => showMessage(isSignInEnd(err) ? { kind: 'signed-out' } : { kind, text: reasonOf(err) });
+
+    // The answer to the question about unsaved edits goes to `answerDiscard`.
+    let answerDiscard = () => {};
+
+    // True when nothing is lost, or when the teacher gives up the edits.
+    async function canDiscard() {
+      if (!editor.isDirty()) return true;
+      showMessage({ kind: 'discard' });
+      return new Promise((resolve) => { answerDiscard = resolve; });
+    }
+
+    // For a call that is not a save. The Portal repeats some calls, so this says it one time.
+    function tellSignedOut() {
+      if (state.saving || ui.toldSignedOut || dialog('message').open) return;
+      ui.toldSignedOut = true;
+      showMessage({ kind: 'signed-out' });
     }
 
     /* ---------- What the teacher does ---------- */
@@ -263,7 +292,7 @@
         drawAll();
         announce(statusText());
       },
-      onFailed: (kind, err) => showMessage({ kind, text: reasonOf(err) }),
+      onFailed: showFailure,
     });
 
     // The keys are the `data-act` values of view.js.
@@ -282,14 +311,18 @@
         if (listeners.signal.aborted) return;
         ui.savedNow = saved;
         drawAll();
-        if (saved) announce('已儲存');
-        else showMessage({ kind: 'refused', text: state.refusal });
+        if (saved) {
+          ui.toldSignedOut = false;
+          announce('已儲存');
+        } else showMessage(state.isSignedOut ? { kind: 'signed-out' } : { kind: 'refused', text: state.refusal });
       },
-      cancel() {
-        if (editor.isDirty()) showMessage({ kind: 'discard' });
-        else leave();
+      async cancel() {
+        if (await canDiscard()) leave();
       },
-      discard: leave,
+      discard() {
+        answerDiscard(true);
+        dialog('message').close();
+      },
       leave,
       'close-dialog': () => dialog('message').close(),
       feature({ shelf }) {
@@ -331,7 +364,7 @@
         announce(`已加入 ${nameOf(id)}`);
       },
       'open-picker'() {
-        Object.assign(ui, { filters: catalogRules.NO_FILTERS, showsUnclassified: false });
+        Object.assign(ui, { filters: catalogRules.NO_FILTERS, showsUnclassified: null });
         dialog('picker').showModal();
         drawPicker();
         byKey('close-picker').focus();
@@ -345,7 +378,7 @@
       'filter-type': ({ value, key }) => changeFilters(catalogRules.toggleType(ui.filters, value), key),
       'filter-provider': ({ value, key }) => changeFilters(catalogRules.toggleProvider(ui.filters, value), key),
       'toggle-unclassified'() {
-        ui.showsUnclassified = !ui.showsUnclassified;
+        ui.showsUnclassified = !catalogRules.showsUnclassified(ui.filters, ui.showsUnclassified);
         drawAnd([drawPicker]);
       },
       add({ id }) {
@@ -357,7 +390,7 @@
       },
       remove({ id }) {
         if (onJudges()) {
-          changeDraft((draft) => tierRules.removeJudge(draft, id), `add-judge:${id}`, 'tab:judge');
+          changeDraft((draft) => tierRules.removeJudge(draft, id), `add-judge:${id}`, 'tab:judge', 'open-picker');
           announce(`已移除 ${nameOf(id)}`);
           return;
         }
@@ -409,6 +442,8 @@
       }
       if ('search' in event.target.dataset) {
         ui.filters = { ...ui.filters, query: event.target.value };
+        // A group that the teacher closed opens again for a new search.
+        if (ui.showsUnclassified === false) ui.showsUnclassified = null;
         slot('candidates').innerHTML = view.pickerListHtml(viewContext());
         return;
       }
@@ -432,6 +467,7 @@
     // The close event of a dialog does not bubble, so this listens on the way down.
     host.addEventListener('close', (event) => {
       if (event.target === dialog('picker')) byKey('open-picker')?.focus();
+      if (event.target === dialog('message')) answerDiscard(false);
     }, { capture: true, signal: listeners.signal });
 
     let dragged = null;
@@ -473,16 +509,21 @@
 
     /* ---------- Start ---------- */
 
-    host.classList.toggle('is-template', Boolean(source.isTemplate));
-    host.innerHTML = view.openingHtml(source, '');
-    await editor.open();
-    if (!state.draft) {
-      host.innerHTML = view.openingHtml(source, state.openError);
-      return;
+    async function start() {
+      host.classList.toggle('is-template', Boolean(source.isTemplate));
+      host.innerHTML = view.openingHtml(source, '');
+      await editor.open();
+      if (!state.draft) {
+        host.innerHTML = view.openingHtml(source, state.openError);
+        return;
+      }
+      host.innerHTML = view.frameHtml({ title: source.title, place: state.place, isTemplate: source.isTemplate });
+      drawAll();
+      readCatalog();
     }
-    host.innerHTML = view.frameHtml({ title: source.title, place: state.place, isTemplate: source.isTemplate });
-    drawAll();
-    readCatalog();
+
+    start();
+    return { isDirty: editor.isDirty, canDiscard, tellSignedOut };
   }
 
   root.VansModelSettings.page = { targetFromUrl, classSessionSource, templateSource, createEditor, fieldValue, mount };

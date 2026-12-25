@@ -30,6 +30,7 @@
   color: var(--text-primary);
   white-space: nowrap;
 }
+.model-settings a.ms-btn { display: inline-flex; align-items: center; border-radius: var(--radius); font-size: 14px; text-decoration: none; }
 .model-settings .ms-btn:hover { background: var(--bg-muted); }
 .model-settings .ms-btn.is-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 .model-settings .ms-btn.is-primary:hover { background: var(--accent-hover); }

@@ -99,9 +99,10 @@ test("a model in the list shows the types of this feature, and none when its pro
   assert.match(`${row("openai@gpt-5")}`, /OpenAI openai@gpt-5 加入/);
 });
 
-test("with fewer than three models that can do the feature there is no search and no filter", () => {
-  assert.doesNotMatch(picker({ shelf: "speechShelf" }), /type="search"|aria-pressed/);
-  const catalog = { ...CATALOG, models: [...CATALOG.models, item("openrouter@voice", ["speechShelf"])] };
+test("with fewer than three models to choose there is no search and no filter", () => {
+  const classified = CATALOG.models.filter((model) => model.features);
+  assert.doesNotMatch(picker({ shelf: "speechShelf", catalog: { ...CATALOG, models: classified } }), /type="search"|aria-pressed/);
+  const catalog = { ...CATALOG, models: [...classified, item("openrouter@voice", ["speechShelf"])] };
   const html = picker({ shelf: "speechShelf", catalog });
   assert.match(html, /type="search"/);
   assert.deepEqual(chips(html), ["可以調速度", "OpenAI", "OpenRouter"]);
@@ -128,6 +129,19 @@ test("the search and the filters also work on the models that are not classified
   assert.deepEqual(found({ query: "myst" }), ["openai@mystery"]);
   assert.deepEqual(found({ provider: "ollama_cloud" }), ["ollama_cloud@secret:cloud"]);
   assert.deepEqual(found({ types: ["tools"] }), ["openrouter@qwen/coder", "openrouter@google/gemini"]);
+});
+
+test("the models that are not classified count for the search, and a match opens their group", () => {
+  const catalog = { ...CATALOG, models: Array.from({ length: 40 }, (_, i) => item(`openai@new-${i}`, null)) };
+  const html = picker({ shelf: "liveShelf", catalog });
+  assert.match(html, /type="search"/);
+  assert.deepEqual(listed(html), []);
+  const over = { shelf: "liveShelf", catalog, filters: filters({ query: "new-39" }) };
+  assert.deepEqual(listed(picker(over)), ["openai@new-39"]);
+  assert.match(picker(over), /data-act="toggle-unclassified"[^>]*aria-expanded="true"/);
+  // The teacher can still close the group.
+  assert.deepEqual(listed(picker({ ...over, showsUnclassified: false })), []);
+  assert.deepEqual(listed(picker({ ...over, filters: filters({ query: "  " }) })), []);
 });
 
 test("a chosen model that is not classified has a mark and no dot", () => {

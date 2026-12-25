@@ -217,6 +217,7 @@ test("the tab 難度: fields, limits, models and buttons", () => {
   const full = feature([1, 2, 3, 4].reduce(tiers.addTier, open()), { tab: "tiers" });
   assert.match(full, /data-act="add-tier"[^>]* disabled/);
   assert.match(feature(open({ autoTiers: [] }), { tab: "tiers" }), /用預設的難度/);
+  assert.match(textOf(html), /修改說明可能影響自動選的結果/);
 });
 
 test("the tab 誰來判斷: the time limit, the order and the models to add", () => {
@@ -275,6 +276,28 @@ test("a class under 自動選 with no difficulties opens with the usual ones, an
   await editor.open();
   assert.deepEqual(names(editor.state.draft), ["輕量", "一般", "困難"]);
   assert.equal(editor.isDirty(), false);
+});
+
+test("an empty list of difficulties gets the usual ones at the start, and not after the last deletion", async () => {
+  const empty = [{ autoTiers: [], models: [{ id: "openai@a" }] }];
+  const usual = ["輕量", "一般", "困難"];
+  const editor = editorWith({ document: empty, mode: "automatic" });
+  await editor.open();
+  assert.deepEqual(names(editor.state.draft), usual);
+  assert.equal(editor.isDirty(), false);
+  for (const id of ["light", "standard", "hard"]) editor.change((draft) => tiers.removeTier(draft, id));
+  assert.deepEqual(names(editor.state.draft), []);
+  editor.change((draft) => rules.setMode(rules.setMode(draft, "picked"), "automatic"));
+  assert.deepEqual(names(editor.state.draft), []);
+  await settingsFile.load(editor, { upload: async () => rules.fromDocument(empty, "automatic") }, { text: async () => "[]" });
+  assert.deepEqual(names(editor.state.draft), usual);
+
+  const picked = editorWith({ document: empty, mode: "picked" });
+  await picked.open();
+  assert.deepEqual(names(picked.state.draft), []);
+  assert.equal(picked.isDirty(), false);
+  picked.change((draft) => rules.setMode(draft, "automatic"));
+  assert.deepEqual(names(picked.state.draft), usual);
 });
 
 test("a class gets the usual difficulties when the teacher picks 自動選", async () => {

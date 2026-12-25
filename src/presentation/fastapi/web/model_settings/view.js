@@ -7,7 +7,7 @@
 // - problems: the list of `problems` in draft.js
 // - openModel: the Model ID with its settings open, or null
 // - filters: the filters of the list to add, see catalog.js
-// - showsUnclassified: is the group 還沒分類的新模型 open?
+// - showsUnclassified: is the group 還沒分類的新模型 open? Null: the teacher did not choose
 // - isTemplate: true for the Router Model Template, not set for a Class Session
 // tiers_view.js has the tabs of 文字對話 and their fields of `ctx`.
 //
@@ -18,13 +18,13 @@
   // tiers_view.js uses parts of this file, so it loads after it.
   const tiersView = () => root.VansModelSettings.tiersView;
 
-  // The order of the page. `sends` is what goes to OpenAI.
+  // The order of the page. `sends` is what goes to a provider.
   const FEATURES = [
     { shelf: 'textShelf', label: '文字對話', hint: '學生和 AI 用文字聊天、寫程式。', icon: '<path d="M4 5h16v11H9l-5 4z"/>' },
     { shelf: 'imageShelf', label: '生圖', hint: '學生請 AI 畫圖。', icon: '<rect x="4" y="4" width="16" height="16" rx="2"/><circle cx="9" cy="9" r="1.5"/><path d="M4 17l5-5 4 4 2-2 5 5"/>' },
     { shelf: 'embeddingsShelf', label: '嵌入', hint: '把文字轉成向量，用來搜尋或比對。', icon: '<circle cx="6" cy="6" r="2"/><circle cx="18" cy="8" r="2"/><circle cx="9" cy="18" r="2"/><path d="M8 6.5l8 1M7 8l1.5 8M16.5 9.5l-6 7"/>' },
     { shelf: 'speechShelf', label: '文字轉語音', hint: '把文字念出來。', icon: '<path d="M5 10v4h3l5 4V6L8 10zM16 9a4 4 0 010 6M18.5 6.5a8 8 0 010 11"/>' },
-    { shelf: 'speechTranscriptionShelf', label: '語音轉文字', hint: '把錄好的聲音轉成文字。', icon: '<rect x="9" y="4" width="6" height="10" rx="3"/><path d="M6 11a6 6 0 0012 0M12 17v3"/>' },
+    { shelf: 'speechTranscriptionShelf', label: '語音轉文字', hint: '把錄好的聲音轉成文字。', sends: '聲音會送到模型的廠商，例如 OpenAI。', icon: '<rect x="9" y="4" width="6" height="10" rx="3"/><path d="M6 11a6 6 0 0012 0M12 17v3"/>' },
     { shelf: 'realtimeTranscriptionShelf', label: '即時字幕', hint: '邊說邊出字。', sends: '聲音會送到 OpenAI。', icon: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 11h4M13 11h4M7 15h7"/>' },
     { shelf: 'realtimeShelf', label: '語音對話', hint: '用聲音和 AI 對話，沒有視訊。', sends: '聲音會送到 OpenAI。', icon: '<path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/>' },
     { shelf: 'liveShelf', label: '即時對話 Live', hint: '用聲音和視訊跟 AI 即時對話。', sends: '學生也能開視訊。聲音和影像會送到 OpenAI。', icon: '<rect x="3" y="6" width="12" height="12" rx="2"/><path d="M15 11l6-3v8l-6-3"/>' },
@@ -86,7 +86,8 @@
       ${isTemplate ? '<p class="ms-template-note" role="note">新課堂建立時會複製這份設定。你的個人 API Key 也用這份設定。改這裡不會影響已經建立的課堂。</p>' : ''}
       <div data-slot="choice"></div>
       <div class="ms-columns"><nav class="ms-nav" aria-label="功能" data-slot="nav"></nav><div class="ms-feature" data-slot="feature"></div></div>
-      <dialog class="ms-drawer" data-dialog="picker" aria-labelledby="msPickerTitle"></dialog>
+      <dialog class="ms-drawer" data-dialog="picker" aria-labelledby="msPickerTitle"><div data-slot="picker"></div>
+        <p class="ms-hidden" role="status" data-slot="announce-picker"></p></dialog>
       <dialog class="ms-dialog" data-dialog="message" role="alertdialog" aria-labelledby="msDialogTitle" aria-describedby="msDialogText"></dialog>
       <p class="ms-hidden" role="status" data-slot="announce"></p>`;
   }
@@ -252,13 +253,13 @@
     return names.length ? `<p class="ms-warning">現在讀不到 ${escapeHtml(names.join('、'))} 的模型清單，晚一點再試。</p>` : '';
   }
 
-  function pickerListHtml({ catalog, draft, shelf, filters = catalogRules.NO_FILTERS, showsUnclassified = false }) {
+  function pickerListHtml({ catalog, draft, shelf, filters = catalogRules.NO_FILTERS, showsUnclassified = null }) {
     const isMatch = (item) => catalogRules.matches(item, filters);
     const models = rules.modelsToAdd(catalog, draft, shelf).filter(isMatch);
     const unclassified = catalogRules.unclassifiedToAdd(catalog, draft, shelf).filter(isMatch);
     const rows = (items) => `<ul class="ms-rows">${items.map((item) => candidateHtml(item, draft, shelf)).join('')}</ul>`;
     const none = unclassified.length ? '這裡只有還沒分類的模型。' : catalogRules.isFiltered(filters) ? '沒有符合的模型。' : '目前沒有可以加入的模型。';
-    return `${models.length ? rows(models) : `<p class="ms-hint">${none}</p>`}${unclassified.length ? unclassifiedHtml(unclassified.length, rows(unclassified), shelf, showsUnclassified) : ''}`;
+    return `${models.length ? rows(models) : `<p class="ms-hint">${none}</p>`}${unclassified.length ? unclassifiedHtml(unclassified.length, rows(unclassified), shelf, catalogRules.showsUnclassified(filters, showsUnclassified)) : ''}`;
   }
 
   function unclassifiedHtml(count, rows, shelf, isOpen) {
@@ -285,6 +286,10 @@
     }
     if (kind === 'blocked') {
       return shell('還不能儲存', tiersView().reasonsHtml(problems), '<button type="button" class="ms-btn" data-act="close-dialog">關閉</button>');
+    }
+    if (kind === 'signed-out') {
+      return shell('登入已經過期', '<p>修改還在這一頁，還沒儲存。</p><p>請在另一個分頁用同一個帳號重新登入，再回到這裡按「儲存」。</p>',
+        '<a class="ms-btn" href="/signin" target="_blank" rel="noopener">開新分頁登入</a><button type="button" class="ms-btn is-primary" data-act="close-dialog">知道了</button>');
     }
     const [title, after] = {
       'file-refused': ['沒有載入檔案', '設定沒有改變。'],

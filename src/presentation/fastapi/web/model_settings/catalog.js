@@ -56,7 +56,12 @@
   }
 
   // Also counts the chosen models, so the controls do not go away while the teacher adds.
-  const showsFilters = (catalog, shelf) => catalog.models.filter((item) => canDo(item, shelf)).length >= FEWEST_TO_FILTER;
+  const showsFilters = (catalog, shelf) => catalog.models
+    .filter((item) => canDo(item, shelf) || isUnclassified(catalog, item, shelf)).length >= FEWEST_TO_FILTER;
+
+  // Is the group 還沒分類的新模型 open? `shown` is what the teacher chose, or null.
+  // Without a choice, a search opens it.
+  const showsUnclassified = (filters, shown) => shown ?? Boolean(filters.query.trim());
 
   const typesOf = (item, shelf) => (FEATURE_TYPES[shelf] ?? []).filter((type) => hasType(item, type));
 
@@ -92,6 +97,7 @@
       unreadProvidersOf,
       unclassifiedToAdd,
       showsFilters,
+      showsUnclassified,
       typesOf,
       filterChoices,
       matches,

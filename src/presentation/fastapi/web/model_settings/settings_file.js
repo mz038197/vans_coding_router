@@ -37,7 +37,7 @@
       sent = editor.state.draft;
       next = await source.upload(sent, uploaded);
     } while (editor.state.draft !== sent);
-    editor.change(() => next);
+    editor.replace(next);
   }
 
   // Gives the actions of the menu for page.js.

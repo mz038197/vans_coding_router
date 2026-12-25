@@ -1139,6 +1139,8 @@
     // Set at the first good /auth/me: only a page that signed in leaves at a 401.
     let portalSignedIn = false;
     let portalLeaving = false;
+    // What `mount` of the open model settings page gives, or null.
+    let modelSettingsPage = null;
     let portalSessionCheckTimer = null;
     // VC-268: leaveForSignIn() saves the tab id here. The URL carries no return address.
     const PORTAL_TAB_KEY = 'vcr_portal_tab';
@@ -1225,7 +1227,10 @@
 
     function notePortalApiStatus(url, status) {
       if (url === '/auth/me' && status >= 200 && status < 300) portalSignedIn = true;
-      if (status === 401 && portalSignedIn) leaveForSignIn();
+      if (status !== 401 || !portalSignedIn) return;
+      // Unsaved edits stay on the page. The teacher can sign in again in another tab.
+      if (modelSettingsPage?.isDirty()) modelSettingsPage.tellSignedOut();
+      else leaveForSignIn();
     }
 
     async function api(url, options = {}) {
@@ -1247,7 +1252,7 @@
             // keep plain-text message (e.g. Internal Server Error)
           }
         }
-        throw new Error(message);
+        throw Object.assign(new Error(message), {status: r.status});
       }
       if (!text) return null;
       return JSON.parse(text);
@@ -1349,7 +1354,9 @@
     }
 
     async function logout() {
+      if (modelSettingsPage && !(await modelSettingsPage.canDiscard())) return;
       await api('/auth/logout', {method:'POST'});
+      portalLeaving = true;
       // ADR 0111 (VC-325): the Google accounts stay signed in. /portal shows its signed-out screen.
       location.reload();
     }
@@ -1932,7 +1939,7 @@
       if (!target || document.getElementById('teacher').classList.contains('hidden')) return;
       host.hidden = false;
       document.body.classList.add('has-model-settings');
-      page.mount({
+      modelSettingsPage = page.mount({
         host,
         source: target.template
           ? page.templateSource({ request: api })
@@ -1952,6 +1959,7 @@
 
     // Back to the place that opened the page. The list there can be old now.
     function leaveModelSettings({ template, tab, classId, sessionId }) {
+      modelSettingsPage = null;
       history.replaceState(null, '', location.pathname);
       document.getElementById('modelSettingsPage').hidden = true;
       document.body.classList.remove('has-model-settings');
