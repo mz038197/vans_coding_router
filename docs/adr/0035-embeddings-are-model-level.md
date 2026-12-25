@@ -1,5 +1,7 @@
 # Embeddings are model-level
 
+Amended by ADR 0121: `vcr-auto` uses only the first model of the embeddings shelf, and a Model ID can be on more than one shelf. Amended by ADR 0123: OpenAI can also fill the embeddings shelf.
+
 Embeddings follows Image Generation and Decision. It is on when that sitting’s Session Chat Language Models include at least one Model ID checked from OpenRouter’s embeddings list, and off when none are. The checked ids are the permission. There is no embeddings checkbox. Video, rerank, and audio output stay off the shelves. This reverses the catalog language that grouped embeddings with those non-shelves.
 
 An Embeddings Request brings its input, a Model ID, and the rest of that embeddings body, and the router forwards that body. The reply is the upstream embeddings body, including its vectors and the model string the upstream attached. That string is not rewritten to `vcr-auto` and is not a Model ID. The call is not a stream and not a Decision Request. It draws the same upstream keys as chat for that provider, so Key Quarantine on one blocks the other. A provider refusal after the call was sent upstream is an Embeddings Refusal. A refusal before any upstream call, such as an empty embeddings shelf or a Model ID that is not on it, is not one.

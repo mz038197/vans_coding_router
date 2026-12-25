@@ -1,5 +1,7 @@
 # One Classroom Model Choice for every student call
 
+Amended by ADR 0121: under Picked Models, a model of another shelf is on the chat list when it is on the text shelf too, and each list has the order of its shelf.
+
 A Class Session has one Classroom Model Choice for chat, Responses, Image Generation, Speech, Speech Transcription, and Decision together. Picked Models accepts only a Model ID checked onto that call's shelf. Automatic Models accepts only `vcr-auto`. The student chat list stays the text shelf, and decision, speech, and speech-transcription ids stay off it. Speech, Speech Transcription, and Decision each have their own student list using that same chat-list rule: the shelf's Model IDs under Picked Models, and only `vcr-auto` under Automatic Models or when no choice is stored. Those three reads still succeed when the shelf is empty; the call stays off when none are checked. A sitting with no choice stored keeps mixed acceptance. A new Class Session starts as Automatic Models. Once set, the teacher switches only between the two choices.
 
 ## Considered Options

@@ -1,6 +1,6 @@
 # Teachers edit models in a six-step wizard
 
-Status: accepted. Amends ADR-0037.
+Status: superseded by ADR-0122. Amends ADR-0037.
 
 The teacher editor for Session Chat Language Models and the Router Model Template is one modal that walks six steps: 模型選擇 (the Classroom Model Choice), 學生可用的模型 (the text shelf), 分配難度 (Auto Tiers and each text-shelf Model ID's tier), 自動選模：誰來判斷難度 (the selector shelf), 其他功能 (the image, embeddings, speech, and speech-transcription shelves, and the decision shelf), and 檢查與儲存 (a plain-language review). A step list marks each step ✓, ⚠, or —; the teacher may open any step at any time, and 儲存 is on every step. The modal body is the one scroll area. The editor always opens on step 1.
 
