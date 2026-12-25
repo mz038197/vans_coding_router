@@ -15,12 +15,30 @@
   }
 
   // A source says where the draft comes from and where it goes. `request` is `api` of the Portal:
-  // it gives the JSON, or throws an Error with the reason of the server.
+  // it gives the JSON, or throws an Error with the reason and the `status` of the server.
   const commonRequests = ({ request, fileName }) => ({
     readCatalog: () => request('/teacher/upstream-model-catalog/full'),
     readTierDefaults: async () => (await request('/teacher/auto-tier-defaults')).items ?? [],
     ...settingsFile.fileRequests({ request, fileName }),
   });
+
+  // `open` and `save` of a source. The sign-in can change in another tab, so `save` first checks
+  // that the account is the one that opened the draft.
+  function forOneAccount(request, { open, save }) {
+    const readUserId = async () => (await request('/auth/me')).id;
+    let openedBy;
+    return {
+      async open() {
+        const [opened, userId] = await Promise.all([open(), readUserId()]);
+        openedBy = userId;
+        return opened;
+      },
+      async save(draft) {
+        if (await readUserId() !== openedBy) throw Object.assign(new Error('現在登入的是另一個帳號。'), { isOtherAccount: true });
+        return save(draft);
+      },
+    };
+  }
 
   function classSessionSource({ request, classId, sessionId, placeOf = () => '' }) {
     const url = `/teacher/classes/${classId}/sessions/${sessionId}`;
@@ -31,8 +49,10 @@
     return {
       title: '課堂模型設定',
       backLabel: '回到課程',
-      open: async () => read(await request(url)),
-      save: async (draft) => read(await request(url, { method: 'PATCH', body: JSON.stringify(rules.saveBody(draft)) })),
+      ...forOneAccount(request, {
+        open: async () => read(await request(url)),
+        save: async (draft) => read(await request(url, { method: 'PATCH', body: JSON.stringify(rules.saveBody(draft)) })),
+      }),
       ...commonRequests({ request, fileName: `session-chat-language-models-${sessionId}.json` }),
     };
   }
@@ -45,19 +65,26 @@
       title: '模型範本',
       backLabel: '返回',
       isTemplate: true,
-      open: async () => read(await request(url)),
-      save: async (draft) => read(await request(url, { method: 'PUT', body: JSON.stringify({ router_model_template: rules.toDocument(draft) }) })),
+      ...forOneAccount(request, {
+        open: async () => read(await request(url)),
+        save: async (draft) => read(await request(url, { method: 'PUT', body: JSON.stringify({ router_model_template: rules.toDocument(draft) }) })),
+      }),
       ...commonRequests({ request, fileName: 'session-chat-language-models.json' }),
     };
   }
 
   const reasonOf = (err) => (err?.name === 'TypeError' ? '連不到伺服器，請再試一次。' : err?.message || '伺服器沒有說明原因。');
 
-  const isSignInEnd = (err) => err?.status === 401;
+  // The message for a call that failed. `kind` is for an error with no message of its own.
+  function failureOf(kind, err) {
+    if (err?.status === 401) return { kind: 'signed-out' };
+    if (err?.isOtherAccount) return { kind: 'other-account' };
+    return { kind, text: reasonOf(err) };
+  }
 
   // The state of the page, with no DOM. `base` is the draft that the server has.
   function createEditor(source) {
-    const state = { place: '', draft: null, base: null, openError: '', saving: false, refusal: '', isSignedOut: false, catalog: null, catalogError: '', tierDefaults: [] };
+    const state = { place: '', draft: null, base: null, openError: '', saving: false, refusal: null, catalog: null, catalogError: '', tierDefaults: [] };
     const opened = (draft) => tierRules.openedWithDefaultTiers(draft, state.tierDefaults);
 
     async function open() {
@@ -94,12 +121,11 @@
 
     const isDirty = () => Boolean(state.draft) && rules.isChanged(state.draft, state.base);
 
-    // True when the server has the draft. When it refuses, `refusal` has the reason and the draft stays.
-    // `isSignedOut` is true when the reason is the end of the sign-in.
+    // True when the server has the draft. If not, `refusal` has the message and the draft stays.
     async function save() {
       if (state.saving) return false;
       const sent = state.draft;
-      Object.assign(state, { saving: true, refusal: '', isSignedOut: false });
+      Object.assign(state, { saving: true, refusal: null });
       try {
         const saved = await source.save(sent);
         state.base = saved.draft;
@@ -107,7 +133,7 @@
         if (state.draft === sent) state.draft = saved.draft;
         return true;
       } catch (err) {
-        Object.assign(state, { refusal: reasonOf(err), isSignedOut: isSignInEnd(err) });
+        state.refusal = failureOf('refused', err);
         return false;
       } finally {
         state.saving = false;
@@ -127,7 +153,7 @@
 
   // Draws the page in `host`. `onLeave` runs when the teacher goes back.
   // `skipsWarning` is true when the Portal itself leaves the page. `downloadFile` gets a name and a text.
-  // Gives what the Portal needs before it leaves: `isDirty`, `canDiscard` and `tellSignedOut`.
+  // Gives what the Portal needs before it leaves: `isDirty`, `canDiscard`, `tellSignedOut` and `noteSignedIn`.
   function mount({ host, source, onLeave, downloadFile, skipsWarning = () => false }) {
     const editor = createEditor(source);
     const { state } = editor;
@@ -209,10 +235,11 @@
     }
 
     function showMessage(message) {
+      if (message.kind === 'signed-out') ui.toldSignedOut = true;
       dialog('message').innerHTML = view.dialogHtml(message);
       dialog('message').showModal();
     }
-    const showFailure = (kind, err) => showMessage(isSignInEnd(err) ? { kind: 'signed-out' } : { kind, text: reasonOf(err) });
+    const showFailure = (kind, err) => showMessage(failureOf(kind, err));
 
     // The answer to the question about unsaved edits goes to `answerDiscard`.
     let answerDiscard = () => {};
@@ -224,11 +251,15 @@
       return new Promise((resolve) => { answerDiscard = resolve; });
     }
 
-    // For a call that is not a save. The Portal repeats some calls, so this says it one time.
+    // For a call that is not a save. The Portal repeats some calls, so this says each end one time.
     function tellSignedOut() {
       if (state.saving || ui.toldSignedOut || dialog('message').open) return;
-      ui.toldSignedOut = true;
       showMessage({ kind: 'signed-out' });
+    }
+
+    // A call worked, so the next end of the sign-in is a new one.
+    function noteSignedIn() {
+      ui.toldSignedOut = false;
     }
 
     /* ---------- What the teacher does ---------- */
@@ -311,10 +342,8 @@
         if (listeners.signal.aborted) return;
         ui.savedNow = saved;
         drawAll();
-        if (saved) {
-          ui.toldSignedOut = false;
-          announce('已儲存');
-        } else showMessage(state.isSignedOut ? { kind: 'signed-out' } : { kind: 'refused', text: state.refusal });
+        if (saved) announce('已儲存');
+        else showMessage(state.refusal);
       },
       async cancel() {
         if (await canDiscard()) leave();
@@ -523,7 +552,7 @@
     }
 
     start();
-    return { isDirty: editor.isDirty, canDiscard, tellSignedOut };
+    return { isDirty: editor.isDirty, canDiscard, tellSignedOut, noteSignedIn };
   }
 
   root.VansModelSettings.page = { targetFromUrl, classSessionSource, templateSource, createEditor, fieldValue, mount };

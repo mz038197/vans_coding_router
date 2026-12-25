@@ -32,6 +32,7 @@ function fakeServer({ onPatch } = {}) {
   async function request(url, options = {}) {
     calls.push({ url, method: options.method ?? "GET", body: options.body && JSON.parse(options.body) });
     if (url === "/teacher/upstream-model-catalog/full") return { models: [], provider_features: {}, unread_providers: [] };
+    if (url === "/auth/me") return { id: 1 };
     if (url === "/teacher/auto-tier-defaults") return { items: plain(DEFAULTS) };
     assert.equal(url, SESSION_URL);
     if (options.method === "PATCH") {
@@ -85,7 +86,7 @@ test("a refused save gives the reason and keeps the changes", async () => {
   const editor = await openEditor(server);
   editor.change((draft) => rules.removeModel(draft, "textShelf", "openai@b"));
   assert.equal(await editor.save(), false);
-  assert.equal(editor.state.refusal, "每個對話模型都要有難度");
+  assert.deepEqual(plain(editor.state.refusal), { kind: "refused", text: "每個對話模型都要有難度" });
   assert.equal(editor.isDirty(), true);
   assert.deepEqual(plain(rules.modelIds(editor.state.draft, "textShelf")), ["openai@a"]);
   assert.equal(editor.state.saving, false);
@@ -95,12 +96,13 @@ test("with no connection, the reason is in plain Chinese", async () => {
   const server = fakeServer({ onPatch: () => { throw new TypeError("Failed to fetch"); } });
   const editor = await openEditor(server);
   await editor.save();
-  assert.equal(editor.state.refusal, "連不到伺服器，請再試一次。");
+  assert.equal(editor.state.refusal.text, "連不到伺服器，請再試一次。");
 });
 
 test("a change during a save stays, and is not saved yet", async () => {
   let finish;
-  const server = fakeServer({ onPatch: () => new Promise((resolve) => { finish = resolve; }) });
+  const waiting = new Promise((resolve) => { finish = resolve; });
+  const server = fakeServer({ onPatch: () => waiting });
   const editor = await openEditor(server);
   editor.change((draft) => rules.setMode(draft, "picked"));
   const saving = editor.save();

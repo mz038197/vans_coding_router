@@ -326,6 +326,7 @@ test("after an upload, the tabs and the problems are those of the file", async (
     "/teacher/classes/1/sessions/2": { session_chat_language_models: DOCUMENT, classroom_model_choice: "automatic" },
     "/teacher/session-chat-language-models/upload": uploaded,
     "/teacher/upstream-model-catalog/full": CATALOG,
+    "/auth/me": { id: 1 },
     "/teacher/auto-tier-defaults": { items: DEFAULTS },
   };
   const source = page.classSessionSource({ request: async (url) => plain(answers[url]), classId: 1, sessionId: 2 });

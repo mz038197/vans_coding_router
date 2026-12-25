@@ -129,6 +129,7 @@ function fakeSessionStorage(initial = {}) {
 const LEAVE_FUNCTIONS = [
   "api",
   "notePortalApiStatus",
+  "forgetProbeApiKey",
   "leaveForSignIn",
   "stopUpstreamPoolsPoll",
   "stopCourseCardTimer",

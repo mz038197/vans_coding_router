@@ -43,6 +43,7 @@ function fakeServer() {
   async function request(url, options = {}) {
     const body = options.body && JSON.parse(options.body);
     calls.push({ url, method: options.method ?? "GET", body });
+    if (url === "/auth/me") return { id: 1 };
     if (url === "/teacher/auto-tier-defaults") return { items: plain(DEFAULTS) };
     if (url === "/teacher/upstream-model-catalog/full") return { models: [], provider_features: {}, unread_providers: [] };
     if (url === "/teacher/session-chat-language-models/upload") return body.uploaded;

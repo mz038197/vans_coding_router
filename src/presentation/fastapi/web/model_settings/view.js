@@ -287,8 +287,9 @@
     if (kind === 'blocked') {
       return shell('還不能儲存', tiersView().reasonsHtml(problems), '<button type="button" class="ms-btn" data-act="close-dialog">關閉</button>');
     }
-    if (kind === 'signed-out') {
-      return shell('登入已經過期', '<p>修改還在這一頁，還沒儲存。</p><p>請在另一個分頁用同一個帳號重新登入，再回到這裡按「儲存」。</p>',
+    if (kind === 'signed-out' || kind === 'other-account') {
+      const [title, account] = kind === 'signed-out' ? ['登入已經過期', '同一個帳號'] : ['現在登入的是另一個帳號', '原本的帳號'];
+      return shell(title, `<p>修改還在這一頁，還沒儲存。</p><p>請在另一個分頁用${account}重新登入，再回到這裡按「儲存」。</p>`,
         '<a class="ms-btn" href="/signin" target="_blank" rel="noopener">開新分頁登入</a><button type="button" class="ms-btn is-primary" data-act="close-dialog">知道了</button>');
     }
     const [title, after] = {

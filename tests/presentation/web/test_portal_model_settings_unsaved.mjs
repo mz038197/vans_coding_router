@@ -29,8 +29,9 @@ function fakeElement() {
 
 // The Portal functions and the page, with only the elements that they use.
 // `server(url, method)` gives { status, body }.
-async function openPage(server) {
+async function openPage(server, { template = false } = {}) {
   const seen = { left: 0, replaced: [], reloads: 0, calls: [] };
+  const probe = { stored: "vcr_sk_probe", input: { value: "vcr_sk_probe" } };
   const elements = new Map();
   const handlers = {};
   const host = {
@@ -47,11 +48,11 @@ async function openPage(server) {
   const window = { addEventListener: (type, handler) => { (handlers[type] ??= []).push(handler); } };
   const box = vm.createContext({
     window, host, URLSearchParams, AbortController, setTimeout, clearInterval() {}, CSS: { escape: (text) => text },
-    document: { addEventListener() {}, getElementById: () => null, activeElement: null },
-    sessionStorage: { setItem() {}, removeItem() {} },
+    document: { addEventListener() {}, getElementById: (id) => (id === "probeApiKey" ? probe.input : null), activeElement: null },
+    sessionStorage: { setItem() {}, removeItem: (key) => { if (key === "probe") probe.stored = null; } },
     location: { replace: (url) => seen.replaced.push(url), reload: () => { seen.reloads += 1; } },
     avatarMenu: { clear() {} }, stopUpstreamPoolsPoll() {}, stopCourseCardTimer() {}, currentTeacherTabId: () => "classTab",
-    PORTAL_TAB_KEY: "", PROBE_API_KEY_STORAGE_KEY: "",
+    PORTAL_TAB_KEY: "", PROBE_API_KEY_STORAGE_KEY: "probe", lastTeacherKey: "vcr_sk_probe",
     fetch: async (url, { method = "GET" } = {}) => {
       seen.calls.push(`${method} ${url}`);
       const { status = 200, body = {} } = server(url, method) ?? {};
@@ -63,9 +64,11 @@ async function openPage(server) {
     vm.runInContext(read(`model_settings/${file}`), box);
   }
   vm.runInContext(`let portalSignedIn = true, portalLeaving = false, portalSessionCheckTimer = null;
-    ${["api", "notePortalApiStatus", "leaveForSignIn", "logout"].map(functionOf).join("\n")}
+    ${["api", "notePortalApiStatus", "forgetProbeApiKey", "leaveForSignIn", "logout"].map(functionOf).join("\n")}
     const modelSettingsPage = window.VansModelSettings.page.mount({
-      host, source: window.VansModelSettings.page.classSessionSource({ request: api, classId: 1, sessionId: 2 }),
+      host, source: ${template
+        ? "window.VansModelSettings.page.templateSource({ request: api })"
+        : "window.VansModelSettings.page.classSessionSource({ request: api, classId: 1, sessionId: 2 })"},
       onLeave, downloadFile() {}, skipsWarning: () => portalLeaving,
     });
     this.api = api; this.logout = logout;`, box);
@@ -73,6 +76,7 @@ async function openPage(server) {
   const message = host.querySelector('[data-dialog="message"]');
   return {
     seen,
+    probeKeys: () => [probe.stored, probe.input.value, box.lastTeacherKey].filter(Boolean),
     api: box.api,
     logout: box.logout,
     click: (act, data = {}) => handlers.click.forEach((run) => run({ target: { closest: () => ({ dataset: { act, ...data } }) } })),
@@ -89,13 +93,15 @@ async function openPage(server) {
 }
 
 function classServer() {
-  const state = { signedIn: true, saved: [] };
+  const state = { signedIn: true, userId: 7, saved: [] };
   const server = (url, method) => {
     if (url === "/auth/logout") return state.logoutAnswer ?? { body: { success: true } };
     if (!state.signedIn) return { status: 401, body: { detail: "尚未登入" } };
+    if (url === "/auth/me") return { body: { id: state.userId } };
     if (url === "/teacher/upstream-model-catalog/full") return { body: { models: [], provider_features: {}, unread_providers: [] } };
     if (url === "/teacher/auto-tier-defaults") return { body: { items: [] } };
-    if (method === "PATCH") state.saved.push(url);
+    if (method === "PATCH" || method === "PUT") state.saved.push(url);
+    if (url === "/teacher/router-model-template") return { body: DOCUMENT };
     return { body: { session_chat_language_models: DOCUMENT, classroom_model_choice: "picked" } };
   };
   return { state, server };
@@ -215,3 +221,85 @@ test("with no unsaved edits, the Portal leaves for the Sign-in Page", async () =
   await settle();
   assert.deepEqual(page.seen.replaced, ["/signin?expired=1"]);
 });
+
+test("the message after 儲存 is the one message of this end of the sign-in", async () => {
+  const { state, server } = classServer();
+  const page = await openPage(server);
+  edit(page);
+  state.signedIn = false;
+  page.click("save");
+  await settle();
+  page.click("close-dialog");
+  await assert.rejects(page.api("/auth/me"));
+  assert.equal(page.message(), "");
+  page.click("save");
+  await settle();
+  assert.match(page.message(), /登入已經過期/, "儲存 always gives the reason");
+});
+
+test("a second end of the sign-in has its own message, also with no save between them", async () => {
+  const { state, server } = classServer();
+  const page = await openPage(server);
+  edit(page);
+  for (let end = 1; end <= 2; end += 1) {
+    state.signedIn = false;
+    await assert.rejects(page.api("/auth/me"));
+    assert.match(page.message(), /登入已經過期/, `end ${end}`);
+    page.click("close-dialog");
+    state.signedIn = true;
+    await page.api("/teacher/classes");
+  }
+  assert.equal(page.status(), "尚未儲存");
+});
+
+test("after the question about unsaved edits closes, the next call says that the sign-in ended", async () => {
+  const { state, server } = classServer();
+  const page = await openPage(server);
+  edit(page);
+  page.click("cancel");
+  state.signedIn = false;
+  await assert.rejects(page.api("/auth/me"));
+  page.click("close-dialog");
+  await assert.rejects(page.api("/auth/me"));
+  assert.match(page.message(), /登入已經過期/);
+});
+
+for (const template of [false, true]) {
+  test(`儲存 with another account stores nothing and keeps the edits (${template ? "template" : "class"})`, async () => {
+    const { state, server } = classServer();
+    const page = await openPage(server, { template });
+    edit(page);
+    state.signedIn = false;
+    page.click("save");
+    await settle();
+    page.click("close-dialog");
+    Object.assign(state, { signedIn: true, userId: 8 });
+    page.click("save");
+    await settle();
+    assert.deepEqual(state.saved, []);
+    assert.match(page.message(), /另一個帳號.*修改還在.*原本的帳號.*「儲存」/);
+    assert.equal(page.status(), "尚未儲存");
+    page.click("close-dialog");
+    state.userId = 7;
+    page.click("save");
+    await settle();
+    assert.equal(state.saved.length, 1);
+    assert.equal(page.status(), "已儲存");
+  });
+}
+
+for (const [name, find] of [
+  ["儲存", async (page) => { page.click("save"); await settle(); }],
+  ["a background call", (page) => assert.rejects(page.api("/auth/me"))],
+]) {
+  test(`the API Key of the Probe tab goes away when ${name} finds the end and the page stays`, async () => {
+    const { state, server } = classServer();
+    const page = await openPage(server);
+    edit(page);
+    assert.equal(page.probeKeys().length, 3);
+    state.signedIn = false;
+    await find(page);
+    assert.deepEqual(page.seen.replaced, []);
+    assert.deepEqual(page.probeKeys(), []);
+  });
+}

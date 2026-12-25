@@ -1203,6 +1203,19 @@
       } catch (_) { /* a 403 or a network error does not leave */ }
     }
 
+    // The next person must not find the API Key of this one (ADR 0111). A new personal key is also
+    // in `lastTeacherKey` and on its tab, and would come back to the Probe tab from there.
+    function forgetProbeApiKey() {
+      try { sessionStorage.removeItem(PROBE_API_KEY_STORAGE_KEY); } catch (_) {}
+      lastTeacherKey = '';
+      const input = document.getElementById('probeApiKey');
+      if (input) input.value = '';
+      const display = document.getElementById('teacherKeyDisplay');
+      if (display) display.textContent = '';
+      display?.classList.add('hidden');
+      document.getElementById('copyTeacherKeyBtn')?.classList.add('hidden');
+    }
+
     // ADR 0111 (VC-261): leave for the Sign-in Page. It runs one time only.
     function leaveForSignIn() {
       if (portalLeaving) return;
@@ -1220,17 +1233,23 @@
       // 3. Save the id of the current tab. restoreTabAfterSignIn() opens it after the sign-in.
       try { sessionStorage.setItem(PORTAL_TAB_KEY, currentTeacherTabId()); } catch (_) {}
       // 4. The next person may sign in in this browser tab: delete the Probe API Key.
-      try { sessionStorage.removeItem(PROBE_API_KEY_STORAGE_KEY); } catch (_) {}
+      forgetProbeApiKey();
       // 5. Go to the Sign-in Page in place of this page.
       location.replace('/signin?expired=1');
     }
 
     function notePortalApiStatus(url, status) {
-      if (url === '/auth/me' && status >= 200 && status < 300) portalSignedIn = true;
+      const isGood = status >= 200 && status < 300;
+      if (url === '/auth/me' && isGood) portalSignedIn = true;
+      if (isGood) modelSettingsPage?.noteSignedIn();
       if (status !== 401 || !portalSignedIn) return;
-      // Unsaved edits stay on the page. The teacher can sign in again in another tab.
-      if (modelSettingsPage?.isDirty()) modelSettingsPage.tellSignedOut();
-      else leaveForSignIn();
+      if (!modelSettingsPage?.isDirty()) {
+        leaveForSignIn();
+        return;
+      }
+      // Unsaved edits stay on the page (ADR 0122). The teacher can sign in again in another tab.
+      forgetProbeApiKey();
+      modelSettingsPage.tellSignedOut();
     }
 
     async function api(url, options = {}) {
