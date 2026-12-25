@@ -122,6 +122,11 @@ Supported endpoints:
 - `POST /v1/responses`
 - `POST /v1/images` (OpenRouter image generation; model ID e.g. `openrouter@black-forest-labs/flux.2-pro`)
 - `GET /v1/images/models`
+- `POST /v1/embeddings` (text to vectors; needs a Model ID on the shelf 嵌入, e.g. `openai@text-embedding-3-small`, or `vcr-auto`)
+  - `vcr-auto` uses only the first model of the shelf. Vectors of different models cannot be compared, so the router never changes to the second model.
+  - When the first model has no quota left, has no usable key or is too busy, you get an error. When all its places are in use, your request waits for a free place.
+  - When the teacher puts another model first, make the vectors that you stored again.
+- `GET /v1/embeddings/models` (the Model IDs of the shelf 嵌入)
 - `POST /v1/audio/speech` (TTS; classroom keys must name a speech-shelf Model ID, e.g. `openai@gpt-4o-mini-tts`)
 - `POST /v1/audio/transcriptions` (file STT; classroom keys must name a speech-transcription-shelf Model ID, e.g. `openai@gpt-transcribe`; `stream=true` works only with an OpenAI model: an OpenRouter model returns 400, and `vcr-auto` leaves OpenRouter models out)
   - `gpt-live-transcribe` gives captions only. For a sound file, use another model, such as `openai@gpt-transcribe`.

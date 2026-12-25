@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
-  title: Vans Coding Router — Chat Completions, Responses, Image Generation, Speech, Speech Transcription, Decisions, and Web Fetch
-  version: "1.4.0"
+  title: Vans Coding Router — Chat Completions, Responses, Image Generation, Embeddings, Speech, Speech Transcription, Decisions, and Web Fetch
+  version: "1.5.0"
   description: |
-    OpenAI-compatible subset for third-party clients, plus Image Generation, Speech,
-    Speech Transcription, and Decision.
+    OpenAI-compatible subset for third-party clients, plus Image Generation, Embeddings,
+    Speech, Speech Transcription, and Decision.
 
     Authenticate with `Authorization: Bearer <api_key>` or `X-API-Key`.
     `model` is a Model ID of the form `provider@upstream_model`
@@ -39,8 +39,8 @@ info:
     `param` naming the first failing field below the body (for example `prompt`,
     `messages`, or `messages[0]`; `null` when the body is not valid JSON), and
     `message` as one short Traditional Chinese sentence. Only the first failing
-    field is reported. The body never repeats the caller's input. Responses and
-    Decision read the body by hand: a body that is not a JSON object is 400 with
+    field is reported. The body never repeats the caller's input. Responses, Embeddings,
+    and Decision read the body by hand: a body that is not a JSON object is 400 with
     `code: invalid_json_body` and `param: null`. Speech Transcription reads a form:
     a form that cannot be read is 400 with `{"detail": "..."}`, not the OpenAI error
     shape. A Speech or File Transcription parameter that the router refuses (see those
@@ -67,6 +67,12 @@ tags:
       Image Generation. A Classroom API Key may call this when the sitting has
       at least one Image Generation Model checked. A Personal API Key uses its
       holder's Router Model Template. `vcr-auto` walks the image shelf.
+  - name: Embeddings
+    description: |
+      Text to vectors. A Classroom API Key may call this when the sitting has at
+      least one model checked on the embeddings shelf. A Personal API Key uses its
+      holder's Router Model Template. `vcr-auto` uses only the first model of the
+      embeddings shelf.
   - name: Speech
     description: |
       Text to speech. A Classroom API Key may call this when the sitting has at
@@ -685,6 +691,162 @@ paths:
               examples:
                 off:
                   $ref: "#/components/examples/ImageGenerationDisabled"
+
+  /v1/embeddings:
+    post:
+      tags: [Embeddings]
+      operationId: createEmbedding
+      summary: Create embeddings
+      description: |
+        One embeddings call. The router forwards the body to the provider's
+        `/embeddings` endpoint with `model` rewritten to the upstream model name.
+        All other fields are forwarded as sent. There is no stream.
+
+        `model` is a Model ID of the embeddings shelf (`provider@upstream_model`)
+        or `vcr-auto`. Which ids a Classroom API Key may name follows that sitting's
+        Classroom Model Choice: Picked Models names any model of the shelf, and
+        `vcr-auto` is refused; Automatic Models names only `vcr-auto`; when no choice
+        is stored, either is accepted. A Personal API Key may name `vcr-auto` or a
+        model of the embeddings shelf on its holder's template.
+
+        `vcr-auto` uses only the first model of the embeddings shelf, for both kinds
+        of key. It never moves to the second model, because vectors of different
+        models cannot be compared. When the first model has no quota left, has no
+        usable key, or is too busy, the call fails. When every place for calls to its
+        provider is in use, the call waits for a free place and fails with 503
+        `upstream_busy` when the wait is too long.
+
+        The reply keeps the model string the upstream attached.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmbeddingsRequest"
+            examples:
+              picked:
+                summary: Name an embeddings model
+                value:
+                  model: openai@text-embedding-3-small
+                  input: a blue robot
+              auto:
+                summary: Use the first model of the embeddings shelf
+                value:
+                  model: vcr-auto
+                  input: [a blue robot, a red robot]
+      responses:
+        "200":
+          description: Upstream embeddings body.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EmbeddingsResponse"
+              example:
+                object: list
+                model: text-embedding-3-small
+                data:
+                  - object: embedding
+                    index: 0
+                    embedding: [0.25, -0.5]
+                usage:
+                  prompt_tokens: 4
+                  total_tokens: 4
+        "400":
+          description: |
+            A body that is not a JSON object, an invalid Model ID, a provider that
+            has no embeddings endpoint, or a refusal from the provider.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenAIError"
+              examples:
+                notJsonObject:
+                  $ref: "#/components/examples/InvalidJsonBody"
+                invalidModel:
+                  $ref: "#/components/examples/InvalidModelId"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "402":
+          description: |
+            The quota of the model is used up, or its provider has no usable key.
+            `vcr-auto` does not try another model.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenAIError"
+        "403":
+          description: |
+            Embeddings are off for this key, or the Model ID is not one this key
+            may name. Checked before any upstream call.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenAIError"
+              examples:
+                off:
+                  $ref: "#/components/examples/EmbeddingsDisabled"
+                notAllowed:
+                  summary: Not a model this key may name
+                  value:
+                    error:
+                      message: 此課堂未開放此模型
+                      type: invalid_request_error
+                      param: model
+                      code: model_not_allowed
+        "429":
+          description: |
+            The provider limits the calls, or its quota is used up. `vcr-auto` does
+            not try another model.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenAIError"
+        "502":
+          description: Upstream provider error. Upstream HTTP 401/403 are also returned as 502.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenAIError"
+        "503":
+          description: Upstream busy or service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenAIError"
+
+  /v1/embeddings/models:
+    get:
+      tags: [Embeddings]
+      operationId: listEmbeddingsModels
+      summary: List embeddings models
+      description: |
+        Student embeddings list, built from the embeddings shelf in shelf order.
+
+        A Classroom API Key under Picked Models receives the Model IDs of the shelf.
+        Under Automatic Models, and when no choice is stored, the list names only
+        `vcr-auto`. When the shelf of the sitting is empty, this read is refused with
+        `embeddings_disabled`.
+
+        A Personal API Key receives `vcr-auto` first, then the Model IDs of the shelf
+        on its holder's template. An empty shelf returns an empty list, not a refusal.
+      responses:
+        "200":
+          description: OpenAI model list of ids this key may name on an embeddings call.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Classroom API Key whose sitting has no model on the embeddings shelf.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenAIError"
+              examples:
+                off:
+                  $ref: "#/components/examples/EmbeddingsDisabled"
 
   /v1/audio/speech:
     post:
@@ -1830,6 +1992,14 @@ components:
           type: invalid_request_error
           param: null
           code: api_key_not_started
+    EmbeddingsDisabled:
+      summary: No model is checked on the embeddings shelf
+      value:
+        error:
+          message: 此課堂未開放嵌入
+          type: invalid_request_error
+          param: null
+          code: embeddings_disabled
     ImageGenerationDisabled:
       summary: No Image Generation Model is checked
       value:
@@ -2363,6 +2533,52 @@ components:
                 type: string
               url:
                 type: string
+        usage:
+          type: object
+          additionalProperties: true
+
+    EmbeddingsRequest:
+      type: object
+      description: |
+        The router checks only `model`. All other fields, including fields not
+        listed here, are forwarded as sent. The provider decides what it accepts.
+      additionalProperties: true
+      required: [model, input]
+      properties:
+        model:
+          type: string
+          description: |
+            Model ID of the embeddings shelf (`provider@upstream_model`) or `vcr-auto`.
+            `vcr-auto` uses only the first model of the shelf.
+          examples:
+            - openai@text-embedding-3-small
+            - vcr-auto
+        input:
+          description: One text, a list of texts, or token numbers.
+          anyOf:
+            - type: string
+            - type: array
+        dimensions:
+          type: integer
+          description: The length of each vector, for a model that can change it.
+        encoding_format:
+          type: string
+
+    EmbeddingsResponse:
+      type: object
+      description: The body the upstream sent. The router does not check its shape.
+      additionalProperties: true
+      properties:
+        object:
+          type: string
+        model:
+          type: string
+          description: The upstream model name. It is not a Model ID.
+        data:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
         usage:
           type: object
           additionalProperties: true
