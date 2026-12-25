@@ -3,27 +3,51 @@
 (function (root) {
   const { draft: rules, catalog: catalogRules, tiers: tierRules, view, tiersView, settingsFile } = root.VansModelSettings;
 
-  // ?model_settings=<class id>/<session id>
+  // The tab that opened the template, and gets the teacher back.
+  const TEMPLATE_TABS = { template: 'classTab', 'template/course': 'classTab', 'template/key': 'keyTab' };
+
+  // ?model_settings=<class id>/<session id>, or template/course, or template/key
   function targetFromUrl(search) {
-    const match = /^(\d+)\/(\d+)$/.exec(new URLSearchParams(search).get('model_settings') ?? '');
+    const value = new URLSearchParams(search).get('model_settings') ?? '';
+    if (Object.hasOwn(TEMPLATE_TABS, value)) return { template: true, tab: TEMPLATE_TABS[value] };
+    const match = /^(\d+)\/(\d+)$/.exec(value);
     return match ? { classId: Number(match[1]), sessionId: Number(match[2]) } : null;
   }
 
-  // Where the draft comes from and where it goes. `request` is `api` of the Portal:
+  // A source says where the draft comes from and where it goes. `request` is `api` of the Portal:
   // it gives the JSON, or throws an Error with the reason of the server.
+  const commonRequests = ({ request, fileName }) => ({
+    readCatalog: () => request('/teacher/upstream-model-catalog/full'),
+    readTierDefaults: async () => (await request('/teacher/auto-tier-defaults')).items ?? [],
+    ...settingsFile.fileRequests({ request, fileName }),
+  });
+
   function classSessionSource({ request, classId, sessionId, placeOf = () => '' }) {
     const url = `/teacher/classes/${classId}/sessions/${sessionId}`;
     const read = (session) => ({
-      title: '課堂模型設定',
       place: placeOf(session),
       draft: rules.fromDocument(session.session_chat_language_models, session.classroom_model_choice),
     });
     return {
+      title: '課堂模型設定',
+      backLabel: '回到課程',
       open: async () => read(await request(url)),
       save: async (draft) => read(await request(url, { method: 'PATCH', body: JSON.stringify(rules.saveBody(draft)) })),
-      readCatalog: () => request('/teacher/upstream-model-catalog/full'),
-      readTierDefaults: async () => (await request('/teacher/auto-tier-defaults')).items ?? [],
-      ...settingsFile.fileRequests({ request, fileName: `session-chat-language-models-${sessionId}.json` }),
+      ...commonRequests({ request, fileName: `session-chat-language-models-${sessionId}.json` }),
+    };
+  }
+
+  // The Router Model Template. It is always 自動選, so its document has no choice.
+  function templateSource({ request }) {
+    const url = '/teacher/router-model-template';
+    const read = (document) => ({ place: '新課堂和個人 API Key 的預設模型設定', draft: rules.fromDocument(document, 'automatic') });
+    return {
+      title: '模型範本',
+      backLabel: '返回',
+      isTemplate: true,
+      open: async () => read(await request(url)),
+      save: async (draft) => read(await request(url, { method: 'PUT', body: JSON.stringify({ router_model_template: rules.toDocument(draft) }) })),
+      ...commonRequests({ request, fileName: 'session-chat-language-models.json' }),
     };
   }
 
@@ -31,7 +55,7 @@
 
   // The state of the page, with no DOM. `base` is the draft that the server has.
   function createEditor(source) {
-    const state = { title: '', place: '', draft: null, base: null, openError: '', saving: false, refusal: '', catalog: null, catalogError: '', tierDefaults: [] };
+    const state = { place: '', draft: null, base: null, openError: '', saving: false, refusal: '', catalog: null, catalogError: '', tierDefaults: [] };
     const ready = (draft) => tierRules.withDefaultTiers(draft, state.tierDefaults);
 
     async function open() {
@@ -40,7 +64,7 @@
         const [opened, tierDefaults] = await Promise.all([source.open(), source.readTierDefaults().catch(() => [])]);
         state.tierDefaults = tierDefaults;
         const draft = ready(opened.draft);
-        Object.assign(state, { title: opened.title, place: opened.place, draft, base: draft });
+        Object.assign(state, { place: opened.place, draft, base: draft });
       } catch (err) {
         state.openError = reasonOf(err);
       }
@@ -93,7 +117,7 @@
     return Number.isInteger(number) && number >= 1 ? number : undefined;
   }
 
-  // Draws the page in `host`. `onLeave` runs when the teacher goes back to the course.
+  // Draws the page in `host`. `onLeave` runs when the teacher goes back.
   // `skipsWarning` is true when the Portal itself leaves the page. `downloadFile` gets a name and a text.
   async function mount({ host, source, onLeave, downloadFile, skipsWarning = () => false }) {
     const editor = createEditor(source);
@@ -118,6 +142,7 @@
       openModel: ui.openModel,
       filters: ui.filters,
       showsUnclassified: ui.showsUnclassified,
+      isTemplate: source.isTemplate,
     });
 
     /* ---------- Draw ---------- */
@@ -143,7 +168,7 @@
       slot('status').textContent = statusText();
     }
     function drawChoice() {
-      slot('choice').innerHTML = view.choiceHtml(state.draft);
+      slot('choice').innerHTML = view.choiceHtml(state.draft, source.isTemplate);
     }
     function drawNav() {
       const nav = slot('nav');
@@ -227,7 +252,7 @@
     function leave() {
       listeners.abort();
       host.innerHTML = '';
-      host.classList.remove('shows-ids');
+      host.classList.remove('shows-ids', 'is-template');
       onLeave();
     }
 
@@ -448,16 +473,17 @@
 
     /* ---------- Start ---------- */
 
-    host.innerHTML = view.openingHtml('');
+    host.classList.toggle('is-template', Boolean(source.isTemplate));
+    host.innerHTML = view.openingHtml(source, '');
     await editor.open();
     if (!state.draft) {
-      host.innerHTML = view.openingHtml(state.openError);
+      host.innerHTML = view.openingHtml(source, state.openError);
       return;
     }
-    host.innerHTML = view.frameHtml(state);
+    host.innerHTML = view.frameHtml({ title: source.title, place: state.place, isTemplate: source.isTemplate });
     drawAll();
     readCatalog();
   }
 
-  root.VansModelSettings.page = { targetFromUrl, classSessionSource, createEditor, fieldValue, mount };
+  root.VansModelSettings.page = { targetFromUrl, classSessionSource, templateSource, createEditor, fieldValue, mount };
 })(window);

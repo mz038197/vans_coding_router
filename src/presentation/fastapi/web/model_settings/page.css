@@ -76,8 +76,9 @@
 }
 .ms-choice.is-unset { border-color: var(--warning); }
 .ms-choice.is-unset p { color: var(--warning); }
-.ms-choice legend { float: left; padding: 0; font-weight: 600; }
-.ms-choice legend small { display: block; font-size: 12px; font-weight: 400; color: var(--text-muted); }
+.ms-choice legend { float: left; padding: 0; }
+.ms-choice :is(legend, .ms-choice-label, strong) { font-weight: 600; }
+.ms-choice :is(legend, .ms-choice-label) small { display: block; font-size: 12px; font-weight: 400; color: var(--text-muted); }
 .ms-choice p { flex: 1; min-width: 200px; color: var(--text-muted); }
 .ms-segments { display: inline-flex; padding: 2px; border-radius: var(--radius); background: var(--bg-muted); }
 .ms-segments label { position: relative; cursor: pointer; }
@@ -85,6 +86,11 @@
 .ms-segments span { display: block; padding: 6px 16px; border-radius: var(--radius); font-weight: 500; line-height: 20px; color: var(--text-muted); white-space: nowrap; }
 .ms-segments input:checked + span { background: var(--bg-base); color: var(--text-primary); box-shadow: 0 0 0 1px var(--border-strong); }
 .ms-segments input:focus-visible + span { outline: 2px solid var(--text-primary); outline-offset: 2px; }
+
+/* The Router Model Template: a yellow frame, so it does not look like a Class Session. */
+.model-settings.is-template { margin-top: 16px; padding: 0 20px 24px; border: 2px solid var(--brand-yellow); border-radius: var(--radius); }
+.is-template .ms-top { border-bottom: 2px solid var(--brand-yellow); }
+.model-settings .ms-template-note { margin-top: 16px; padding: 10px 12px; border-left: 4px solid var(--brand-yellow); border-radius: var(--radius); background: var(--surface-2); }
 
 .ms-columns { display: grid; grid-template-columns: 208px minmax(0, 1fr); gap: 40px; align-items: start; padding-top: 24px; }
 .ms-nav { position: sticky; top: calc(var(--nav-height) + 88px); display: flex; flex-direction: column; gap: 2px; }
@@ -181,6 +187,7 @@
 
 @media (max-width: 860px) {
   .has-model-settings #appShell .page-main { padding-left: 16px; padding-right: 16px; }
+  .model-settings.is-template { padding: 0 12px 16px; }
   .ms-columns { grid-template-columns: minmax(0, 1fr); gap: 16px; padding-top: 16px; }
   .ms-nav { position: static; flex-direction: row; overflow-x: auto; padding: 4px; margin: 0 -4px; }
   .ms-nav button { flex: none; }

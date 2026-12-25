@@ -1,13 +1,14 @@
 // The HTML of the model settings page (ADR 0122). Each function takes data and returns text.
 // No DOM, no request and no state here: page.js owns those.
 //
-// `ctx` is { draft, shelf, catalog, catalogError, problems, openModel, filters, showsUnclassified }:
+// `ctx` is { draft, shelf, catalog, catalogError, problems, openModel, filters, showsUnclassified, isTemplate }:
 // - shelf: the feature on the right side
 // - catalog: the answer of /teacher/upstream-model-catalog/full, or null
 // - problems: the list of `problems` in draft.js
 // - openModel: the Model ID with its settings open, or null
 // - filters: the filters of the list to add, see catalog.js
 // - showsUnclassified: is the group 還沒分類的新模型 open?
+// - isTemplate: true for the Router Model Template, not set for a Class Session
 // tiers_view.js has the tabs of 文字對話 and their fields of `ctx`.
 //
 // `data-key` gives page.js the element that gets the focus back after a new drawing.
@@ -78,10 +79,11 @@
 
   // page.js draws this one time. Later it changes only the text in `data-slot` elements,
   // so a button does not move or go away while the teacher presses it.
-  function frameHtml({ title, place }) {
+  function frameHtml({ title, place, isTemplate }) {
     return `<header class="ms-top"><div class="ms-title"><h1>${escapeHtml(title)}</h1><p>${escapeHtml(place)}</p></div>
         <span class="ms-status" data-slot="status"></span>
         <div class="ms-actions">${menuHtml()}<button type="button" class="ms-btn" data-act="cancel" data-key="cancel">取消</button><button type="button" class="ms-btn is-primary" data-act="save" data-key="save">儲存</button></div></header>
+      ${isTemplate ? '<p class="ms-template-note" role="note">新課堂建立時會複製這份設定。你的個人 API Key 也用這份設定。改這裡不會影響已經建立的課堂。</p>' : ''}
       <div data-slot="choice"></div>
       <div class="ms-columns"><nav class="ms-nav" aria-label="功能" data-slot="nav"></nav><div class="ms-feature" data-slot="feature"></div></div>
       <dialog class="ms-drawer" data-dialog="picker" aria-labelledby="msPickerTitle"></dialog>
@@ -97,7 +99,11 @@
       <input type="file" data-settings-file accept=".json,application/json" aria-label="上傳清單" hidden></div>`;
   }
 
-  function choiceHtml(draft) {
+  function choiceHtml(draft, isTemplate) {
+    if (isTemplate) {
+      return `<div class="ms-choice"><div class="ms-choice-label">學生怎麼用模型<small>範本固定</small></div><strong>自動選</strong>
+        <p>你的個人 API Key 呼叫 vcr-auto 時，會照這份設定挑模型。課堂建立以後，可以在那堂課改成「學生自己選」。</p></div>`;
+    }
     const says = {
       automatic: '學生只看到 vcr-auto，router 幫他選。',
       picked: '學生看到每個功能的模型清單，自己選。',
@@ -163,12 +169,12 @@
     const ids = rules.modelIds(draft, shelf);
     const count = ids.length > 1 ? `${ids.length} 個，拖曳或按箭頭換順序` : ids.length ? '1 個' : '';
     const removed = rules.lastRemoved(draft, shelf);
-    return `<div class="ms-list-head"><h3>這堂課用的</h3><span>${count}</span><button type="button" class="ms-btn is-small" data-act="open-picker" data-key="open-picker">＋ 加入模型</button></div>
+    return `<div class="ms-list-head"><h3>${ctx.isTemplate ? '範本用的' : '這堂課用的'}</h3><span>${count}</span><button type="button" class="ms-btn is-small" data-act="open-picker" data-key="open-picker">＋ 加入模型</button></div>
       ${unreadChosenHtml(ctx.catalog, ids)}
       ${removed ? `<p class="ms-undo">已移除 ${escapeHtml(modelName(draft, removed))}<button type="button" class="ms-link" data-act="undo" data-key="undo">復原</button></p>` : ''}
       ${ids.length
         ? `<ol class="ms-rows">${ids.map((id, index) => chosenRowHtml(ctx, id, index, ids.length)).join('')}</ol>`
-        : `<div class="ms-empty"><strong>${featureOf(shelf).label}現在是關的</strong>加入一個模型，學生就能用。</div>`}`;
+        : `<div class="ms-empty"><strong>${featureOf(shelf).label}現在是關的</strong>加入一個模型，${ctx.isTemplate ? '新課堂和你的個人 API Key ' : '學生'}就能用。</div>`}`;
   }
 
   function chosenRowHtml(ctx, id, index, count) {
@@ -288,10 +294,10 @@
       '<button type="button" class="ms-btn is-primary" data-act="close-dialog">知道了</button>');
   }
 
-  // The page before the Class Session is here, or when it cannot be read.
-  function openingHtml(error) {
-    if (!error) return '<p class="ms-hint">正在打開課堂模型設定…</p>';
-    return `<p class="ms-warning">打不開課堂模型設定：${escapeHtml(error)}</p><button type="button" class="ms-btn" data-act="leave">回到課程</button>`;
+  // The page before the draft is here, or when it cannot be read. The names are those of the source.
+  function openingHtml({ title, backLabel }, error) {
+    if (!error) return `<p class="ms-hint">正在打開${title}…</p>`;
+    return `<p class="ms-warning">打不開${title}：${escapeHtml(error)}</p><button type="button" class="ms-btn" data-act="leave">${backLabel}</button>`;
   }
 
   root.VansModelSettings.view = {
