@@ -20,9 +20,10 @@ _PROVIDER = ProviderSettings(
     acquire_delay_ms=0,
 )
 
+_CAPABILITIES = {"image_input": {"supported": True}, "thinking": {"supported": True}}
 _MODEL_LIST = {
     "data": [
-        {"type": "model", "id": "claude-opus-5-5", "display_name": "Claude Opus 5.5"},
+        {"type": "model", "id": "claude-opus-5-5", "display_name": "Claude Opus 5.5", "capabilities": _CAPABILITIES},
         {"type": "model", "id": "claude-haiku-5", "display_name": ""},
     ],
     "has_more": False,
@@ -64,8 +65,8 @@ async def test_models_lists_active_models_in_one_call(monkeypatch):
     listed = await gateway.models()
 
     assert listed["data"] == [
-        {"id": "claude-opus-5-5", "name": "Claude Opus 5.5"},
-        {"id": "claude-haiku-5", "name": "claude-haiku-5"},
+        {"id": "claude-opus-5-5", "name": "Claude Opus 5.5", "capabilities": _CAPABILITIES},
+        {"id": "claude-haiku-5", "name": "claude-haiku-5", "capabilities": None},
     ]
     assert len(fake.requests) == 1
     request = fake.requests[0]
@@ -118,6 +119,10 @@ async def test_the_catalog_lists_anthropic_models_under_all_models_only(monkeypa
     ]
     for kind in ("image", "embeddings", "speech", "speech_transcription", "decisions"):
         assert memory.read(kind)["models"] == []
+    assert [(item["features"], item["types"]) for item in memory.read_all()["models"]] == [
+        (["textShelf"], ["vision", "thinking"]),
+        (["textShelf"], []),
+    ]
     await gateway.shutdown()
 
 
