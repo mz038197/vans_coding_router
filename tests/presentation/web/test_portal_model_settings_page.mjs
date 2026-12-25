@@ -6,7 +6,7 @@ import vm from "node:vm";
 const web = "../../../src/presentation/fastapi/web/";
 const window = {};
 const context = vm.createContext({ window, URLSearchParams });
-for (const file of ["draft.js", "view.js", "page.js"]) {
+for (const file of ["catalog.js", "draft.js", "view.js", "page.js"]) {
   vm.runInContext(readFileSync(new URL(`${web}model_settings/${file}`, import.meta.url), "utf8"), context);
 }
 const { draft: rules, page } = window.VansModelSettings;
@@ -150,8 +150,8 @@ test("only a good value of a model setting goes in the draft", () => {
 });
 
 test("the Portal loads the page files, in the order that they need", () => {
-  const at = ["draft.js", "view.js", "page.js"].map((name) => portalHtml.indexOf(`<script src="/portal/static/model_settings/${name}"></script>`));
-  assert.ok(at[0] > 0 && at[0] < at[1] && at[1] < at[2]);
+  const at = ["catalog.js", "draft.js", "view.js", "page.js"].map((name) => portalHtml.indexOf(`<script src="/portal/static/model_settings/${name}"></script>`));
+  assert.ok(at[0] > 0 && at[0] < at[1] && at[1] < at[2] && at[2] < at[3]);
   assert.match(portalHtml, /href="\/portal\/static\/model_settings\/page\.css"/);
   // The wizard is still the entry.
   assert.doesNotMatch(portalHtml, /href="[^"]*model_settings=/);

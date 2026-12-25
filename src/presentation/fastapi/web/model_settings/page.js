@@ -1,7 +1,7 @@
 // The model settings page (ADR 0122): its state, its requests and its events.
 // The rules of the draft are in draft.js. The HTML is in view.js.
 (function (root) {
-  const { draft: rules, view } = root.VansModelSettings;
+  const { draft: rules, catalog: catalogRules, view } = root.VansModelSettings;
 
   // ?model_settings=<class id>/<session id>
   function targetFromUrl(search) {
@@ -91,7 +91,7 @@
     const editor = createEditor(source);
     const { state } = editor;
     // What is only on the screen.
-    const ui = { shelf: rules.TEXT_SHELF, openModel: null, savedNow: false };
+    const ui = { shelf: rules.TEXT_SHELF, openModel: null, savedNow: false, filters: catalogRules.NO_FILTERS, showsUnclassified: false };
     const listeners = new AbortController();
 
     const slot = (name) => host.querySelector(`[data-slot="${name}"]`);
@@ -104,6 +104,8 @@
       catalogError: state.catalogError,
       problems: rules.problems(state.draft, state.catalog),
       openModel: ui.openModel,
+      filters: ui.filters,
+      showsUnclassified: ui.showsUnclassified,
     });
 
     /* ---------- Draw ---------- */
@@ -171,7 +173,13 @@
     async function readCatalog() {
       await editor.readCatalog();
       if (!host.isConnected || !state.draft || listeners.signal.aborted) return;
-      drawAnd([drawFeature, drawPicker]);
+      drawAnd([drawNav, drawFeature, drawPicker]);
+    }
+
+    // A filter with no more models can go away when the teacher turns it off.
+    function changeFilters(filters, key) {
+      ui.filters = filters;
+      drawAnd([drawPicker], key, 'search');
     }
 
     function leave() {
@@ -206,6 +214,7 @@
         slot('nav').querySelector('[aria-current]').scrollIntoView({ block: 'nearest', inline: 'nearest' });
       },
       'open-picker'() {
+        Object.assign(ui, { filters: catalogRules.NO_FILTERS, showsUnclassified: false });
         dialog('picker').showModal();
         drawPicker();
         byKey('close-picker').focus();
@@ -215,6 +224,12 @@
         state.catalogError = '';
         drawAnd([drawPicker], 'close-picker');
         readCatalog();
+      },
+      'filter-type': ({ value, key }) => changeFilters(catalogRules.toggleType(ui.filters, value), key),
+      'filter-provider': ({ value, key }) => changeFilters(catalogRules.toggleProvider(ui.filters, value), key),
+      'toggle-unclassified'() {
+        ui.showsUnclassified = !ui.showsUnclassified;
+        drawAnd([drawPicker]);
       },
       add({ id }) {
         const buttons = [...dialog('picker').querySelectorAll('[data-act="add"]')].map((item) => item.dataset.key);
@@ -258,6 +273,11 @@
       const { field, id } = event.target.dataset;
       if (event.target.name === 'msChoice') {
         changeDraft((draft) => rules.setMode(draft, event.target.value));
+        return;
+      }
+      if ('search' in event.target.dataset) {
+        ui.filters = { ...ui.filters, query: event.target.value };
+        slot('candidates').innerHTML = view.pickerListHtml(viewContext());
         return;
       }
       if (!field) return;

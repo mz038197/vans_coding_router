@@ -1,15 +1,18 @@
 // The HTML of the model settings page (ADR 0122). Each function takes data and returns text.
 // No DOM, no request and no state here: page.js owns those.
 //
-// `ctx` is { draft, shelf, catalog, catalogError, problems, openModel }:
+// `ctx` is { draft, shelf, catalog, catalogError, problems, openModel, filters, showsUnclassified }:
 // - shelf: the feature on the right side
 // - catalog: the answer of /teacher/upstream-model-catalog/full, or null
 // - problems: the list of `problems` in draft.js
 // - openModel: the Model ID with its settings open, or null
+// - filters: the filters of the list to add, see catalog.js
+// - showsUnclassified: is the group 還沒分類的新模型 open?
 //
 // `data-key` gives page.js the element that gets the focus back after a new drawing.
 (function (root) {
   const rules = root.VansModelSettings.draft;
+  const catalogRules = root.VansModelSettings.catalog;
 
   // The order of the page. `sends` is what goes to OpenAI.
   const FEATURES = [
@@ -31,6 +34,17 @@
     anthropic: { label: 'Anthropic', logo: 'anthropic' },
   };
 
+  // The names of the types in the catalog.
+  const TYPE_LABELS = {
+    vision: '看圖片',
+    thinking: '思考',
+    tools: '工具',
+    image_edit: '可以改圖',
+    speed: '可以調速度',
+    instructions: '可以指定語氣',
+    prompt: '可以給提示詞',
+  };
+
   const featureOf = (shelf) => FEATURES.find((feature) => feature.shelf === shelf);
   const providerLabel = (provider) => PROVIDERS[provider]?.label ?? provider;
   const providerOf = (id) => id.split('@')[0];
@@ -45,6 +59,7 @@
     up: svg('<path d="M12 19V5M6 11l6-6 6 6"/>'),
     down: svg('<path d="M12 5v14M6 13l6 6 6-6"/>'),
     remove: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
+    more: svg('<path d="M9 6l6 6-6 6"/>'),
     settings: svg('<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>'),
   };
 
@@ -81,10 +96,11 @@
       <p>${says[draft.mode] ?? '還沒選。現在兩種都可以用，選一個比較清楚。不選也可以儲存。'}</p></fieldset>`;
   }
 
-  function navHtml({ draft, shelf }) {
+  function navHtml({ draft, shelf, problems }) {
     return FEATURES.map((feature) => {
       const count = rules.modelIds(draft, feature.shelf).length;
-      return `<button type="button" data-act="feature" data-shelf="${feature.shelf}" data-key="feature:${feature.shelf}"${feature.shelf === shelf ? ' aria-current="page"' : ''}${count ? '' : ' class="is-off"'}>${svg(feature.icon)}<span>${feature.label}</span> <span class="ms-count">${count || '關'}</span></button>`;
+      const dot = problems.some((problem) => problem.shelf === feature.shelf) ? '<i class="ms-dot"></i> <span class="ms-hidden">有問題</span> ' : '';
+      return `<button type="button" data-act="feature" data-shelf="${feature.shelf}" data-key="feature:${feature.shelf}"${feature.shelf === shelf ? ' aria-current="page"' : ''}${count ? '' : ' class="is-off"'}>${svg(feature.icon)}<span>${feature.label}</span> ${dot}<span class="ms-count">${count || '關'}</span></button>`;
     }).join('');
   }
 
@@ -137,6 +153,7 @@
     const count = ids.length > 1 ? `${ids.length} 個，拖曳或按箭頭換順序` : ids.length ? '1 個' : '';
     const removed = rules.lastRemoved(draft, shelf);
     return `<div class="ms-list-head"><h3>這堂課用的</h3><span>${count}</span><button type="button" class="ms-btn is-small" data-act="open-picker" data-key="open-picker">＋ 加入模型</button></div>
+      ${unreadChosenHtml(ctx.catalog, ids)}
       ${removed ? `<p class="ms-undo">已移除 ${escapeHtml(modelName(draft, removed))}<button type="button" class="ms-link" data-act="undo" data-key="undo">復原</button></p>` : ''}
       ${ids.length
         ? `<ol class="ms-rows">${ids.map((id, index) => chosenRowHtml(ctx, id, index, ids.length)).join('')}</ol>`
@@ -156,8 +173,17 @@
   }
 
   // The place of the marks after a name, such as 還沒分類.
-  function marksHtml(_ctx, _id) {
-    return '';
+  function marksHtml({ catalog, shelf }, id) {
+    const mark = catalogRules.markOf(catalog, shelf, id);
+    if (!mark) return '';
+    const text = { gone: '廠商清單已經沒有', cannot: `不能做${featureOf(shelf).label}`, unclassified: '還沒分類' }[mark];
+    return `<span class="ms-mark${mark === 'unclassified' ? '' : ' is-warning'}">${text}</span>`;
+  }
+
+  // Why the models of a provider have no mark now.
+  function unreadChosenHtml(catalog, ids) {
+    const names = catalogRules.unreadProvidersOf(catalog, ids).map(providerLabel);
+    return names.length ? `<p class="ms-warning ms-unread">現在讀不到 ${escapeHtml(names.join('、'))} 的模型清單，所以不知道它的模型還能不能用。</p>` : '';
   }
 
   // The place of a setting on the row itself, such as the difficulty.
@@ -165,11 +191,11 @@
     return '';
   }
 
-  // `name` and `after` are HTML.
-  function whoHtml(id, name, after = '') {
+  // `name` and `after` are HTML. `types` are the types to show after the provider.
+  function whoHtml(id, name, after = '', types = []) {
     const provider = providerOf(id);
     const logo = PROVIDERS[provider]?.logo ?? 'unknown';
-    return `<i class="upstream-logo upstream-logo-${logo}" aria-hidden="true"></i><span class="ms-who" title="${escapeHtml(id)}"><span class="ms-name">${name}</span>${after}<small>${escapeHtml(providerLabel(provider))}</small></span>`;
+    return `<i class="upstream-logo upstream-logo-${logo}" aria-hidden="true"></i><span class="ms-who" title="${escapeHtml(id)}"><span class="ms-name">${name}</span>${after}<small>${escapeHtml(providerLabel(provider))}${types.length ? ` · ${types.map((type) => TYPE_LABELS[type]).join('、')}` : ''}</small></span>`;
   }
 
   function modelSettingsHtml(model) {
@@ -187,7 +213,7 @@
   function pickerHtml(ctx) {
     const label = featureOf(ctx.shelf).label;
     return `<div class="ms-drawer-head"><h2 id="msPickerTitle">加入${label}模型</h2><button type="button" class="ms-btn" data-act="close-picker" data-key="close-picker">完成</button></div>
-      ${ctx.catalog ? `${filtersHtml(ctx)}${unreadHtml(ctx)}${pickerListHtml(ctx)}` : catalogWaitHtml(ctx.catalogError)}`;
+      ${ctx.catalog ? `${filtersHtml(ctx)}${unreadHtml(ctx)}<div data-slot="candidates">${pickerListHtml(ctx)}</div>` : catalogWaitHtml(ctx.catalogError)}`;
   }
 
   function catalogWaitHtml(error) {
@@ -195,9 +221,16 @@
     return `<p class="ms-warning">讀不到模型清單：${escapeHtml(error)}</p><button type="button" class="ms-btn" data-act="reload-catalog" data-key="reload-catalog">再讀一次</button>`;
   }
 
-  // The place of the search and the filters.
-  function filtersHtml(_ctx) {
-    return '';
+  // The search and the filters. Typing draws only the list again, not this.
+  function filtersHtml({ catalog, draft, shelf, filters = catalogRules.NO_FILTERS }) {
+    if (!catalogRules.showsFilters(catalog, shelf)) return '';
+    const items = [...rules.modelsToAdd(catalog, draft, shelf), ...catalogRules.unclassifiedToAdd(catalog, draft, shelf)];
+    const { types, providers } = catalogRules.filterChoices(items, shelf, filters);
+    const chip = (act, name, label, isOn) => `<button type="button" class="ms-chip" data-act="${act}" data-value="${escapeHtml(name)}" data-key="${act}:${escapeHtml(name)}" aria-pressed="${isOn}">${escapeHtml(label)}</button>`;
+    const group = (label, buttons) => (buttons.length ? `<div class="ms-chips" role="group" aria-label="${label}">${buttons.join('')}</div>` : '');
+    return `<div class="ms-filters"><input type="search" data-search data-key="search" placeholder="搜尋模型" aria-label="搜尋模型" autocomplete="off" value="${escapeHtml(filters.query)}">
+      ${group('類型', types.map((type) => chip('filter-type', type, TYPE_LABELS[type], filters.types.includes(type))))}
+      ${group('廠商', providers.map((provider) => chip('filter-provider', provider, providerLabel(provider), filters.provider === provider)))}</div>`;
   }
 
   function unreadHtml({ catalog, shelf }) {
@@ -207,19 +240,27 @@
     return names.length ? `<p class="ms-warning">現在讀不到 ${escapeHtml(names.join('、'))} 的模型清單，晚一點再試。</p>` : '';
   }
 
-  function pickerListHtml({ catalog, draft, shelf }) {
-    const models = rules.modelsToAdd(catalog, draft, shelf);
-    if (!models.length) return '<p class="ms-hint">目前沒有可以加入的模型。</p>';
-    return `<ul class="ms-rows">${models.map((item) => candidateHtml(item, draft)).join('')}</ul>`;
+  function pickerListHtml({ catalog, draft, shelf, filters = catalogRules.NO_FILTERS, showsUnclassified = false }) {
+    const isMatch = (item) => catalogRules.matches(item, filters);
+    const models = rules.modelsToAdd(catalog, draft, shelf).filter(isMatch);
+    const unclassified = catalogRules.unclassifiedToAdd(catalog, draft, shelf).filter(isMatch);
+    const rows = (items) => `<ul class="ms-rows">${items.map((item) => candidateHtml(item, draft, shelf)).join('')}</ul>`;
+    const none = unclassified.length ? '這裡只有還沒分類的模型。' : catalogRules.isFiltered(filters) ? '沒有符合的模型。' : '目前沒有可以加入的模型。';
+    return `${models.length ? rows(models) : `<p class="ms-hint">${none}</p>`}${unclassified.length ? unclassifiedHtml(unclassified.length, rows(unclassified), shelf, showsUnclassified) : ''}`;
   }
 
-  function candidateHtml(item, draft) {
+  function unclassifiedHtml(count, rows, shelf, isOpen) {
+    return `<button type="button" class="ms-fold" data-act="toggle-unclassified" data-key="toggle-unclassified" aria-expanded="${isOpen}">${ICONS.more}還沒分類的新模型（${count}）</button>
+      ${isOpen ? `<p class="ms-hint ms-fold-hint">router 還不知道這些模型能做什麼。可以加入，但是不一定能用在${featureOf(shelf).label}。</p>${rows}` : ''}`;
+  }
+
+  function candidateHtml(item, draft, shelf) {
     const used = rules.featuresOf(draft, item.id);
     const labels = FEATURES.filter((feature) => used.includes(feature.shelf)).map((feature) => feature.label);
     const note = labels.length ? `<span class="ms-used">已經用在${labels.join('、')}</span>` : '';
     const id = escapeHtml(item.id);
     const name = escapeHtml(item.name || item.id);
-    return `<li class="ms-row">${whoHtml(item.id, name, note)}<button type="button" class="ms-btn is-small" data-act="add" data-id="${id}" data-key="add:${id}" aria-label="加入 ${name}">加入</button></li>`;
+    return `<li class="ms-row">${whoHtml(item.id, name, note, catalogRules.typesOf(item, shelf))}<button type="button" class="ms-btn is-small" data-act="add" data-id="${id}" data-key="add:${id}" aria-label="加入 ${name}">加入</button></li>`;
   }
 
   /* ---------- Messages ---------- */
@@ -249,6 +290,7 @@
     featureHtml,
     explanation,
     pickerHtml,
+    pickerListHtml,
     dialogHtml,
     openingHtml,
   };

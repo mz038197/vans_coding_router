@@ -149,8 +149,8 @@
 
   // What the teacher must look at: [{ shelf, tab, text, blocks }]. `blocks` stops the save.
   // The page passes this list to the view (the dots and the list of reasons).
-  function problems(_draft, _catalog) {
-    return [];
+  function problems(draft, catalog) {
+    return [...root.VansModelSettings.catalog.markProblems(draft, catalog)];
   }
 
   function structuredCopy(value) {
