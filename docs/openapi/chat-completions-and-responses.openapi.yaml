@@ -452,7 +452,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/OpenAIError"
         "403":
-          description: Model ID is not allowed for this classroom key, including a Decision Model ID sent to Responses.
+          description: Model ID is not allowed for this classroom key, including a model that is only on the decision shelf.
           content:
             application/json:
               schema:
@@ -636,13 +636,13 @@ paths:
         and not the live provider catalog.
 
         A Classroom API Key under Picked Models receives the sitting's Image
-        Generation Model IDs in document order. Under Automatic Models, and when
+        Generation Model IDs in shelf order. Under Automatic Models, and when
         no choice is stored, the list names only `vcr-auto`. When the sitting
         has no Image Generation Model checked, this read is refused with
         `image_generation_disabled` (unlike the decision list, which succeeds).
 
         A Personal API Key receives `vcr-auto` first, then the Image Generation
-        Model IDs on its holder's template, in document order, when that shelf
+        Model IDs on its holder's template, in shelf order, when that shelf
         has at least one. An empty template shelf returns an empty list, not a refusal.
       responses:
         "200":
@@ -862,8 +862,8 @@ paths:
 
         `model` is a Speech Model ID (`provider@upstream_model`) or `vcr-auto`.
         Which ids a Classroom API Key may name follows that sitting's Classroom
-        Model Choice (Portal: 模型選擇): Picked Models (學生自選) names a checked
-        Speech Model, and `vcr-auto` is refused; Automatic Models (自動) names only
+        Model Choice (Portal: 學生怎麼用模型): Picked Models (學生自己選) names a checked
+        Speech Model, and `vcr-auto` is refused; Automatic Models (自動選) names only
         `vcr-auto`; when no choice is stored, either is accepted. A Personal API
         Key may name `vcr-auto` or a Speech Model on its holder's template.
         `vcr-auto` walks the speech shelf from the top. It moves to the next model
@@ -1119,7 +1119,7 @@ paths:
         voices or the sound formats of a model.
 
         A Classroom API Key under Picked Models receives the sitting's Speech
-        Model IDs in document order. Under Automatic Models, and when no choice
+        Model IDs in shelf order. Under Automatic Models, and when no choice
         is stored, the list names only `vcr-auto`. That read still succeeds when
         the speech shelf is empty. An empty shelf does not turn this read into
         an error; the Speech call itself stays off until a Speech Model is checked.
@@ -1169,9 +1169,9 @@ paths:
 
         `model` is a Speech Transcription Model ID (`provider@upstream_model`) or
         `vcr-auto`. Which ids a Classroom API Key may name follows that sitting's
-        Classroom Model Choice (Portal: 模型選擇): Picked Models (學生自選) names a
+        Classroom Model Choice (Portal: 學生怎麼用模型): Picked Models (學生自己選) names a
         checked Speech Transcription Model, and `vcr-auto` is refused; Automatic
-        Models (自動) names only `vcr-auto`; when no choice is stored, either is
+        Models (自動選) names only `vcr-auto`; when no choice is stored, either is
         accepted. A Personal API Key may name `vcr-auto` or a Speech Transcription
         Model on its holder's template. `vcr-auto` walks the speech-transcription
         shelf from the top. It moves to the next model only when the current one
@@ -1452,7 +1452,7 @@ paths:
         not list the recording formats that a model accepts.
 
         A Classroom API Key under Picked Models receives the sitting's Speech
-        Transcription Model IDs in document order. Under Automatic Models, and
+        Transcription Model IDs in shelf order. Under Automatic Models, and
         when no choice is stored, the list names only `vcr-auto`. That read still
         succeeds when the shelf is empty. An empty shelf does not turn this read
         into an error; the call itself stays off until a Speech Transcription
@@ -1664,7 +1664,7 @@ paths:
         Student decision list. It is not the chat model list.
 
         A Classroom API Key under Picked Models receives the sitting's Decision
-        Model IDs in document order. Under Automatic Models, and when no choice
+        Model IDs in shelf order. Under Automatic Models, and when no choice
         is stored, the list names only `vcr-auto`. That read still succeeds when
         the decision shelf is empty. An empty shelf does not turn this read into
         an error; the Decision call itself stays off until a Decision Model is checked.

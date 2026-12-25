@@ -496,6 +496,10 @@ Image generation, Speech, File Transcription, and captions for a Classroom API K
 - Admin emails receive `admin`, `teacher`, and `student` roles.
 - Other new users receive `student`.
 - Teachers create classes and class sessions.
+- Teachers set the models of a class session on the page 課堂模型設定. The page has one part for each feature, such as 文字對話, 生圖 and 語音轉文字.
+  - A model can be on several features. Each feature has its own order, and `vcr-auto` uses the order of that feature. For 文字對話, it can first choose a difficulty, and then use the order in that difficulty.
+  - 學生怎麼用模型 has two choices. 自動選 (Automatic Models) accepts only `vcr-auto`. 學生自己選 (Picked Models) accepts only the Model IDs of the feature.
+  - 預設模型設定 opens the same page for the Router Model Template. A new class session gets a copy of it, and the Personal API Key of the teacher uses it.
 - A class session runs from a start time to an end time; both are set at creation and stay editable.
 - Teachers can patch a session expiry; issued session API keys are updated to the same expiry.
 - Usage is recorded after upstream responses and surfaced per class/student/session.

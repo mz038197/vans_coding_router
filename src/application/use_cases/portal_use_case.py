@@ -19,7 +19,6 @@ from src.application.audio_capability_list import AudioCapabilityList
 from src.application.upstream_model_catalog import (
     CATALOG_FETCH_TIMEOUT_SEC,
     CATALOG_RETRY_DELAYS_SEC,
-    KIND_SPLIT_MODALITIES,
     UpstreamModelCatalogMemory,
 )
 from src.infrastructure.config import (
@@ -214,19 +213,6 @@ class PortalUseCase:
             except Exception:
                 continue
         return result
-
-    async def upstream_model_catalog(
-        self,
-        user_id: int,
-        output_modalities: str | None = None,
-    ) -> dict[str, Any]:
-        self._assert_teacher(user_id)
-        if output_modalities not in (None, "all", *KIND_SPLIT_MODALITIES):
-            raise ValueError(
-                "output_modalities 必須是 all、text、decisions、image、embeddings、speech 或 speech_transcription"
-            )
-        requested = output_modalities or "text"
-        return self._upstream_catalog.read(requested)
 
     async def full_upstream_model_catalog(self, user_id: int) -> dict[str, Any]:
         self._assert_teacher(user_id)
@@ -949,7 +935,7 @@ def _student_redemption(result: dict[str, Any]) -> dict[str, Any]:
 
 
 def _with_auto_selection(session: dict[str, Any]) -> dict[str, Any]:
-    """Add the class-list 「自動選模」 badge condition (#73): the router would run selection."""
+    """Add the class-list 「照難度選」 badge condition (#73): the router would run selection."""
     active = would_select(
         session.get("session_chat_language_models"),
         session.get("classroom_model_choice"),

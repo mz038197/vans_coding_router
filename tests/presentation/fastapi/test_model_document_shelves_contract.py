@@ -186,7 +186,7 @@ def test_a_save_stores_shelves_and_the_old_flags(world, target):
     [
         [_provider(_model(CHAT_ONE))],
         [],
-        # The six-step wizard sends the stored entries back, with more than one flag on a model.
+        # The old six-step page, open since before a deploy, sends the stored entries back with several flags on a model.
         [_provider(_model(CHAT_ONE), _model(FILES, speechTranscriptionShelf=True, realtimeTranscriptionShelf=True))],
     ],
 )
@@ -219,7 +219,7 @@ def test_wrong_shelves_are_refused_and_a_repeated_id_stays_one_time(world, targe
     assert _stored(world, target, sitting)[0]["shelves"] == {TEXT_SHELF: [CHAT_TWO, CHAT_ONE]}
 
 
-def test_an_old_document_that_the_wizard_opens_and_saves_stays_the_same(world):
+def test_an_old_document_that_is_saved_as_it_is_stays_the_same(world):
     sitting = _sign_in(world)
     entries = [
         _model(CHAT_ONE, autoTier="hard"),

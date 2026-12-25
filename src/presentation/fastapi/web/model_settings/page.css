@@ -7,6 +7,8 @@
   padding: var(--nav-height) 24px 64px;
 }
 
+/* The page itself gets the focus when it opens. */
+.model-settings:focus { outline: none; }
 .model-settings [hidden] { display: none; }
 .model-settings :is(h1, h2, h3, p, ol, ul) { margin: 0; padding: 0; }
 .model-settings :is(button, input) { margin: 0; }

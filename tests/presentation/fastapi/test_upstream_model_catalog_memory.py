@@ -28,7 +28,13 @@ from test_session_chat_language_models_editor import (
 from src.application.use_cases.portal_use_case import PortalUseCase
 from src.infrastructure.vscode.merge_chat_language_models import load_vans_template
 
+FULL_CATALOG = "/teacher/upstream-model-catalog/full"
 _OPENROUTER_KINDS = ("text", "decisions", "image", "embeddings", "speech", "transcription")
+
+
+def _ids(response) -> list[str]:
+    assert response.status_code == 200
+    return [item["id"] for item in response.json()["models"]]
 
 
 def _record_catalog_fetches(gateway):
@@ -88,12 +94,8 @@ def test_process_fills_the_catalog_before_it_accepts_requests(tmp_path):
     with TestClient(app, base_url="http://127.0.0.1", headers={"Origin": settings.public_url}) as client:
         assert events.index("fill-done") < events.index("accept")
         teacher, _, _ = _owner_session(repo)
-        response = client.get(
-            "/teacher/upstream-model-catalog",
-            cookies=_portal_cookie(repo, teacher["id"]),
-        )
-        assert response.status_code == 200
-        assert [item["id"] for item in response.json()["models"]] == ["openrouter@minimax/minimax-m3"]
+        response = client.get(FULL_CATALOG, cookies=_portal_cookie(repo, teacher["id"]))
+        assert "openrouter@minimax/minimax-m3" in _ids(response)
 
 
 def test_startup_fetches_each_portion_once_together_and_a_read_does_not_fetch_again(tmp_path):
@@ -110,21 +112,15 @@ def test_startup_fetches_each_portion_once_together_and_a_read_does_not_fetch_ag
     assert [kind for name, kind in calls if name == "openai"] == [None]
     startup_calls = len(calls)
 
-    text = client.get("/teacher/upstream-model-catalog", cookies=cookies)
-    everything = client.get(
-        "/teacher/upstream-model-catalog?output_modalities=all",
-        cookies=cookies,
-    )
-    assert text.status_code == 200
-    assert [item["id"] for item in text.json()["models"]] == ["openrouter@minimax/minimax-m3"]
-    assert [item["id"] for item in everything.json()["models"]] == [
+    assert _ids(client.get(FULL_CATALOG, cookies=cookies)) == [
+        "openrouter@minimax/minimax-m3",
         "ollama_cloud@minimax-m3:cloud",
         "openai@gpt-4o-mini-tts",
     ]
     assert len(calls) == startup_calls
 
 
-def test_a_timed_out_portion_stays_unavailable_and_saved_models_stay_editable(tmp_path):
+def test_a_provider_that_times_out_is_named_and_saved_models_stay_editable(tmp_path):
     gateway = _catalog_gateway()
     openrouter = gateway.gateways["openrouter"]
     original = openrouter.models
@@ -149,20 +145,9 @@ def test_a_timed_out_portion_stays_unavailable_and_saved_models_stay_editable(tm
     teacher, klass, session = _owner_session(repo)
     cookies = _portal_cookie(repo, teacher["id"])
 
-    catalog = client.get("/teacher/upstream-model-catalog", cookies=cookies)
-    assert catalog.status_code == 200
-    assert catalog.json()["unavailable"] is True
-    assert catalog.json()["models"] == []
-    assert catalog.json()["providers"] == ["openrouter"]
-
-    everything = client.get(
-        "/teacher/upstream-model-catalog?output_modalities=all",
-        cookies=cookies,
-    )
-    assert [item["id"] for item in everything.json()["models"]] == [
-        "ollama_cloud@minimax-m3:cloud",
-        "openai@gpt-4o-mini-tts",
-    ]
+    catalog = client.get(FULL_CATALOG, cookies=cookies)
+    assert _ids(catalog) == ["ollama_cloud@minimax-m3:cloud", "openai@gpt-4o-mini-tts"]
+    assert catalog.json()["unread_providers"] == ["openrouter"]
     stored = client.get(
         f"/teacher/classes/{klass['id']}/sessions/{session['id']}",
         cookies=cookies,
@@ -183,9 +168,7 @@ def test_failed_refresh_keeps_the_last_successful_snapshot(tmp_path):
     openrouter.models = fail_models
     asyncio.run(client.app.state.portal_use_case.fill_upstream_model_catalog())
 
-    catalog = client.get("/teacher/upstream-model-catalog", cookies=cookies)
-    assert catalog.json()["unavailable"] is False
-    assert [item["id"] for item in catalog.json()["models"]] == ["openrouter@minimax/minimax-m3"]
+    assert "openrouter@minimax/minimax-m3" in _ids(client.get(FULL_CATALOG, cookies=cookies))
 
 
 def test_successful_refresh_replaces_that_portion(tmp_path):
@@ -199,8 +182,8 @@ def test_successful_refresh_replaces_that_portion(tmp_path):
     }
     asyncio.run(client.app.state.portal_use_case.fill_upstream_model_catalog())
 
-    catalog = client.get("/teacher/upstream-model-catalog", cookies=cookies)
-    assert [item["id"] for item in catalog.json()["models"]] == ["openrouter@new/model"]
+    ids = _ids(client.get(FULL_CATALOG, cookies=cookies))
+    assert [item for item in ids if item.startswith("openrouter@")] == ["openrouter@new/model"]
 
 
 def test_refresh_does_not_change_stored_model_ids_shelves_or_order(tmp_path):
@@ -303,8 +286,6 @@ def test_catalog_refresh_waits_out_its_interval(tmp_path):
     asyncio.run(scenario())
 
 
-FULL_CATALOG = "/teacher/upstream-model-catalog/full"
-
 
 def _openrouter_lists(lists: dict[str, list[dict]], failing: set[str]):
     async def models(*, output_modalities: str | None = None):
@@ -390,23 +371,6 @@ def test_the_full_catalog_says_what_each_model_can_do(tmp_path):
             ],
         },
         "unread_providers": [],
-    }
-
-
-def test_the_wizard_still_reads_models_without_their_features(tmp_path):
-    client, repo, _gateway, _failing = _full_catalog_client(tmp_path)
-    teacher, _, _ = _owner_session(repo)
-
-    image = client.get(
-        "/teacher/upstream-model-catalog?output_modalities=image", cookies=_portal_cookie(repo, teacher["id"])
-    )
-
-    assert image.json() == {
-        "providers": ["openrouter"],
-        "models": [{"id": "openrouter@a/both", "provider": "openrouter", "name": "Both"}],
-        "unavailable": False,
-        "all_models_providers": ["ollama_cloud", "openai"],
-        "kind_split_providers": ["openrouter"],
     }
 
 

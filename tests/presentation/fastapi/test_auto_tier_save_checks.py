@@ -25,7 +25,7 @@ IMAGE = "openrouter@google/image-1"
 OLLAMA_DECISION = "ollama_cloud@clef:27b-cloud"
 OLLAMA_CHAT = "ollama_cloud@minimax-m3:cloud"
 OLLAMA_UNCLASSIFIED = "ollama_cloud@unknown:1b-cloud"
-SELECTOR_REFUSED = "自動選模架只接受 OpenRouter 或 Ollama Cloud 的決策模型"
+SELECTOR_REFUSED = "「誰來判斷」只接受 OpenRouter 或 Ollama Cloud 的決策模型"
 
 
 def _tier(tier_id, name, description="描述"):
@@ -211,7 +211,7 @@ def test_with_a_selector_every_text_shelf_model_id_needs_a_tier(tmp_path, target
     saves.assert_refused(
         target,
         _document(tiers=TWO_TIERS, selector=[JEV], models=models),
-        f"自動選模架有 Model ID 時，每個對話模型都要有難度：{STRONG}",
+        f"選了「誰來判斷」時，每個對話模型都要有難度：{STRONG}",
     )
     assert saves.save(target, _document(tiers=TWO_TIERS, models=models)).status_code == 200
 
@@ -360,8 +360,8 @@ def test_a_sitting_that_is_not_automatic_saves_unfinished_tiers_and_keeps_them(t
         ({"tiers": [_tier("a", "甲"), _tier("a", "乙")]}, "難度 id「a」重複"),
         ({"tiers": [_tier("a", 5), _tier("b", "乙")]}, "難度名稱不可空白"),
         ({"tiers": [_tier("a", "甲", ["x"]), _tier("b", "乙")]}, "難度「甲」的難度說明不可空白"),
-        ({"selector": JEV}, "自動選模架格式錯誤"),
-        ({"selector": [5]}, "自動選模架格式錯誤"),
+        ({"selector": JEV}, "「誰來判斷」格式錯誤"),
+        ({"selector": [5]}, "「誰來判斷」格式錯誤"),
         ({"tiers": TWO_TIERS, "models": [{"id": LIGHT, "autoTier": ["t-light"]}]}, f"Model ID {LIGHT} 的難度不存在"),
     ],
 )
@@ -382,7 +382,7 @@ def test_a_document_is_checked_by_the_choice_of_the_same_request(tmp_path, store
     refused = saves.patch(classroom_model_choice="automatic", session_chat_language_models=document)
 
     assert refused.status_code == 400
-    assert refused.json()["detail"] == f"自動選模架有 Model ID 時，每個對話模型都要有難度：{STRONG}"
+    assert refused.json()["detail"] == f"選了「誰來判斷」時，每個對話模型都要有難度：{STRONG}"
     assert _sitting_state(saves) == before
 
     accepted = saves.patch(classroom_model_choice="picked", session_chat_language_models=document)
@@ -397,7 +397,7 @@ def _sitting_state(saves):
 
 
 def test_one_patch_saves_the_mode_and_the_document_together(tmp_path):
-    """The wizard's 儲存 sends Classroom Model Choice and the document in one PATCH (#76)."""
+    """儲存 of the settings page sends Classroom Model Choice and the document in one PATCH (#76)."""
     saves = _Saves(tmp_path)
     assert saves.client.patch(
         saves.session_url, cookies=saves.cookies, json={"classroom_model_choice": "automatic"}

@@ -157,6 +157,4 @@ test("the Portal loads the page files, in the order that they need", () => {
   assert.ok(at[0] > 0);
   assert.deepEqual(at, [...at].sort((a, b) => a - b));
   assert.match(portalHtml, /href="\/portal\/static\/model_settings\/page\.css"/);
-  // The wizard is still the entry.
-  assert.doesNotMatch(portalHtml, /href="[^"]*model_settings=/);
 });

@@ -17,7 +17,7 @@ from src.infrastructure.auth.client_api_key import normalize_api_key
 from src.infrastructure.auth.google_oauth import GoogleOAuthService
 from src.infrastructure.config import RouterSettings
 from src.domain.decision_model import DECISION_MODEL_UNCHANGED
-from src.domain.classroom_model_choice import AUTOMATIC_MODELS, CLASSROOM_MODEL_CHOICE_UNCHANGED
+from src.domain.classroom_model_choice import CLASSROOM_MODEL_CHOICE_UNCHANGED
 from src.domain.session_model_allowlist import (
     MODEL_ALLOWLIST_UNCHANGED,
     SESSION_CHAT_LANGUAGE_MODELS_UNCHANGED,
@@ -90,8 +90,7 @@ class RouterModelTemplateRequest(BaseModel):
 class ModelDocumentUploadRequest(BaseModel):
     current: Any = None
     uploaded: Any
-    # The wizard does not send its choice (until VC-585). It then gets the full check of the tiers.
-    classroom_model_choice: str | None = AUTOMATIC_MODELS
+    classroom_model_choice: str | None = None
 
 
 class ClassRequest(BaseModel):
@@ -601,26 +600,6 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
             raise HTTPException(status_code=400, detail=str(exc)) from None
         except Exception:
             logger.exception("Upstream pools request failed")
-            raise HTTPException(status_code=500, detail="伺服器錯誤，請稍後再試") from None
-
-    @router.get("/teacher/upstream-model-catalog")
-    async def upstream_model_catalog(
-        output_modalities: str | None = None,
-        session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie),
-    ):
-        try:
-            return await portal_use_case.upstream_model_catalog(
-                current_user_id(session_user_id),
-                output_modalities=output_modalities,
-            )
-        except HTTPException:
-            raise
-        except PermissionError:
-            raise HTTPException(status_code=403, detail="權限不足") from None
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from None
-        except Exception:
-            logger.exception("Upstream Model Catalog request failed")
             raise HTTPException(status_code=500, detail="伺服器錯誤，請稍後再試") from None
 
     @router.get("/teacher/upstream-model-catalog/full")

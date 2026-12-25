@@ -347,7 +347,7 @@ def test_a_change_to_automatic_alone_checks_the_stored_document(tmp_path, choice
     refused = patch(headers, classroom_model_choice="automatic", name="新名稱")
 
     assert refused.status_code == 400
-    assert refused.json()["detail"] == f"自動選模架有 Model ID 時，每個對話模型都要有難度：{SECOND_TEXT_ID}"
+    assert refused.json()["detail"] == f"選了「誰來判斷」時，每個對話模型都要有難度：{SECOND_TEXT_ID}"
     assert state() == before
     assert before[0] == choice
 

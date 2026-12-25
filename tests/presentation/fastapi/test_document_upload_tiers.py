@@ -137,18 +137,6 @@ def test_a_file_with_only_chat_models_replaces_only_the_text_shelf(tmp_path):
     assert _tier_of(merged)[STRONG] is None
 
 
-def test_a_file_with_only_chat_models_keeps_the_flags_of_an_old_draft(tmp_path):
-    """The wizard sends a draft with no `shelves`, and reads only the flags of the answer."""
-    saves = _Saves(tmp_path)
-    draft = [{"selectorShelf": [JEV], "models": [_model(IMAGE, imageShelf=True), _model(STRONG)]}]
-
-    merged = _upload(saves, draft, CHAT_ONLY).json()
-
-    flags = {model["id"]: model.get("imageShelf") for model in _provider(merged)["models"]}
-    assert flags == {"openai@new": None, LIGHT: None, IMAGE: True}
-    assert _provider(merged)["selectorShelf"] == [JEV]
-
-
 def test_an_id_in_shelves_with_no_model_is_ignored(tmp_path):
     saves = _Saves(tmp_path)
     file = [{"shelves": {"textShelf": ["openai@gone", LIGHT], "imageShelf": ["openai@gone"]}, "models": [_model(LIGHT)]}]
@@ -164,7 +152,7 @@ def test_an_id_in_shelves_with_no_model_is_ignored(tmp_path):
         ([{"shelves": None, "models": []}], "架的格式錯誤"),
         ([{"shelves": {"chatShelf": []}, "models": []}], "不認識的架：chatShelf"),
         ([{"shelves": {"textShelf": [["x"]]}, "models": []}], "架的格式錯誤：textShelf"),
-        ([{"selectorShelf": JEV, "models": []}], "自動選模架格式錯誤"),
+        ([{"selectorShelf": JEV, "models": []}], "「誰來判斷」格式錯誤"),
         ([{"models": [{"name": "沒有 id"}]}], "模型缺少 id"),
     ],
 )
@@ -218,7 +206,7 @@ def test_illegal_uploaded_tiers_are_refused_like_a_save(tmp_path):
     saves = _Saves(tmp_path)
     tiers = [_tier("a", "同名"), _tier("b", "同名")]
 
-    response = _upload(saves, saves.stored("sitting"), _document(tiers=tiers, models=[]))
+    response = _upload(saves, saves.stored("sitting"), _document(tiers=tiers, models=[]), classroom_model_choice="automatic")
 
     assert response.status_code == 400
     assert response.json()["detail"] == "難度名稱「同名」重複"

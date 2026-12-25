@@ -458,136 +458,33 @@ def test_student_chat_lists_omit_decision_model_and_chat_rejects_it(tmp_path):
     assert allowed.status_code == 200
 
 
-def test_upstream_model_catalog_text_shelf_is_the_openrouter_filter(tmp_path):
-    client, repo, _ = _client(
-        tmp_path,
-        llm_gateway=_catalog_gateway(),
-        providers=_classroom_providers(),
-    )
+def _full_catalog(client, repo) -> dict:
     teacher, _, _ = _owner_session(repo)
-    response = client.get(
-        "/teacher/upstream-model-catalog",
-        cookies=_portal_cookie(repo, teacher["id"]),
-    )
+    response = client.get("/teacher/upstream-model-catalog/full", cookies=_portal_cookie(repo, teacher["id"]))
     assert response.status_code == 200
-    body = response.json()
-    assert body["unavailable"] is False
-    assert body["providers"] == ["openrouter"]
-    assert body["kind_split_providers"] == ["openrouter"]
-    assert body["all_models_providers"] == ["ollama_cloud", "openai"]
-    assert [item["id"] for item in body["models"]] == ["openrouter@minimax/minimax-m3"]
+    return response.json()
 
 
-def test_upstream_model_catalog_all_models_lists_providers_without_a_kind_split(tmp_path):
-    client, repo, _ = _client(
-        tmp_path,
-        llm_gateway=_catalog_gateway(),
-        providers=_classroom_providers(),
-    )
-    teacher, _, _ = _owner_session(repo)
-    response = client.get(
-        "/teacher/upstream-model-catalog?output_modalities=all",
-        cookies=_portal_cookie(repo, teacher["id"]),
-    )
-    body = response.json()
-    assert body["providers"] == ["ollama_cloud", "openai"]
-    ids = [item["id"] for item in body["models"]]
-    assert ids == ["ollama_cloud@minimax-m3:cloud", "openai@gpt-4o-mini-tts"]
-
-
-def test_upstream_model_catalog_can_request_the_openrouter_decision_shelf(tmp_path):
-    gateway = _catalog_gateway()
-    openrouter = gateway.gateways["openrouter"]
-    openrouter.models_by_modality = {
-        "decisions": {
-            "object": "list",
-            "data": [{"id": "typesafe/jev-1.13", "name": "Jev 1.13"}],
-        },
-        "text": {
-            "object": "list",
-            "data": [{"id": "minimax/minimax-m3", "name": "minimax-m3"}],
-        },
+def test_each_openrouter_list_gives_its_own_feature(tmp_path):
+    lists = {
+        "text": ("minimax/minimax-m3", "textShelf"),
+        "decisions": ("~typesafe/jev-latest", "decisionShelf"),
+        "image": ("black-forest-labs/flux.2-pro", "imageShelf"),
+        "embeddings": ("openai/text-embedding-3-small", "embeddingsShelf"),
+        "speech": ("openai/gpt-4o-mini-tts", "speechShelf"),
+        "transcription": ("openai/whisper-large-v3", "speechTranscriptionShelf"),
     }
-    client, repo, _ = _client(tmp_path, llm_gateway=gateway, providers=_classroom_providers())
-    teacher, _, _ = _owner_session(repo)
-    cookies = _portal_cookie(repo, teacher["id"])
-
-    decisions = client.get(
-        "/teacher/upstream-model-catalog?output_modalities=decisions",
-        cookies=cookies,
-    )
-    decision_ids = [item["id"] for item in decisions.json()["models"] if item["provider"] == "openrouter"]
-    assert decision_ids == ["openrouter@typesafe/jev-1.13"]
-
-    text = client.get(
-        "/teacher/upstream-model-catalog?output_modalities=text",
-        cookies=cookies,
-    )
-    text_ids = [item["id"] for item in text.json()["models"] if item["provider"] == "openrouter"]
-    assert text_ids == ["openrouter@minimax/minimax-m3"]
-
-
-def test_upstream_model_catalog_lists_image_speech_and_transcription_shelves(tmp_path):
     gateway = _catalog_gateway()
     gateway.gateways["openrouter"].models_by_modality = {
-        "image": {
-            "object": "list",
-            "data": [{"id": "black-forest-labs/flux.2-pro", "name": "Flux"}],
-        },
-        "speech": {
-            "object": "list",
-            "data": [{"id": "openai/gpt-4o-mini-tts", "name": "TTS"}],
-        },
-        "transcription": {
-            "object": "list",
-            "data": [{"id": "openai/whisper-large-v3", "name": "Whisper"}],
-        },
-        "embeddings": {
-            "object": "list",
-            "data": [{"id": "openai/text-embedding-3-small", "name": "Embed"}],
-        },
+        kind: {"object": "list", "data": [{"id": model_id, "name": kind}]} for kind, (model_id, _) in lists.items()
     }
     client, repo, _ = _client(tmp_path, llm_gateway=gateway, providers=_classroom_providers())
-    teacher, _, _ = _owner_session(repo)
-    cookies = _portal_cookie(repo, teacher["id"])
 
-    image = client.get(
-        "/teacher/upstream-model-catalog?output_modalities=image",
-        cookies=cookies,
-    )
-    assert image.status_code == 200
-    assert image.json()["providers"] == ["openrouter"]
-    assert [item["id"] for item in image.json()["models"]] == [
-        "openrouter@black-forest-labs/flux.2-pro"
-    ]
+    models = _full_catalog(client, repo)["models"]
 
-    speech = client.get(
-        "/teacher/upstream-model-catalog?output_modalities=speech",
-        cookies=cookies,
-    )
-    assert speech.json()["providers"] == ["openrouter"]
-    assert [item["id"] for item in speech.json()["models"]] == [
-        "openrouter@openai/gpt-4o-mini-tts"
-    ]
-
-    transcription = client.get(
-        "/teacher/upstream-model-catalog?output_modalities=speech_transcription",
-        cookies=cookies,
-    )
-    assert transcription.json()["providers"] == ["openrouter"]
-    assert [item["id"] for item in transcription.json()["models"]] == [
-        "openrouter@openai/whisper-large-v3"
-    ]
-
-    embeddings = client.get(
-        "/teacher/upstream-model-catalog?output_modalities=embeddings",
-        cookies=cookies,
-    )
-    assert embeddings.status_code == 200
-    assert embeddings.json()["providers"] == ["openrouter"]
-    assert [item["id"] for item in embeddings.json()["models"]] == [
-        "openrouter@openai/text-embedding-3-small"
-    ]
+    assert {item["id"]: item["features"] for item in models if item["provider"] == "openrouter"} == {
+        f"openrouter@{model_id}": [feature] for model_id, feature in lists.values()
+    }
 
 
 def test_non_openrouter_shelf_check_is_saved(tmp_path):
@@ -645,26 +542,6 @@ def test_one_model_id_cannot_sit_on_two_shelves(tmp_path):
     assert rejected.json()["detail"] == "一個 Model ID 只能屬於一個架"
 
 
-def test_upstream_model_catalog_includes_openrouter_jev_ids(tmp_path):
-    gateway = _catalog_gateway()
-    gateway.gateways["openrouter"].models_response["data"].append(
-        {"id": "typesafe/jev-1.13", "name": "Jev 1.13"}
-    )
-    gateway.gateways["openrouter"].models_response["data"].append(
-        {"id": "~typesafe/jev-latest", "name": "Jev Latest"}
-    )
-    client, repo, _ = _client(tmp_path, llm_gateway=gateway, providers=_classroom_providers())
-    teacher, _, _ = _owner_session(repo)
-    response = client.get(
-        "/teacher/upstream-model-catalog",
-        cookies=_portal_cookie(repo, teacher["id"]),
-    )
-    ids = [item["id"] for item in response.json()["models"]]
-    assert "openrouter@minimax/minimax-m3" in ids
-    assert "openrouter@typesafe/jev-1.13" in ids
-    assert "openrouter@~typesafe/jev-latest" in ids
-
-
 def test_session_chat_language_models_accept_openrouter_jev_ids(tmp_path):
     client, repo, _ = _client(tmp_path)
     teacher, klass, session = _owner_session(repo)
@@ -698,21 +575,17 @@ class _AllChatProvidersFailedGateway:
         }
 
 
-def test_catalog_is_unavailable_when_every_chat_provider_fails(tmp_path):
+def test_the_catalog_names_each_provider_that_fails(tmp_path):
     client, repo, _ = _client(
         tmp_path,
         llm_gateway=_AllChatProvidersFailedGateway(),
         providers=_classroom_providers(),
     )
-    teacher, _, _ = _owner_session(repo)
-    catalog = client.get(
-        "/teacher/upstream-model-catalog",
-        cookies=_portal_cookie(repo, teacher["id"]),
-    )
-    assert catalog.status_code == 200
-    assert catalog.json()["unavailable"] is True
-    assert catalog.json()["models"] == []
-    assert catalog.json()["providers"] == ["openrouter"]
+
+    catalog = _full_catalog(client, repo)
+
+    assert sorted(catalog["unread_providers"]) == ["ollama_cloud", "openrouter"]
+    assert [item["id"] for item in catalog["models"]] == ["openai@gpt-4o-mini-tts"]
 
 
 def test_catalog_fetch_failure_does_not_clear_stored_rows(tmp_path):
@@ -730,28 +603,18 @@ def test_catalog_fetch_failure_does_not_clear_stored_rows(tmp_path):
     assert stored.status_code == 200
     assert stored.json()["session_chat_language_models"] == load_vans_template()
 
-    catalog = client.get("/teacher/upstream-model-catalog", cookies=cookies)
+    catalog = client.get("/teacher/upstream-model-catalog/full", cookies=cookies)
     assert catalog.status_code == 200
-    assert catalog.json()["unavailable"] is True
+    assert sorted(catalog.json()["unread_providers"]) == ["ollama_cloud", "openai", "openrouter"]
     assert catalog.json()["models"] == []
     assert stored.json()["session_chat_language_models"][0]["models"]
 
 
-def test_portal_session_row_shows_session_chat_language_models_editor(tmp_path):
+def test_portal_session_row_opens_the_model_settings_page(tmp_path):
     client, _, _ = _client(tmp_path)
     html = client.get("/portal").text
     assert "session-layout" in html
-    assert 'id="editSessionChatModelsModal"' in html
-    assert "beginEditSessionChatLanguageModels" in html
-    assert "downloadSessionChatModelsTemplate" in html
-    assert "downloadCurrentSessionChatModels" in html
-    assert 'id="sessionChatModelsUploadBtn"' in html
-    assert 'role="menuitem" id="sessionChatModelsUploadBtn">上傳清單…' in html
-    assert "downloadSessionChatModelsTemplate()\">下載範本" in html
-    assert "downloadCurrentSessionChatModels()\">下載目前清單" in html
-    assert 'onclick="requestCloseSessionChatModelsModal()">取消' in html
-    assert 'onclick="saveSessionChatLanguageModels()">儲存' in html
-    assert 'id="modelWizardSteps"' in html
-    assert "model-editor-col" not in html
+    assert 'id="modelSettingsPage"' in html
+    assert "openModelSettings('${classId}/${session.id}')" in html
     assert "session_chat_language_models" in html
     assert 'id="sessionChatModelsJson"' not in html

@@ -523,7 +523,7 @@ class VoiceConversationDisabledError(VoiceConversationError):
 class VoiceConversationModelNotAllowedError(VoiceConversationError):
     def __init__(self, choice: str | None):
         reason = (
-            "這堂課的模型選擇是「自動」，所以語音對話（Realtime）的模型只能用 vcr-auto。"
+            "這堂課的設定是「自動選」，所以語音對話（Realtime）的模型只能用 vcr-auto。"
             if choice == AUTOMATIC_MODELS
             else "這個模型不是你可以用的語音對話（Realtime）模型，所以不能開始對話。"
         )
@@ -571,7 +571,7 @@ class RealtimeTranslationDisabledError(RealtimeTranslationError):
 class RealtimeTranslationModelNotAllowedError(RealtimeTranslationError):
     def __init__(self, choice: str | None):
         super().__init__(
-            "這堂課的模型選擇是「自動」，所以即時口譯的模型只能用 vcr-auto"
+            "這堂課的設定是「自動選」，所以即時口譯的模型只能用 vcr-auto"
             if choice == AUTOMATIC_MODELS
             else "這個模型不是你可以用的即時口譯模型，所以不能開始口譯",
             status_code=403,

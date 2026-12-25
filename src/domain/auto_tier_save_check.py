@@ -57,13 +57,13 @@ def check_auto_tier_document(
     already_stored = set(selector_shelf_ids(previous))
     for model_id in selector:
         if model_id not in already_stored and model_id not in decision_model_ids:
-            raise ValueError(f"自動選模架只接受 OpenRouter 或 Ollama Cloud 的決策模型：{model_id}")
+            raise ValueError(f"「誰來判斷」只接受 OpenRouter 或 Ollama Cloud 的決策模型：{model_id}")
 
     if selector:
         for model in text_shelf_models(document):
             if AUTO_TIER_KEY not in model:
                 raise ValueError(
-                    f"自動選模架有 Model ID 時，每個對話模型都要有難度：{model['id']}"
+                    f"選了「誰來判斷」時，每個對話模型都要有難度：{model['id']}"
                 )
 
 
@@ -128,4 +128,4 @@ def _check_selector_shelf_shape(raw: Any) -> None:
     if not isinstance(raw, list) or not all(
         isinstance(model_id, str) and model_id.strip() for model_id in raw
     ):
-        raise ValueError("自動選模架格式錯誤")
+        raise ValueError("「誰來判斷」格式錯誤")

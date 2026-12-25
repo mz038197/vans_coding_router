@@ -49,8 +49,8 @@ def _memory(models: _ScriptedModels, *, models_fn=None, **kwargs) -> UpstreamMod
     return UpstreamModelCatalogMemory(lambda: settings, gateway, fetch_timeout_sec=0.2, **kwargs)
 
 
-def _model_ids(memory: UpstreamModelCatalogMemory, requested: str = "all") -> list[str]:
-    return [item["id"] for item in memory.read(requested)["models"]]
+def _model_ids(memory: UpstreamModelCatalogMemory) -> list[str]:
+    return [item["id"] for item in memory.read_all()["models"]]
 
 
 def test_a_transient_failure_is_tried_again_and_a_later_success_updates_the_round(caplog):
@@ -72,7 +72,7 @@ def test_an_auth_failure_is_not_tried_again():
     asyncio.run(memory.fill())
 
     assert models.calls == [None]
-    assert memory.read("all")["unavailable"] is True
+    assert memory.read_all()["unread_providers"] == ["openai"]
 
 
 def test_a_portion_is_tried_at_most_three_times_in_one_round():
@@ -88,7 +88,7 @@ def test_a_portion_is_tried_at_most_three_times_in_one_round():
     asyncio.run(memory.fill())
 
     assert models.calls == [None, None, None]
-    assert memory.read("all")["unavailable"] is True
+    assert memory.read_all()["unread_providers"] == ["openai"]
 
 
 def test_each_openrouter_kind_is_tried_again_on_its_own():
@@ -108,7 +108,7 @@ def test_each_openrouter_kind_is_tried_again_on_its_own():
 
     assert models.calls.count("image") == 2
     assert models.calls.count("text") == 1
-    assert _model_ids(memory, "image") == ["openrouter@image-model"]
+    assert "openrouter@image-model" in _model_ids(memory)
 
 
 def test_a_retry_that_would_pass_the_budget_gives_up():
@@ -118,7 +118,7 @@ def test_a_retry_that_would_pass_the_budget_gives_up():
     asyncio.run(memory.fill())
 
     assert models.calls == [None]
-    assert memory.read("all")["unavailable"] is True
+    assert memory.read_all()["unread_providers"] == ["openai"]
 
 
 def test_a_timed_out_attempt_is_tried_again_within_the_budget():
@@ -191,4 +191,4 @@ def test_a_configuration_failure_is_not_tried_again():
     asyncio.run(memory.fill())
 
     assert models.calls == [None]
-    assert memory.read("all")["unavailable"] is True
+    assert memory.read_all()["unread_providers"] == ["openai"]

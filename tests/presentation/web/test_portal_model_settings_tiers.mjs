@@ -217,6 +217,10 @@ test("the tab 誰來判斷: the time limit, the order and the models to add", ()
   assert.match(textOf(feature(open(), { tab: "judge", catalog: null })), /正在讀取模型清單/);
 });
 
+test("誰來判斷 says what the test of a judge showed", () => {
+  assert.match(textOf(feature(open(), { tab: "judge" })), /64 題對 63 題/);
+});
+
 test("the left side has a dot for a problem of 文字對話", () => {
   const dots = (draft) => (view.navHtml(contextOf(draft)).match(/ms-dot/g) ?? []).length;
   assert.equal(dots(open()), 0);

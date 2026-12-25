@@ -12,7 +12,6 @@ for (const file of ["catalog.js", "tiers.js", "draft.js", "settings_file.js", "v
   vm.runInContext(read(`model_settings/${file}`), context);
 }
 const { draft: rules, page, view, tiersView } = window.VansModelSettings;
-const portalHtml = read("portal.html");
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const textOf = (html) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 
@@ -145,68 +144,4 @@ test("the page of the template has its own frame", () => {
   const css = read("model_settings/page.css");
   assert.match(css, /\.model-settings\.is-template\s*\{[^}]*border:[^}]*var\(--brand-yellow\)/);
   assert.match(css, /\.is-template \.ms-top\s*\{[^}]*var\(--brand-yellow\)/);
-});
-
-// The functions of the Portal, with only the elements that they use.
-function portal(search) {
-  const shown = [];
-  const mounted = [];
-  const focused = [];
-  const classes = new Set(["has-model-settings"]);
-  const host = { hidden: true };
-  const elements = {
-    modelSettingsPage: host,
-    teacher: { classList: { contains: () => false } },
-    courseSelect: { options: [{ value: "12" }], value: "", focus: () => focused.push("courseSelect") },
-  };
-  const box = vm.createContext({
-    window: { VansModelSettings: { page: { ...page, mount: (options) => mounted.push(options) } } },
-    location: { search, pathname: "/portal" },
-    history: { replaceState: (_state, _title, url) => { box.location.search = url.split("?")[1] ?? ""; } },
-    document: {
-      getElementById: (id) => elements[id],
-      querySelector: (selector) => ({ focus: () => focused.push(selector) }),
-      body: { classList: { add: (name) => classes.add(name), remove: (name) => classes.delete(name) } },
-    },
-    api: async () => plain(OLD_TEMPLATE),
-    showTab: (id) => shown.push(id),
-    downloadTextFile() {},
-    portalLeaving: false,
-  });
-  const functions = ["openModelSettingsFromUrl", "modelSettingsPlace", "leaveModelSettings"].map((name) => {
-    const found = portalHtml.match(new RegExp(`    function ${name}\\([\\s\\S]*?\\n    }\\n`));
-    assert.ok(found, `missing function ${name}`);
-    return found[0];
-  });
-  vm.runInContext(`let routerModelTemplate = ['old']; ${functions.join("\n")}
-    this.open = openModelSettingsFromUrl; this.cached = () => routerModelTemplate;`, box);
-  return { box, host, shown, mounted, focused, classes };
-}
-
-for (const [place, tab] of [["key", "keyTab"], ["course", "classTab"]]) {
-  test(`the template opened from ${tab} goes back there`, async () => {
-    const { box, host, shown, mounted, focused, classes } = portal(`?model_settings=template/${place}`);
-    box.open();
-    assert.equal(host.hidden, false);
-    const [{ source, onLeave }] = mounted;
-    assert.equal(source.isTemplate, true);
-    onLeave();
-    assert.deepEqual(shown, [tab]);
-    assert.deepEqual(focused, [`#${tab} .open-model-template`]);
-    assert.equal(host.hidden, true);
-    assert.equal(box.location.search, "");
-    assert.equal(classes.size, 0);
-    // The usage list reads the model names again, because the template can be new.
-    assert.equal(box.cached(), null);
-    assert.match(portalHtml.split(`<div id="${tab}"`)[1].split(/<div id="\w+Tab"/)[0], /class="[^"]*open-model-template/);
-  });
-}
-
-test("the page of a class still goes back to its course", () => {
-  const { box, shown, mounted, focused } = portal("?model_settings=12/34");
-  box.open();
-  assert.ok(!mounted[0].source.isTemplate);
-  mounted[0].onLeave();
-  assert.deepEqual(shown, ["classTab"]);
-  assert.deepEqual(focused, ["courseSelect"]);
 });

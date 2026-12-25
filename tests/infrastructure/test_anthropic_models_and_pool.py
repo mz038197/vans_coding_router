@@ -104,7 +104,7 @@ async def test_an_unreachable_models_call_raises_a_transport_error(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_the_catalog_lists_anthropic_models_under_all_models_only(monkeypatch):
+async def test_the_catalog_lists_anthropic_models_for_chat_only(monkeypatch):
     gateway = _gateway(monkeypatch, _FakeAnthropic())
     settings = RouterSettings(providers={"anthropic": _PROVIDER})
     memory = UpstreamModelCatalogMemory(
@@ -113,13 +113,9 @@ async def test_the_catalog_lists_anthropic_models_under_all_models_only(monkeypa
 
     await memory.fill()
 
-    assert [item["id"] for item in memory.read("all")["models"]] == [
-        "anthropic@claude-opus-5-5",
-        "anthropic@claude-haiku-5",
-    ]
-    for kind in ("image", "embeddings", "speech", "speech_transcription", "decisions"):
-        assert memory.read(kind)["models"] == []
-    assert [(item["features"], item["types"]) for item in memory.read_all()["models"]] == [
+    models = memory.read_all()["models"]
+    assert [item["id"] for item in models] == ["anthropic@claude-opus-5-5", "anthropic@claude-haiku-5"]
+    assert [(item["features"], item["types"]) for item in models] == [
         (["textShelf"], ["vision", "thinking"]),
         (["textShelf"], []),
     ]

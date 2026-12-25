@@ -110,33 +110,6 @@ class UpstreamModelCatalogMemory:
             reasons = "\n\n".join(reason for _name, reason in failed)
             logger.error(f"Upstream Model Catalog round did not update: {names}\n{reasons}")
 
-    def read(self, requested: str) -> dict[str, Any]:
-        """The models of one kind, for the six-step wizard. It goes away with the wizard (ADR 0122)."""
-        kind_split, all_models_providers = self._provider_groups()
-        if requested == "all":
-            providers = all_models_providers
-            kind: str | None = None
-        else:
-            providers = kind_split
-            kind = requested
-        snapshots = self._snapshots
-        models: list[dict[str, Any]] = []
-        failed: list[str] = []
-        for name in providers:
-            snapshot = snapshots.get((name, kind))
-            if snapshot is None:
-                failed.append(name)
-                continue
-            models.extend(item.entry() for item in snapshot)
-        unavailable = bool(providers) and not models and set(providers) <= set(failed)
-        return {
-            "providers": providers,
-            "models": models,
-            "unavailable": unavailable,
-            "all_models_providers": all_models_providers,
-            "kind_split_providers": kind_split,
-        }
-
     def read_all(self) -> dict[str, Any]:
         """Each model of the enabled providers once, with what it can do (ADR 0123)."""
         kind_split, all_models = self._provider_groups()
