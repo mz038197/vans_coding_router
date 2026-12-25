@@ -76,7 +76,7 @@ providers:
 web_search:
   api_key_env: "TAVILY_API_KEY"
 
-# Prices of Voice Conversations (ADR 0118), from https://developers.openai.com/api/docs/pricing on
+# Prices of Voice Conversations (ADR 0118) and Realtime Translations (ADR 0120), from https://developers.openai.com/api/docs/pricing on
 # 2026-12-24. Change them when OpenAI does: the costs that are stored already do not change.
 # A model that is not here can be used, and its cost is unknown. A bad price stops the start.
 realtime:
@@ -99,3 +99,6 @@ realtime:
   # Captions of the person's words: US dollars for one minute.
   caption_prices:
     "openai@gpt-transcribe": 0.0045
+  # Realtime Translations: US dollars for one minute of sound, with silence.
+  translation_prices:
+    "openai@gpt-realtime-translate": 0.034

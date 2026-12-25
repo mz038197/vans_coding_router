@@ -492,11 +492,15 @@ class LiveRequestTooLargeError(LiveError):
         super().__init__(message, status_code=413, code="live_request_too_large")
 
 
-class VoiceConversationError(AppError):
-    """A refusal of a Voice Conversation. `code` is also the reason of the close."""
+class RelayedSessionError(AppError):
+    """Why a session whose sound the router relays is refused or ended. `code` is also the reason of the close."""
 
     def __init__(self, message: str, *, status_code: int, code: str):
         super().__init__(message=message, status_code=status_code, code=code)
+
+
+class VoiceConversationError(RelayedSessionError):
+    """A refusal or an end of a Voice Conversation."""
 
 
 def _how_to_get_captions(choice: str | None) -> str:
@@ -549,6 +553,48 @@ class VoiceConversationNoCaptionsError(VoiceConversationError):
 class VoiceConversationUserRequiredError(VoiceConversationError):
     def __init__(self, message: str = "這把金鑰沒有對應的使用者，所以不能開始語音對話"):
         super().__init__(message, status_code=403, code="voice_conversation_user_required")
+
+
+class RealtimeTranslationError(RelayedSessionError):
+    """A refusal or an end of a Realtime Translation (ADR 0120)."""
+
+
+class RealtimeTranslationDisabledError(RealtimeTranslationError):
+    def __init__(self) -> None:
+        super().__init__(
+            "沒有勾選即時口譯的模型，所以不能開始口譯。課堂的模型由老師勾選",
+            status_code=403,
+            code="realtime_translation_disabled",
+        )
+
+
+class RealtimeTranslationModelNotAllowedError(RealtimeTranslationError):
+    def __init__(self, choice: str | None):
+        super().__init__(
+            "這堂課的模型選擇是「自動」，所以即時口譯的模型只能用 vcr-auto"
+            if choice == AUTOMATIC_MODELS
+            else "這個模型不是你可以用的即時口譯模型，所以不能開始口譯",
+            status_code=403,
+            code="model_not_allowed",
+        )
+
+
+class RealtimeTranslationNotSupportedError(RealtimeTranslationError):
+    def __init__(self) -> None:
+        super().__init__(
+            "即時口譯目前只支援 OpenAI 的模型，請老師改勾 openai@ 開頭的模型",
+            status_code=400,
+            code="realtime_translation_not_supported",
+        )
+
+
+class RealtimeTranslationUserRequiredError(RealtimeTranslationError):
+    def __init__(self) -> None:
+        super().__init__(
+            "這把金鑰沒有對應的使用者，所以不能開始即時口譯",
+            status_code=403,
+            code="realtime_translation_user_required",
+        )
 
 
 class DecisionDisabledError(AppError):

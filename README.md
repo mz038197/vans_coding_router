@@ -84,7 +84,7 @@ Examples:
 
 Bare names such as `qwen3-coder-next` are rejected with **400**. Use `GET /v1/models` to copy prefixed IDs.
 
-[Voice Conversations](#voice-conversations) use the keys of the `openai` provider, so they need no key of their own. Their prices are in the same file, in US dollars:
+[Voice Conversations](#voice-conversations) and [Realtime Translation](#realtime-translation) use the keys of the `openai` provider, so they need no key of their own. Their prices are in the same file, in US dollars:
 
 ```yaml
 realtime:
@@ -98,6 +98,8 @@ realtime:
       text_output: 24.00
   caption_prices: # for one minute
     "openai@gpt-transcribe": 0.0045
+  translation_prices: # for one minute of the sound that a Realtime Translation sends, with silence
+    "openai@gpt-realtime-translate": 0.034
 ```
 
 Change them when OpenAI does. The costs that are stored already do not change. A model without a price works, but its cost is unknown. A price entry that is wrong or not complete stops the start of the router.
@@ -133,6 +135,8 @@ Supported endpoints:
 - `WS /v1/realtime?model=openai@gpt-realtime-2.1` (talk with a realtime model by sound; needs a realtime-shelf Model ID or `vcr-auto`; see [Voice Conversations](#voice-conversations))
 - `GET /v1/realtime/models` (the realtime-shelf Model IDs for Voice Conversations)
 - `GET /v1/realtime/usage` (the estimated cost of your Voice Conversations this month)
+- `WS /v1/realtime/translations?model=openai@gpt-realtime-translate` (speak one language and hear another one at once; needs a Model ID on the shelf 即時口譯, or `vcr-auto`; see [Realtime Translation](#realtime-translation))
+- `GET /v1/realtime/translations/models` (the Model IDs of the shelf 即時口譯)
 - `GET /v1/live/models`
 - `POST /v1/live/sessions` (start a GPT-Live call over WebRTC; needs a live-shelf Model ID, e.g. `openai@gpt-live-1.2`, or `vcr-auto`; see [Live Calls](#live-calls))
 - `POST /v1/live/sessions/{call_id}/heartbeat` (every 15 seconds)
@@ -253,7 +257,7 @@ When the router refuses an event, it sends an `error` event with `code`, `messag
 | `voice_conversation_setting_refused` | A field, a value or an event is not allowed |
 | `voice_conversation_message_unreadable` | The message is binary or is not a JSON object |
 
-**The end**: the router ends a forgotten conversation by itself. A person has one conversation at a time, over all sittings and keys. You can start a new one at once, but it does not know the earlier one. The earlier one ends when OpenAI takes the new one. A new one that is refused changes nothing. In all the cases below, the router sends an `error` event with `code` and `message`, and then closes the socket. The close reason is the same `code`.
+**The end**: the router ends a forgotten conversation by itself. A person has one conversation at a time, over all sittings and keys. You can start a new one at once, but it does not know the earlier one. The earlier one ends when OpenAI takes the new one. A new one that is refused changes nothing. The same is true when the router already sees that the new one is over at the time that OpenAI takes it. In all the cases below, the router sends an `error` event with `code` and `message`, and then closes the socket. The close reason is the same `code`.
 
 **The end for a program that reads slowly**: at the end, the router drops the sound that it could not send within 1 second. So the last words of the model can be cut off. The text events still come, and then the reason. Sound that is already on its way comes before them. The router waits up to 2 minutes for your program to read all of it. After that, it drops the connection without a reason. Captions have the same 2 minutes.
 
@@ -292,6 +296,166 @@ The router checks the key and the shelf every 15 seconds. It does not do this fo
 | `has_incomplete_usage` | `true`: the usage of an answer or a caption is missing, or the router cannot be sure that it is complete. The real cost can be higher |
 
 The bill of OpenAI is the final one. The router stores no sound. It stores the text of both sides as a Prompt Log when the sitting has Prompt Logs on, and always for a Personal API Key. Without captions, your spoken words are not in it.
+
+### Realtime Translation
+
+A person speaks one language and hears another one at once, through the router. The Portal calls it 即時口譯. A program uses the events of [OpenAI Realtime Translation](https://developers.openai.com/api/docs/guides/realtime-translation) over a WebSocket. The teacher must check a model on the shelf 即時口譯. A Personal API Key uses the Router Model Template of its holder.
+
+This program translates what the microphone hears, plays the translated sound and prints the translated text. Install the packages with `pip install "websockets>=14" sounddevice`, and put your `vcr_sk_...` key into the environment variable `OPENAI_API_KEY`. Use headphones, so that the microphone does not hear the translation. Press Ctrl+C to stop.
+
+```python
+import asyncio, base64, json, os, signal
+import sounddevice, websockets
+
+URL = "wss://ai.vanscoding.com/v1/realtime/translations?model=vcr-auto"  # Picked Models: a Model ID from GET /v1/realtime/translations/models
+HEADERS = {"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"}
+LANGUAGE = "en"  # The language that you want to hear
+SOUND = {"samplerate": 24000, "channels": 1, "dtype": "int16"}
+
+
+async def main():
+    loop = asyncio.get_running_loop()
+    spoken, translated, stopped = asyncio.Queue(), asyncio.Queue(), asyncio.Event()
+    signal.signal(signal.SIGINT, lambda *_: loop.call_soon_threadsafe(stopped.set))
+
+    def heard(sound, *_):  # The microphone calls it 5 times a second, also when nobody speaks
+        loop.call_soon_threadsafe(spoken.put_nowait, bytes(sound))
+
+    async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
+        async def send(event):
+            await ws.send(json.dumps(event))
+
+        async def speak():
+            try:
+                await send({"type": "session.update", "session": {"audio": {"output": {"language": LANGUAGE}}}})
+                while not stopped.is_set():
+                    sound = base64.b64encode(await spoken.get()).decode()
+                    await send({"type": "session.input_audio_buffer.append", "audio": sound})
+                await send({"type": "session.close"})  # OpenAI still sends the last translation
+            except websockets.ConnectionClosed:
+                pass  # The loop below prints the reason
+
+        async def play():
+            while (sound := await translated.get()) is not None:
+                await asyncio.to_thread(speaker.write, sound)
+
+        with (
+            sounddevice.RawInputStream(**SOUND, blocksize=4800, callback=heard),
+            sounddevice.RawOutputStream(**SOUND) as speaker,
+        ):
+            speaking, playing = asyncio.create_task(speak()), asyncio.create_task(play())
+            try:
+                async for message in ws:
+                    event = json.loads(message)
+                    if event["type"] == "session.output_audio.delta":
+                        translated.put_nowait(base64.b64decode(event["delta"]))
+                    elif event["type"] == "session.output_transcript.delta":
+                        print(event["delta"], end="", flush=True)
+                    elif event["type"] == "error":  # The translation goes on, or the router closes the connection
+                        print("\n" + event["error"]["message"])
+            except websockets.ConnectionClosed as closed:
+                print("\nThe connection ended:", closed)
+            translated.put_nowait(None)
+            await playing  # Play the sound that still waits
+            await speaking
+
+
+asyncio.run(main())
+```
+
+Send sound all the time, also silence. When a program sends nothing in a pause, OpenAI joins the sound before and after it. Read the events in a task of their own, also while your program plays the sound.
+
+The key can also be in the address (`&api_key=<key>`) or in the header `x-api-key`, as for a [Voice Conversation](#voice-conversations). Do not share or log an address that has a key in it.
+
+**Models**: this address gives only a translation, and no other address gives one. `vcr-auto` takes the first OpenAI model of the shelf 即時口譯 that is available. `GET /v1/realtime/translations/models` follows the same rules as `GET /v1/realtime/models`, for the shelf 即時口譯. It can also list a model that is not an OpenAI model. The router refuses that model.
+
+**What your program can send**: only these three events, each with an optional `event_id`.
+
+| Event | What it does |
+|-------|--------------|
+| `session.input_audio_buffer.append` | Sends sound in `audio`: base64 of 24 kHz mono PCM16 (little-endian). 1 second is 48,000 bytes before base64. The format cannot change. The base64 must be strict: the standard alphabet with its `=` at the end, no line breaks and no `data:` prefix |
+| `session.update` | Changes the settings in the next table, at any time. A field that is not in the event keeps its value |
+| `session.close` | Ends the translation |
+
+| Field of `session.update` | What the router does |
+|---------------------------|----------------------|
+| `session.audio.output.language` | The language of the translation. **It is English (`en`) when you set nothing.** The router does not check the code, such as `ja`, `ko` or `zh`. When OpenAI refuses it, you get the `error` event of OpenAI |
+| `session.audio.input.transcription` | The text of the original words. It is off by default. An object turns it on, and null turns it off. The model is always `gpt-realtime-whisper`: use `{}` or name that model |
+| `session.audio.input.noise_reduction` | Less noise. Use `{"type": "near_field"}` for a headset and `{"type": "far_field"}` for a laptop or a room microphone. `strength` is optional, from 0 to 1. Null turns it off |
+
+For example, this event changes the language to Japanese, and turns on the original words and the noise reduction:
+
+```json
+{"type": "session.update", "session": {"audio": {
+  "input": {"transcription": {}, "noise_reduction": {"type": "near_field"}},
+  "output": {"language": "ja"}
+}}}
+```
+
+**What your program gets**: the events of OpenAI.
+
+| Event | Meaning |
+|-------|---------|
+| `session.output_audio.delta` | Translated sound in `delta`: base64 of 24 kHz mono PCM16 |
+| `session.output_transcript.delta` | Translated text in `delta`. Put the parts together without spaces |
+| `session.input_transcript.delta` | The original words in `delta`, only when you turned them on |
+| `session.created`, `session.updated` | The settings now |
+| `session.closed` | The translation ended, and nothing comes after it |
+| `error` | A refused event or setting, or the reason of the end |
+
+When the router refuses an event, it sends an `error` event with `code`, `message`, `param` (the path of the field) and `event_id` (the one of your event). OpenAI does not get any part of that event, and **the translation goes on**. OpenAI's own `error` events also pass through, and most of them do not end the translation.
+
+| Code | Meaning |
+|------|---------|
+| `realtime_translation_setting_refused` | A field, a value or an event is not allowed, or `audio` is not strict base64 |
+| `realtime_translation_message_unreadable` | The message is binary or is not a JSON object |
+
+**Limits**:
+
+- You cannot choose the voice. It follows the voice of the speaker.
+- When you speak the target language, there can be no translation. In a test on 2026-12-25, English into English gave no text, and only silence. After 3 minutes without translated text, the translation ends.
+- The router does not convert Chinese text. A translation into Chinese (`zh`) can be in simplified or in traditional characters, as OpenAI sends it. In a test on 2026-12-25 it was simplified. OpenAI refuses `zh-TW` and `zh-Hant`.
+- One translation has one target language. Two people who speak two languages cannot use one translation for both directions.
+
+**The end**: a translation ends by itself at the first of these limits. You can connect again at once.
+
+- 15 minutes on the clock.
+- 15 minutes of sound that you sent, with silence. A program that sends a recording faster than a person speaks gets there sooner.
+- 3 minutes without new translated text. Sound that you send does not count as use.
+
+A person has one translation at a time, over all sittings and keys. The earlier one ends when OpenAI takes the new one. A new one that is refused changes nothing. The same is true when the router already sees that the new one is over at the time that OpenAI takes it. A translation and a Voice Conversation do not end each other.
+
+To end a translation and get its last part, send `session.close` and read until `session.closed`. The router then closes the socket with the code 1000. A program that closes the socket itself does not get the last part.
+
+In all the cases below, the router sends an `error` event with `code` and `message`, and then closes the socket. The close reason is the same `code`. When the router ends a translation, the reason comes at once. The last translated text is then only in the Prompt Log.
+
+| Code | Close code | Meaning |
+|------|------------|---------|
+| `realtime_translation_idle` | 1008 | 3 minutes without new translated text |
+| `realtime_translation_time_limit` | 1008 | 15 minutes from the start |
+| `realtime_translation_sound_limit` | 1008 | 15 minutes of sound, with silence |
+| `realtime_translation_replaced` | 1008 | You started a newer translation, and OpenAI took it |
+| `realtime_translation_too_slow` | 1008 | Your program reads too slowly: more than 8 MB of events (about 2 minutes of sound) wait for it. The limit is lower when many programs are slow at the same time |
+| `realtime_translation_class_ended` | 1008 | The sitting ended, or its start moved to later |
+| `realtime_translation_key_invalid` | 1008 | The key does not work any more |
+| `realtime_translation_model_removed` | 1008 | The teacher unchecked the model in use |
+| `realtime_translation_check_failed` | 1008 | The router could not check the key and the sitting, three times in a row. Connect again later |
+| `invalid_api_key` | 1008 | At the start: the key is wrong or expired, or the sitting has not started |
+| `realtime_translation_disabled` | 1008 | At the start: no model is on the shelf 即時口譯 for this key |
+| `model_not_allowed` | 1008 | At the start: this key cannot use this model name for a translation. A sitting with Automatic Models accepts only `vcr-auto`. A sitting with Picked Models accepts only the Model IDs on the shelf. A Personal API Key accepts `vcr-auto` and the Model IDs on the shelf |
+| `realtime_translation_not_supported` | 1008 | At the start: the model is not an OpenAI model. For `vcr-auto`: the shelf has no OpenAI model |
+| `realtime_translation_user_required` | 1008 | At the start: the key has no holder |
+| `invalid_model_id` | 1008 | At the start: the configuration of the router has no provider `openai` |
+| `upstream_busy` | 1013 | At the start: all connections of the router to OpenAI are in use. Try again later |
+| `upstream_unavailable` | 1013 | The router cannot reach OpenAI, or the connection ended |
+| `upstream_error` | 1011 | OpenAI refused or ended the translation. `message` gives the reason |
+| `realtime_proxy_error` | 1011 | An error in the router |
+
+The router checks the key and the shelf every 15 seconds. A program that reads slowly at the end follows the rules of a Voice Conversation: the router can drop sound, and waits up to 2 minutes for the program to read the rest.
+
+**Usage**: there is no monthly limit. The router estimates the cost from the length of the sound that it sends to OpenAI, with silence, and the [price for one minute](#configuration). The usage table of a class in the Portal has a column 即時口譯 with the minutes and the estimated cost in US dollars. `GET /v1/realtime/usage` does not include translations. The text of the original words costs extra: about US$0.017 for one minute of sound in a test on 2026-12-25. The estimate does not include this cost. The bill of OpenAI is the final one.
+
+The router stores no sound. It stores the translated text as a Prompt Log when the sitting has Prompt Logs on, and always for a Personal API Key. The original words are in it only when you turned them on.
 
 ### Live Calls
 

@@ -328,7 +328,7 @@ test("prompt logging toggle does not start personal API Key", () => {
   assert.doesNotMatch(source, /\breloadSessionViews\s*\(/);
 });
 
-test("the sitting's capability chips name Live, Realtime and the two speech shelves", () => {
+test("the sitting's capability chips name Live, Realtime, Realtime Translation and the two speech shelves", () => {
   const cell = extractNamedFunction(portalHtml, "sessionCapabilitiesCell");
   assert.match(cell, /chip\('即時對話（Live）', liveOn/);
   assert.match(cell, /sessionHasShelf\(session, 'liveShelf'\)/);
@@ -338,10 +338,13 @@ test("the sitting's capability chips name Live, Realtime and the two speech shel
   assert.match(cell, /chip\('語音轉文字（STT）', speechOn/);
   assert.match(cell, /chip\('即時字幕', captionsOn/);
   assert.match(cell, /sessionHasShelf\(session, 'realtimeTranscriptionShelf'\)/);
+  assert.match(cell, /chip\('即時口譯', translationOn/);
+  assert.match(cell, /sessionHasShelf\(session, 'realtimeTranslationShelf'\)/);
   assert.doesNotMatch(cell, /即時語音轉文字/);
   assert.match(extractNamedFunction(portalHtml, "sessionTextModels"), /'liveShelf'/);
   assert.match(extractNamedFunction(portalHtml, "sessionTextModels"), /'realtimeShelf'/);
   assert.match(extractNamedFunction(portalHtml, "sessionTextModels"), /'realtimeTranscriptionShelf'/);
+  assert.match(extractNamedFunction(portalHtml, "sessionTextModels"), /'realtimeTranslationShelf'/);
 });
 
 test("課堂設定 has a 網路搜尋與讀取 switch that patches web_search_enabled", () => {

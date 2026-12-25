@@ -30,6 +30,8 @@ class UpstreamRealtimeSocket(Protocol):
     async def close(self) -> None: ...
 
 
+# The address at the provider, from its base URL and its name of the model. It decides the feature.
+UpstreamUrl = Callable[[str, str], str]
 UpstreamConnect = Callable[[str, dict[str, str]], Awaitable[UpstreamRealtimeSocket]]
 
 
@@ -73,10 +75,15 @@ def http_base_to_conversation_ws_url(base_url: str, upstream_model: str) -> str:
     return _realtime_ws_url(base_url, {"model": upstream_model})
 
 
-def _realtime_ws_url(base_url: str, query: dict[str, str]) -> str:
+def http_base_to_translation_ws_url(base_url: str, upstream_model: str) -> str:
+    """The Realtime Translation URL. OpenAI takes the model only here too."""
+    return _realtime_ws_url(base_url, {"model": upstream_model}, "/realtime/translations")
+
+
+def _realtime_ws_url(base_url: str, query: dict[str, str], address: str = "/realtime") -> str:
     parsed = urlparse(base_url.rstrip("/"))
     scheme = "wss" if parsed.scheme == "https" else "ws"
-    path = parsed.path.rstrip("/") + "/realtime"
+    path = parsed.path.rstrip("/") + address
     return urlunparse((scheme, parsed.netloc, path, "", urlencode(query), ""))
 
 

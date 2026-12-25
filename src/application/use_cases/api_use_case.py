@@ -14,7 +14,6 @@ from src.infrastructure.logging.message_preview import (
     IMAGES_PATH,
     REALTIME_PATH,
     RESPONSES_PATH,
-    VOICE_CONVERSATION_PATH,
     WEB_FETCH_PATH,
     WEB_SEARCH_PATH,
     build_message_preview,
@@ -52,6 +51,7 @@ from src.domain.model_shelf import (
     LIVE_SHELF_KEY,
     REALTIME_SHELF_KEY,
     REALTIME_TRANSCRIPTION_SHELF_KEY,
+    REALTIME_TRANSLATION_SHELF_KEY,
     SPEECH_SHELF_KEY,
     SPEECH_TRANSCRIPTION_SHELF_KEY,
     student_side_document,
@@ -71,6 +71,8 @@ from src.domain.errors import (
     ModelNotAllowedError,
     RealtimeTranscriptionDisabledError,
     RealtimeTranscriptionNotSupportedError,
+    RealtimeTranslationDisabledError,
+    RealtimeTranslationModelNotAllowedError,
     SpeechTranscriptionDisabledError,
     SpeechTranscriptionNotSupportedError,
     StatefulResponsesNotSupportedError,
@@ -457,15 +459,13 @@ class ApiUseCase:
 
     def assert_realtime_allowed(self, auth_context: AuthContext | None, model_id: Any) -> None:
         choice = self.classroom_model_choice(auth_context)
-        try:
-            self._assert_shelf_allowed(
-                auth_context,
-                REALTIME_SHELF_KEY,
-                model_id,
-                lambda: VoiceConversationDisabledError(choice),
-            )
-        except ModelNotAllowedError:
-            raise VoiceConversationModelNotAllowedError(choice) from None
+        self._assert_relayed_session_allowed(
+            auth_context,
+            REALTIME_SHELF_KEY,
+            model_id,
+            disabled=lambda: VoiceConversationDisabledError(choice),
+            not_allowed=lambda: VoiceConversationModelNotAllowedError(choice),
+        )
 
     def realtime_shelf_model_ids(self, auth_context: AuthContext | None) -> list[str]:
         return self._shelf_model_ids(auth_context, REALTIME_SHELF_KEY)
@@ -475,6 +475,39 @@ class ApiUseCase:
         auth_context: AuthContext | None = None,
     ) -> dict[str, Any]:
         return self._shelf_student_list(auth_context, REALTIME_TRANSCRIPTION_SHELF_KEY)
+
+    async def realtime_translation_models(
+        self,
+        auth_context: AuthContext | None = None,
+    ) -> dict[str, Any]:
+        return self._shelf_student_list(auth_context, REALTIME_TRANSLATION_SHELF_KEY)
+
+    def assert_realtime_translation_allowed(self, auth_context: AuthContext | None, model_id: Any) -> None:
+        self._assert_relayed_session_allowed(
+            auth_context,
+            REALTIME_TRANSLATION_SHELF_KEY,
+            model_id,
+            disabled=RealtimeTranslationDisabledError,
+            not_allowed=lambda: RealtimeTranslationModelNotAllowedError(self.classroom_model_choice(auth_context)),
+        )
+
+    def realtime_translation_shelf_model_ids(self, auth_context: AuthContext | None) -> list[str]:
+        return self._shelf_model_ids(auth_context, REALTIME_TRANSLATION_SHELF_KEY)
+
+    def _assert_relayed_session_allowed(
+        self,
+        auth_context: AuthContext | None,
+        shelf_key: str,
+        model_id: Any,
+        *,
+        disabled: Callable[[], Exception],
+        not_allowed: Callable[[], Exception],
+    ) -> None:
+        """The rules of each shelf, with the refusals of the feature."""
+        try:
+            self._assert_shelf_allowed(auth_context, shelf_key, model_id, disabled)
+        except ModelNotAllowedError:
+            raise not_allowed() from None
 
     async def decision_models(
         self,
@@ -1312,20 +1345,25 @@ class ApiUseCase:
         except Exception:
             _logger.exception("The log of captions failed for %s", model_id)
 
-    def log_voice_conversation(
-        self, model_id: str, turns: list[dict[str, Any]], client_ip: str | None, auth_context: AuthContext
+    def log_relayed_session(
+        self,
+        api_endpoint: str,
+        model_id: str,
+        messages: list[dict[str, Any]],
+        client_ip: str | None,
+        auth_context: AuthContext,
     ) -> None:
-        """Store the Prompt Log of one conversation that ended. A failure goes only to the server log.
+        """Store the Prompt Log of one relayed session that ended. A failure goes only to the server log.
 
         Its Token Usage is not recorded here. It has no line in the request log file: that file
         keeps the words also when the sitting has its Prompt Logs switched off.
         """
         try:
             self._store_prompt_log(
-                auth_context, turns, model_id, "ok", client_ip, None, None, VOICE_CONVERSATION_PATH, None
+                auth_context, messages, model_id, "ok", client_ip, None, None, api_endpoint, None
             )
         except Exception:
-            _logger.exception("Prompt log write failed for %s on %s", model_id, VOICE_CONVERSATION_PATH)
+            _logger.exception("Prompt log write failed for %s on %s", model_id, api_endpoint)
 
     def _prepare_audio_transcriptions_fields(self, fields: dict[str, Any]) -> None:
         prepare = getattr(self.gateway, "prepare_audio_transcriptions_fields", None)

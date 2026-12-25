@@ -23,7 +23,7 @@ from src.infrastructure.jobs.upstream_model_catalog_job import (
     fill_catalog_round,
     run_upstream_model_catalog_refresh,
 )
-from src.infrastructure.jobs.voice_conversation_job import end_interrupted_voice_conversations
+from src.infrastructure.jobs.relayed_session_job import end_interrupted_sessions
 from src.infrastructure.logging.console_logging import start_console_logging, stop_console_logging
 from src.infrastructure.logging.signal_forwarder import start_signal_forwarding
 
@@ -60,7 +60,7 @@ async def application_lifespan(app_container):
             )
         await app_container.llm_gateway.startup()
         if api_key_repo is not None:
-            await end_interrupted_voice_conversations(api_key_repo)
+            await end_interrupted_sessions(api_key_repo)
         if audio_capabilities is not None:
             audio_list_tasks.append(asyncio.create_task(audio_capabilities.fill()))
         if app_container.portal_use_case is not None:
@@ -118,6 +118,9 @@ app.include_router(
         realtime_prices=container.router_settings.realtime.prices if container.router_settings is not None else None,
         realtime_caption_prices=(
             container.router_settings.realtime.caption_prices if container.router_settings is not None else None
+        ),
+        realtime_translation_prices=(
+            container.router_settings.realtime.translation_prices if container.router_settings is not None else None
         ),
     )
 )

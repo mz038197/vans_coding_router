@@ -1,4 +1,4 @@
-"""The events that wait for the program of one Voice Conversation (ADR 0118)."""
+"""The events that wait for the program of one session whose sound the router relays (ADR 0118)."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 from typing import ClassVar
 
-# In characters. An event is almost only base64, so a character is a byte. The longest answer (2048
-# tokens) has about 100 seconds of sound, which is about 7 million characters.
+# In characters. An event is almost only base64, so a character is a byte. The longest answer of a Voice
+# Conversation (2048 tokens) has about 100 seconds of sound, which is about 7 million characters.
 MOST_FOR_ONE_PROGRAM = 8 * 1024 * 1024
 # The machine has 1 GB for everything, and a whole class can speak at the same time.
 MOST_FOR_ALL_PROGRAMS = 256 * 1024 * 1024
@@ -23,7 +23,7 @@ class ProgramOutbox:
     relay must read OpenAI in that time too: for the usage, and for the pings of the connection.
     """
 
-    # Of all conversations. It holds only because the router runs as one process.
+    # Of all sessions of all features. It holds only because the router runs as one process.
     waiting_for_all: ClassVar[int] = 0
 
     def __init__(self, send: Callable[[str], Awaitable[None]], too_slow: Callable[[], None]) -> None:
@@ -40,6 +40,11 @@ class ProgramOutbox:
         self._added = asyncio.Event()
         self._empty = asyncio.Event()
         self._empty.set()
+
+    @property
+    def dropped_sound(self) -> bool:
+        """The program was too far behind, and the session must end for that."""
+        return not self._takes_sound
 
     def put(self, text: str, *, is_sound: bool = False) -> None:
         """It never waits. When the program is too far behind, it drops the sound and says so."""
@@ -94,7 +99,7 @@ class ProgramOutbox:
             if self._in_send is not None:
                 self._in_send = None
                 self._resize(-len(event[0]))
-            # A send that does not wait would keep the other conversations waiting.
+            # A send that does not wait would keep the other sessions waiting.
             await asyncio.sleep(0)
         self._empty.set()
 

@@ -25,6 +25,7 @@ LOG_RESOURCE_TYPES: tuple[LogResourceType, ...] = (
     LogResourceType("image", "生圖", ("/v1/images",)),
     LogResourceType("transcript", "語音轉文字（STT）", ("/v1/audio/transcriptions",)),
     LogResourceType("caption", "即時字幕", ("/v1/realtime",)),
+    LogResourceType("translation", "即時口譯", ("/v1/realtime/translations",)),
     LogResourceType("voice", "語音對話", ("/v1/realtime/conversation",)),
     LogResourceType("speech", "文字轉語音（TTS）", ("/v1/audio/speech",)),
     LogResourceType("embedding", "嵌入", ("/v1/embeddings",)),

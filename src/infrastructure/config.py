@@ -102,11 +102,16 @@ def _live_env_overrides(live: LiveSettings) -> LiveSettings:
 
 @dataclass(frozen=True)
 class RealtimeSettings:
-    """The prices of Voice Conversations by Model ID (ADR 0118). A model that is not here has an unknown cost."""
+    """The prices of Voice Conversations (ADR 0118) and Realtime Translations (ADR 0120) by Model ID.
+
+    A model that is not here has an unknown cost.
+    """
 
     prices: dict[str, TokenPrices] = field(default_factory=dict)
     # US dollars for one minute of the person's speech.
     caption_prices: dict[str, float] = field(default_factory=dict)
+    # US dollars for one minute of the sound that a translation sends to OpenAI.
+    translation_prices: dict[str, float] = field(default_factory=dict)
 
 
 def _known_fields(name: str, value: Any, known: tuple[str, ...]) -> dict[str, Any]:
@@ -131,21 +136,24 @@ def _by_model_id(name: str, value: Any) -> dict[str, Any]:
     return data
 
 
+def _prices_per_minute(name: str, value: Any) -> dict[str, float]:
+    return {
+        model_id: _config_number(f"{name}.{model_id}", price) for model_id, price in _by_model_id(name, value).items()
+    }
+
+
 def _parse_realtime_settings(raw: Any) -> RealtimeSettings:
-    data = _known_fields("realtime", raw, ("prices", "caption_prices"))
+    data = _known_fields("realtime", raw, ("prices", "caption_prices", "translation_prices"))
     kinds = tuple(kind.name for kind in fields(TokenPrices))
     prices = {}
     for model_id, item in _by_model_id("realtime.prices", data.get("prices")).items():
         name = f"realtime.prices.{model_id}"
         given = _known_fields(name, item, kinds)
         prices[model_id] = TokenPrices(**{kind: _config_number(f"{name}.{kind}", given.get(kind)) for kind in kinds})
-    captions = _by_model_id("realtime.caption_prices", data.get("caption_prices"))
     return RealtimeSettings(
         prices=prices,
-        caption_prices={
-            model_id: _config_number(f"realtime.caption_prices.{model_id}", price)
-            for model_id, price in captions.items()
-        },
+        caption_prices=_prices_per_minute("realtime.caption_prices", data.get("caption_prices")),
+        translation_prices=_prices_per_minute("realtime.translation_prices", data.get("translation_prices")),
     )
 
 

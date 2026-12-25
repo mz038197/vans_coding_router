@@ -7,10 +7,8 @@ import logging
 import re
 
 import pytest
-from websockets.datastructures import Headers
-from websockets.exceptions import ConnectionClosedError, InvalidStatus
+from websockets.exceptions import ConnectionClosedError
 from websockets.frames import Close
-from websockets.http11 import Response
 
 from fakes import FakeRequestLogger
 from src.application.use_cases.api_use_case import ApiUseCase
@@ -23,6 +21,7 @@ from voice_conversation_fakes import (
     REALTIME_OPENROUTER,
     VoiceWorld,
     read_failure,
+    rejection,
     wait_for,
 )
 
@@ -219,20 +218,16 @@ def test_a_full_key_pool_refuses_one_more_conversation(tmp_path):
 # OpenAI refuses, or the connection breaks.
 
 
-def _rejection(status: int, body: str) -> InvalidStatus:
-    return InvalidStatus(Response(status, "Refused", Headers(), body.encode()))
-
-
 @pytest.mark.parametrize(
     ("connect_error", "close", "message", "logged"),
     [
         (
-            _rejection(401, f'{{"error":{{"message":"Incorrect API key: {OPENAI_KEY}"}}}}'),
+            rejection(401, f'{{"error":{{"message":"Incorrect API key: {OPENAI_KEY}"}}}}'),
             "upstream_error",
             "authentication",
             True,
         ),
-        (_rejection(429, '{"error":{"message":"quota used up"}}'), "upstream_error", "quota used up", False),
+        (rejection(429, '{"error":{"message":"quota used up"}}'), "upstream_error", "quota used up", False),
         (OSError("connection refused"), "upstream_unavailable", "unavailable", True),
         (RuntimeError("boom"), "realtime_proxy_error", "Internal server error", True),
     ],

@@ -7,18 +7,18 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any, Awaitable, Callable
 
-from anyio import CancelScope
 from fastapi import WebSocket
 
-from src.application.running_voice_conversations import (
-    PoolSlot,
-    RunningVoiceConversation,
-    RunningVoiceConversations,
+from src.application.relayed_session_lease import lease_openai_model
+from src.application.relayed_session_watch import watch_running_session
+from src.application.running_relayed_sessions import (
+    ConnectedSession,
+    Lease,
+    RunningRelayedSession,
+    RunningRelayedSessions,
 )
 from src.application.use_cases.api_use_case import ApiUseCase
-from src.application.vcr_auto_walk import VcrAutoWalk
 from src.application.voice_conversation_record import VoiceConversationRecord
-from src.application.voice_conversation_watch import VoiceConversationWatch
 from src.domain.entities.auth import AuthContext
 from src.domain.errors import (
     VoiceConversationNoCaptionsError,
@@ -26,18 +26,20 @@ from src.domain.errors import (
     VoiceConversationUserRequiredError,
 )
 from src.domain.live_call import month_name, month_range
+from src.domain.relayed_session_end import end_reason
 from src.domain.vcr_auto import VCR_AUTO_MODEL_ID
-from src.domain.voice_conversation import CAPTION_MODEL_ID, is_openai_model
-from src.domain.voice_conversation_end import (
-    VoiceConversationClassEndedError,
-    VoiceConversationKeyInvalidError,
-    VoiceConversationModelRemovedError,
-)
-from src.domain.voice_conversation_usage import TokenPrices, end_reason
+from src.domain.voice_conversation import CAPTION_MODEL_ID
+from src.domain.voice_conversation_end import END_REASONS
+from src.domain.voice_conversation_usage import TokenPrices
 from src.domain.voice_conversation_words import VoiceConversationWords
-from src.infrastructure.gateways.realtime_proxy import RealtimeUpstreamTarget, UpstreamConnect, connect_upstream
-from src.infrastructure.gateways.slot_policy import wait_for_pool_slot
-from src.infrastructure.gateways.voice_conversation_relay import CloseClient, VoiceConversationRelay
+from src.infrastructure.gateways.realtime_proxy import (
+    UpstreamConnect,
+    UpstreamRealtimeSocket,
+    http_base_to_conversation_ws_url,
+)
+from src.infrastructure.gateways.relayed_session import CloseClient, RelayedSession
+from src.infrastructure.gateways.voice_conversation_events import VoiceConversationEvents
+from src.infrastructure.logging.message_preview import VOICE_CONVERSATION_PATH
 
 TRANSCRIPTION_INTENT = "transcription"
 
@@ -59,7 +61,7 @@ class VoiceConversationUseCase:
         self._caption_price = (caption_prices or {}).get(CAPTION_MODEL_ID)
         self._clock = clock
         self._sleep = sleep
-        self._running = RunningVoiceConversations()
+        self._running = RunningRelayedSessions()
 
     def is_asked_for(self, model_id: str, intent: str, auth: AuthContext) -> bool:
         """Whether this address gives a conversation. False: captions, with the rules of captions.
@@ -87,25 +89,9 @@ class VoiceConversationUseCase:
 
         `log_failure` gets it too, one time and without a wait for the program. It does not get a normal end.
         """
-        number = self._running.next_number()
-        try:
-            producing_model, (target, slot) = await self._lease(model_id, auth)
-        except Exception as exc:
-            log_failure(exc)
-            await close_client(exc)
-            return
-        conversation = RunningVoiceConversation(auth.user_id, number, target, slot)
-        self._running.add(conversation)
-        record: VoiceConversationRecord | None = None
-        failure: Exception | None = None
-        relay: VoiceConversationRelay | None = None
-        try:
-            try:
-                upstream = await connect_upstream(target, self._connect)
-            except Exception as exc:
-                log_failure(exc)
-                await close_client(exc)
-                return
+
+        def connected(running: RunningRelayedSession, upstream: UpstreamRealtimeSocket) -> ConnectedSession:
+            producing_model, target = running.lease.model_id, running.lease.target
             record = VoiceConversationRecord(
                 self._api.api_key_repo,
                 auth,
@@ -119,59 +105,49 @@ class VoiceConversationUseCase:
             def begun() -> None:
                 # OpenAI can accept the connection and refuse then, so the connect alone proves nothing.
                 record.begin()
-                self._running.begin(conversation)
+                self._running.begin(running)
+
+            def ended(_failure: Exception | None) -> None:
+                if usage.begun:
+                    self._api.log_relayed_session(
+                        VOICE_CONVERSATION_PATH, producing_model, words.turns(), client_ip, auth
+                    )
 
             words = VoiceConversationWords()
             usage = record.usage
-            watch = VoiceConversationWatch(
-                answering=lambda: bool(usage.open_responses),
-                check=lambda: asyncio.to_thread(self._check_again, api_key, auth, producing_model),
-                replaced=conversation.replaced,
+            watch = watch_running_session(
+                "Voice Conversation",
+                END_REASONS,
+                running,
+                self._api.api_key_repo,
+                api_key,
+                auth,
+                self._api.realtime_shelf_model_ids,
                 sleep=self._sleep,
+                # The end of an answer is an activity too, so the 3 minutes start there.
+                busy=lambda: bool(usage.open_responses),
             )
-            relay = VoiceConversationRelay(
-                client_ws,
-                upstream,
-                target.provider_name,
-                close_client,
+            events = VoiceConversationEvents(
                 {model_id, target.upstream_model, f"{target.provider_name}@{target.upstream_model}"},
                 words,
                 usage=usage,
                 begun=begun,
                 usage_changed=record.usage_changed,
-                watch=watch,
-                sleep=self._sleep,
+                active=watch.active,
             )
-            try:
-                await relay.run()
-            finally:
-                failure = relay.failure
-                # No await here, so a cancelled request cannot cut it off.
-                if failure is not None:
-                    log_failure(failure)
-                if usage.begun:
-                    self._api.log_voice_conversation(producing_model, words.turns(), client_ip, auth)
-        finally:
-            # A cancelled request must still store the end. The slot does not wait for the database.
-            with CancelScope(shield=True):
-                try:
-                    await self._running.end(conversation)
-                finally:
-                    if record is not None:
-                        await record.finish(end_reason(failure))
-            # The conversation is over. A slow program can still need some time for the reason.
-            if relay is not None:
-                await relay.program_told()
+            relay = RelayedSession(
+                client_ws, upstream, target.provider_name, close_client, events, watch=watch, sleep=self._sleep
+            )
+            return ConnectedSession(relay, ended, lambda failure: record.finish(end_reason(failure)))
 
-    def _check_again(self, api_key: str, auth: AuthContext, model_id: str) -> None:
-        """Raise when the running conversation is not allowed any more. It reads the database."""
-        _context, refusal = self._api.api_key_repo.verify_api_key_with_reason(api_key, record_use=False)
-        if refusal in ("expired", "not_started") and auth.session_id is not None:
-            raise VoiceConversationClassEndedError()
-        if refusal is not None:
-            raise VoiceConversationKeyInvalidError()
-        if model_id not in self._api.realtime_shelf_model_ids(auth):
-            raise VoiceConversationModelRemovedError()
+        await self._running.run(
+            auth.user_id,
+            lease=lambda: self._lease(model_id, auth),
+            connect=self._connect,
+            connected=connected,
+            close_client=close_client,
+            log_failure=log_failure,
+        )
 
     async def usage(self, auth: AuthContext | None) -> dict[str, Any]:
         """The cost of the holder's conversations in this Taiwan month, over all sittings and keys."""
@@ -187,28 +163,16 @@ class VoiceConversationUseCase:
             "has_incomplete_usage": cost.incomplete > 0,
         }
 
-    async def _lease(
-        self, model_id: str, auth: AuthContext
-    ) -> tuple[str, tuple[RealtimeUpstreamTarget, PoolSlot]]:
-        """The Model ID that answers, with one slot of its key pool. A named model takes a slot too."""
+    async def _lease(self, model_id: str, auth: AuthContext) -> Lease:
         if auth.user_id is None:
             raise VoiceConversationUserRequiredError()
         self._api.assert_realtime_allowed(auth, model_id)
-        named = [model_id] if model_id != VCR_AUTO_MODEL_ID else self._api.realtime_shelf_model_ids(auth)
-        candidates = [candidate for candidate in named if is_openai_model(candidate)]
-        if not candidates:
-            raise VoiceConversationNotSupportedError()
-
-        async def lease(candidate: str) -> tuple[RealtimeUpstreamTarget, PoolSlot]:
-            wait = wait_for_pool_slot.get()
-            if wait and (earlier := self._running.latest_of(auth.user_id)):
-                # All slots are taken, and this conversation replaces one that has a slot. It shares that
-                # slot, so it does not wait for the end of the old one, and a refusal changes nothing there.
-                target = self._api.gateway.conversation_target_with_key_of(earlier.target, candidate)
-                if target is not None:
-                    return target, earlier.slot.share()
-            target, release = await self._api.gateway.lease_realtime(candidate, wait=wait, conversation=True)
-            return target, PoolSlot(release)
-
-        hit = await VcrAutoWalk().run(candidates, lease)
-        return hit.model_id, hit.value
+        return await lease_openai_model(
+            self._running,
+            self._api.gateway,
+            auth.user_id,
+            model_id,
+            shelf_model_ids=lambda: self._api.realtime_shelf_model_ids(auth),
+            upstream_url=http_base_to_conversation_ws_url,
+            not_supported=VoiceConversationNotSupportedError,
+        )

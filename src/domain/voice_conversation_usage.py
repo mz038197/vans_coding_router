@@ -8,35 +8,15 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
-from src.domain.errors import ServiceUnavailableError, UpstreamServiceError, VoiceConversationError
+from src.domain.session_words import transcription_is_on
 
 # The router waits this long at the end for the usage of an answer that it cancels, and for the last captions.
 LAST_USAGE_WAIT_SECONDS = 5
-
-# Why a conversation ended. An end that the router makes has the `code` of its VoiceConversationError.
-REASON_CLIENT_CLOSE = "client_close"
-REASON_UPSTREAM_ERROR = "upstream_error"
-REASON_UPSTREAM_UNAVAILABLE = "upstream_unavailable"
-REASON_ROUTER_ERROR = "router_error"
-REASON_ROUTER_RESTARTED = "router_restarted"
 
 _PRICE_UNIT_TOKENS = 1_000_000
 
 _CAPTION_COMPLETED = "conversation.item.input_audio_transcription.completed"
 _CAPTION_FAILED = "conversation.item.input_audio_transcription.failed"
-
-
-def end_reason(failure: Exception | None) -> str:
-    """The reason for the row. It is always a code, never the text of OpenAI. None: the program left."""
-    if failure is None:
-        return REASON_CLIENT_CLOSE
-    if isinstance(failure, VoiceConversationError):
-        return failure.code
-    if isinstance(failure, UpstreamServiceError):
-        return REASON_UPSTREAM_ERROR
-    if isinstance(failure, ServiceUnavailableError):
-        return REASON_UPSTREAM_UNAVAILABLE
-    return REASON_ROUTER_ERROR
 
 
 @dataclass(frozen=True)
@@ -136,13 +116,6 @@ def _reported_seconds(usage: Any) -> float | None:
     return float(seconds) if math.isfinite(seconds) and seconds >= 0 else None
 
 
-def _captions_are_on(session: Any) -> bool:
-    """Read the settings that OpenAI uses. `session.updated` always has all of them."""
-    for name in ("audio", "input", "transcription"):
-        session = session.get(name) if isinstance(session, dict) else None
-    return session is not None
-
-
 class VoiceConversationUsage:
     """Collects the usage of one conversation from the events of OpenAI."""
 
@@ -193,7 +166,7 @@ class VoiceConversationUsage:
             self.begun = True
         self._expect_answers(kind, event)
         if kind == "session.updated":
-            self._captions_on = _captions_are_on(event.get("session"))
+            self._captions_on = transcription_is_on(event.get("session"))
         elif kind == "input_audio_buffer.committed":
             self._expect_caption(event.get("item_id"))
         elif kind in (_CAPTION_COMPLETED, _CAPTION_FAILED):

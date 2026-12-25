@@ -1964,7 +1964,7 @@ def _realtime_ids(document: list[dict], flag: str = "realtimeShelf") -> list[str
     return [model["id"] for model in document[0]["models"] if model.get(flag) is True]
 
 
-@pytest.mark.parametrize("flag", ["realtimeShelf", "realtimeTranscriptionShelf"])
+@pytest.mark.parametrize("flag", ["realtimeShelf", "realtimeTranscriptionShelf", "realtimeTranslationShelf"])
 def test_a_sitting_keeps_its_realtime_shelf_in_the_saved_order(tmp_path, flag):
     client, repo, _ = _client(tmp_path)
     teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")
@@ -1992,7 +1992,7 @@ def test_a_sitting_keeps_its_realtime_shelf_in_the_saved_order(tmp_path, flag):
     assert refused.status_code == 400
 
 
-@pytest.mark.parametrize("flag", ["realtimeShelf", "realtimeTranscriptionShelf"])
+@pytest.mark.parametrize("flag", ["realtimeShelf", "realtimeTranscriptionShelf", "realtimeTranslationShelf"])
 def test_a_new_sitting_copies_the_realtime_shelf_of_the_teachers_template(tmp_path, flag):
     client, repo, _ = _client(tmp_path)
     teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")
@@ -3003,9 +3003,10 @@ def test_log_resource_types_lists_every_type_for_a_signed_in_user(tmp_path):
 
     assert response.status_code == 200
     keys = [item["key"] for item in response.json()]
-    assert keys == ["text", "decision", "image", "transcript", "caption", "voice", "speech", "embedding", "web"]
+    assert keys == ["text", "decision", "image", "transcript", "caption", "translation", "voice", "speech", "embedding", "web"]
     assert response.json()[3] == {"key": "transcript", "label": "語音轉文字（STT）"}
     assert response.json()[4] == {"key": "caption", "label": "即時字幕"}
+    assert response.json()[5] == {"key": "translation", "label": "即時口譯"}
     assert client.get("/me/log-resource-types").status_code == 401
 
 
@@ -3016,6 +3017,7 @@ def test_me_prompt_logs_filter_by_resource_type(tmp_path):
     _personal_log(repo, teacher, "upload", api_endpoint="/v1/audio/transcriptions")
     _personal_log(repo, teacher, "live", api_endpoint="/v1/realtime")
     _personal_log(repo, teacher, "talk", api_endpoint="/v1/realtime/conversation")
+    _personal_log(repo, teacher, "translate", api_endpoint="/v1/realtime/translations")
     _personal_log(repo, teacher, "decide", api_endpoint="/v1/decisions")
     cookies = _portal_cookie(repo, teacher)
 
@@ -3023,6 +3025,7 @@ def test_me_prompt_logs_filter_by_resource_type(tmp_path):
     transcript = client.get("/me/prompt-logs", params={"resource_type": "transcript"}, cookies=cookies).json()
     caption = client.get("/me/prompt-logs", params={"resource_type": "caption"}, cookies=cookies).json()
     voice = client.get("/me/prompt-logs", params={"resource_type": "voice"}, cookies=cookies).json()
+    translation = client.get("/me/prompt-logs", params={"resource_type": "translation"}, cookies=cookies).json()
     image = client.get("/me/prompt-logs", params={"resource_type": "image"}, cookies=cookies).json()
     unknown = client.get("/me/prompt-logs", params={"resource_type": "video"}, cookies=cookies)
 
@@ -3031,6 +3034,7 @@ def test_me_prompt_logs_filter_by_resource_type(tmp_path):
     assert [item["api_endpoint"] for item in transcript["items"]] == ["/v1/audio/transcriptions"]
     assert [item["api_endpoint"] for item in caption["items"]] == ["/v1/realtime"]
     assert [item["api_endpoint"] for item in voice["items"]] == ["/v1/realtime/conversation"]
+    assert [item["api_endpoint"] for item in translation["items"]] == ["/v1/realtime/translations"]
     assert image["items"] == []
     assert unknown.status_code == 400
 
@@ -3043,7 +3047,14 @@ def test_teacher_prompt_logs_filter_by_resource_type(tmp_path):
     klass = repo.create_class(teacher["id"], "AI", None)
     session = repo.create_class_session(klass["id"], teacher["id"], "第一堂")
     context = repo.verify_api_key_context(repo.redeem_invite(session["invite_code"], student["id"])["api_key"])
-    for endpoint in ("/v1/chat/completions", "/v1/images", "/v1/decisions", "/v1/audio/transcriptions", "/v1/realtime"):
+    for endpoint in (
+        "/v1/chat/completions",
+        "/v1/images",
+        "/v1/decisions",
+        "/v1/audio/transcriptions",
+        "/v1/realtime",
+        "/v1/realtime/translations",
+    ):
         repo.log_prompt(context, endpoint, endpoint, "openai@m", "ok", None, api_endpoint=endpoint)
     cookies = _portal_cookie(repo, teacher)
 
@@ -3057,12 +3068,18 @@ def test_teacher_prompt_logs_filter_by_resource_type(tmp_path):
         params={"session_id": session["id"], "resource_type": "caption"},
         cookies=cookies,
     )
+    translation = client.get(
+        f"/teacher/classes/{klass['id']}/prompt-logs",
+        params={"session_id": session["id"], "resource_type": "translation"},
+        cookies=cookies,
+    )
     unknown = client.get(
         f"/teacher/classes/{klass['id']}/prompt-logs", params={"resource_type": "video"}, cookies=cookies
     )
 
     assert decision.status_code == 200
     assert [item["api_endpoint"] for item in decision.json()["items"]] == ["/v1/decisions"]
+    assert [item["api_endpoint"] for item in translation.json()["items"]] == ["/v1/realtime/translations"]
     assert [item["api_endpoint"] for item in caption.json()["items"]] == ["/v1/realtime"]
     assert unknown.status_code == 400
 

@@ -17,6 +17,7 @@ SPEECH_TRANSCRIPTION_SHELF_KEY = "speechTranscriptionShelf"
 LIVE_SHELF_KEY = "liveShelf"
 REALTIME_SHELF_KEY = "realtimeShelf"
 REALTIME_TRANSCRIPTION_SHELF_KEY = "realtimeTranscriptionShelf"
+REALTIME_TRANSLATION_SHELF_KEY = "realtimeTranslationShelf"
 SHELF_KEYS = (
     "decisionShelf",
     IMAGE_SHELF_KEY,
@@ -26,6 +27,7 @@ SHELF_KEYS = (
     LIVE_SHELF_KEY,
     REALTIME_SHELF_KEY,
     REALTIME_TRANSCRIPTION_SHELF_KEY,
+    REALTIME_TRANSLATION_SHELF_KEY,
 )
 
 
@@ -66,6 +68,10 @@ def is_realtime_transcription_shelf_model(model: Any) -> bool:
     return _is_flagged_model(model, REALTIME_TRANSCRIPTION_SHELF_KEY)
 
 
+def is_realtime_translation_shelf_model(model: Any) -> bool:
+    return _is_flagged_model(model, REALTIME_TRANSLATION_SHELF_KEY)
+
+
 def is_non_text_shelf_model(model: Any) -> bool:
     return (
         is_decision_shelf_model(model)
@@ -76,6 +82,7 @@ def is_non_text_shelf_model(model: Any) -> bool:
         or is_live_shelf_model(model)
         or is_realtime_shelf_model(model)
         or is_realtime_transcription_shelf_model(model)
+        or is_realtime_translation_shelf_model(model)
     )
 
 
@@ -113,6 +120,7 @@ def shelf_model_ids(document: list[Any] | None, shelf_key: str) -> list[str]:
         LIVE_SHELF_KEY: is_live_shelf_model,
         REALTIME_SHELF_KEY: is_realtime_shelf_model,
         REALTIME_TRANSCRIPTION_SHELF_KEY: is_realtime_transcription_shelf_model,
+        REALTIME_TRANSLATION_SHELF_KEY: is_realtime_translation_shelf_model,
     }.get(shelf_key)
     if predicate is None:
         return []

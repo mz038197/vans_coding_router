@@ -138,7 +138,8 @@ test("both logs and the monitor have a resource type filter", () => {
   assert.match(portalHtml, /course-card-log-type-/);
 });
 
-test("the detail of a Voice Conversation shows both sides in their order", () => {
+// The detail window of one log, with the elements that it fills.
+function loadDetail() {
   const elements = {};
   const context = { document: { getElementById: (id) => (elements[id] ??= {}) }, lastPromptDetailAssistantText: "" };
   vm.createContext(context);
@@ -150,6 +151,22 @@ test("the detail of a Voice Conversation shows both sides in their order", () =>
     portalHtml.indexOf("async function copyPromptResponse("),
   );
   vm.runInContext([constants, ...helpers, detail].join("\n"), context);
+  return { context, elements };
+}
+
+test("the detail of a Realtime Translation shows the original words, then the translation", () => {
+  const { context, elements } = loadDetail();
+  const messages = [
+    { role: "user", content: "（語音，沒有開原文）" },
+    { role: "assistant", content: "Good morning" },
+  ];
+  context.renderPromptDetail({ api_endpoint: "/v1/realtime/translations", messages });
+  assert.match(elements.promptDetailContent.innerHTML, /沒有開原文[\s\S]*助手回覆[\s\S]*Good morning/);
+  assert.match(elements.promptDetailMeta.innerHTML, /class="tag tag-endpoint-audio">realtime-translation</);
+});
+
+test("the detail of a Voice Conversation shows both sides in their order", () => {
+  const { context, elements } = loadDetail();
   const messages = [
     { role: "user", content: "（語音，沒有開字幕）" },
     { role: "assistant", content: "第一答" },
