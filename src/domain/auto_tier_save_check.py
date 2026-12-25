@@ -1,8 +1,7 @@
-"""Save checks for Auto Tiers and the selector shelf (ADR-0037).
+"""Save checks for Auto Tiers and the selector shelf (ADR-0037, ADR-0122).
 
-One check for both saves: a sitting's Session Chat Language Models and a Router Model
-Template. It reads the document after ``normalize_session_chat_language_models``, so a
-non-text-shelf model already carries no ``autoTier``.
+Selection runs only under Automatic Models and for a Router Model Template, so only these
+get the full check. Any other sitting gets the shape check, and its settings stay.
 """
 
 from __future__ import annotations
@@ -28,13 +27,13 @@ def check_auto_tier_document(
     document: list[Any],
     *,
     previous: list[Any] | None,
-    decision_list_ids: set[str],
+    decision_model_ids: set[str],
 ) -> None:
     """Refuse a save that breaks a tier or selector-shelf rule. Raises ValueError with the reason.
 
     ``previous`` is the stored document this save replaces: it names a deleted tier, and
     its selector-shelf ids stay accepted when the decisions list no longer shows them.
-    ``decision_list_ids`` is what the OpenRouter decisions list shows now.
+    ``decision_model_ids`` are the decision models in the Upstream Model Catalog now.
     """
     for provider in document_providers(document):
         check_auto_tiers(provider.get(AUTO_TIERS_KEY))
@@ -43,20 +42,22 @@ def check_auto_tier_document(
     tier_ids = {tier.id for tier in auto_tiers(document)}
     previous_names = {tier.id: tier.name for tier in auto_tiers(previous)}
     for model in text_shelf_models(document):
-        if AUTO_TIER_KEY not in model or model[AUTO_TIER_KEY] in tier_ids:
+        if AUTO_TIER_KEY not in model:
             continue
-        tier_id = model[AUTO_TIER_KEY]
-        if isinstance(tier_id, str) and tier_id in previous_names:
+        tier_id = _tier_id_of(model)
+        if tier_id in tier_ids:
+            continue
+        if tier_id in previous_names:
             raise ValueError(
                 f"難度「{previous_names[tier_id]}」還有 Model ID，不能刪除：{model['id']}"
             )
-        raise ValueError(f"Model ID {model['id']} 的難度不存在")
+        raise _unknown_tier(model)
 
     selector = selector_shelf_ids(document)
     already_stored = set(selector_shelf_ids(previous))
     for model_id in selector:
-        if model_id not in already_stored and model_id not in decision_list_ids:
-            raise ValueError(f"自動選模架只接受 OpenRouter 決策清單的 Model ID：{model_id}")
+        if model_id not in already_stored and model_id not in decision_model_ids:
+            raise ValueError(f"自動選模架只接受 OpenRouter 或 Ollama Cloud 的決策模型：{model_id}")
 
     if selector:
         for model in text_shelf_models(document):
@@ -66,12 +67,36 @@ def check_auto_tier_document(
                 )
 
 
-def check_auto_tiers(raw: Any) -> None:
+def check_auto_tier_shape(document: list[Any]) -> None:
+    """Refuse only fields that the settings page cannot read. Raises ValueError with the reason.
+
+    A tier that the teacher did not finish is accepted, because nothing uses it.
+    """
+    for provider in document_providers(document):
+        check_auto_tiers(provider.get(AUTO_TIERS_KEY), shape_only=True)
+        _check_selector_shelf_shape(provider.get(SELECTOR_SHELF_KEY))
+    for model in text_shelf_models(document):
+        if AUTO_TIER_KEY in model:
+            _tier_id_of(model)
+
+
+def _tier_id_of(model: dict[str, Any]) -> str:
+    tier_id = model[AUTO_TIER_KEY]
+    if not isinstance(tier_id, str):
+        raise _unknown_tier(model)
+    return tier_id
+
+
+def _unknown_tier(model: dict[str, Any]) -> ValueError:
+    return ValueError(f"Model ID {model['id']} 的難度不存在")
+
+
+def check_auto_tiers(raw: Any, *, shape_only: bool = False) -> None:
     if raw is None:
         return
     if not isinstance(raw, list):
         raise ValueError("難度格式錯誤")
-    if raw and not TIER_COUNT_MIN <= len(raw) <= TIER_COUNT_MAX:
+    if not shape_only and raw and not TIER_COUNT_MIN <= len(raw) <= TIER_COUNT_MAX:
         raise ValueError(f"難度數量必須是 {TIER_COUNT_MIN} 到 {TIER_COUNT_MAX} 個")
     ids: set[str] = set()
     names: set[str] = set()
@@ -84,16 +109,16 @@ def check_auto_tiers(raw: Any) -> None:
         if tier_id in ids:
             raise ValueError(f"難度 id「{tier_id}」重複")
         ids.add(tier_id)
-        if not isinstance(name, str) or not name.strip():
+        if not isinstance(name, str) or not (shape_only or name.strip()):
             raise ValueError("難度名稱不可空白")
-        if len(name) > TIER_NAME_LIMIT:
+        if not shape_only and len(name) > TIER_NAME_LIMIT:
             raise ValueError(f"難度名稱不可超過 {TIER_NAME_LIMIT} 字：{name}")
-        if name in names:
+        if not shape_only and name in names:
             raise ValueError(f"難度名稱「{name}」重複")
         names.add(name)
-        if not isinstance(description, str) or not description.strip():
+        if not isinstance(description, str) or not (shape_only or description.strip()):
             raise ValueError(f"難度「{name}」的難度說明不可空白")
-        if len(description) > TIER_DESCRIPTION_LIMIT:
+        if not shape_only and len(description) > TIER_DESCRIPTION_LIMIT:
             raise ValueError(f"難度「{name}」的難度說明不可超過 {TIER_DESCRIPTION_LIMIT} 字")
 
 
