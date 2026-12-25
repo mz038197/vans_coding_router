@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from router_before_shelves import excerpts, model_shelf, session_model_allowlist, vcr_auto
+from src.application.upstream_model_catalog import UpstreamModelCatalogMemory
 from src.application.use_cases import api_use_case, portal_use_case
 from src.infrastructure.repositories import router_repository_base
 
@@ -18,6 +19,7 @@ def old_version() -> Iterator[None]:
     """Inside this block, the old modules read, save and start.
 
     The HTTP routes and the SQL statements are those of `src`. They are the same in both versions.
+    The old save check reads the decision models by kind. `src` has only one catalog, so `_read` takes them from it.
     Two other parts are also those of `src`: the choice of a chat model by Auto Tier, and the refusal of
     `intent=transcription` for a model of the realtime shelf.
     """
@@ -36,6 +38,7 @@ def old_version() -> Iterator[None]:
         )
         patch.setattr(portal_use_case, "validate_allowlist", session_model_allowlist.validate_allowlist)
         patch.setattr(portal_use_case.PortalUseCase, "_checked_document", _checked_document)
+        patch.setattr(UpstreamModelCatalogMemory, "read", _read, raising=False)
         yield
 
 
@@ -52,3 +55,8 @@ def _shelf_model_ids(document: list[Any] | None, shelf_key: str) -> list[str]:
 
 def _checked_document(self: Any, document: Any, *, previous: Any, **_later_arguments: Any) -> list[dict[str, Any]]:
     return excerpts.PortalUseCase._checked_document(self, document, previous=previous)
+
+
+def _read(self: UpstreamModelCatalogMemory, requested: str) -> dict[str, Any]:
+    assert requested == "decisions"
+    return {"models": [item for item in self.read_all()["models"] if "decisionShelf" in (item["features"] or [])]}
