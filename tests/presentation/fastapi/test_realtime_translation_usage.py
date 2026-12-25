@@ -181,6 +181,107 @@ def test_vcr_auto_records_the_model_that_translated(world):
         assert _ended_row(world)["model"] == TRANSLATE_NEXT
 
 
+# The original words cost extra: US$0.017 for one minute of the sound that goes to OpenAI while they are on.
+
+
+def _original_words(transcription) -> dict:
+    return {"type": "session.update", "session": {"audio": {"input": {"transcription": transcription}}}}
+
+
+def test_the_original_words_add_their_price_to_the_cost(world):
+    with world.open_translation() as ws:
+        send_events(ws, _begun(world), _original_words({}), translation_sound(60 * ONE_SECOND))
+        ws.close()
+        row = _ended_row(world)
+    assert (row["sound_seconds"], row["cost_usd"]) == (60, pytest.approx(0.051))
+
+
+def _updated(transcription) -> dict:
+    return {"type": "session.updated", "session": {"audio": {"input": {"transcription": transcription}}}}
+
+
+WHISPER = {"model": "gpt-realtime-whisper"}
+LANGUAGE = {"type": "session.update", "session": {"audio": {"output": {"language": "ja"}}}}
+REFUSED = {"type": "error", "error": {"type": "invalid_request_error", "code": "invalid_value", "message": "Bad"}}
+
+
+def _hears(ws, upstream, answer: dict) -> None:
+    upstream.emit(answer)
+    assert ws.receive_json() == answer
+
+
+def test_only_the_sound_while_the_original_words_are_on_costs_more(world):
+    minute = translation_sound(60 * ONE_SECOND)
+    with world.open_translation() as ws:
+        upstream = _begun(world)
+        send_events(ws, upstream, minute, _original_words({}))
+        _hears(ws, upstream, _updated(WHISPER))
+        # Another setting does not turn them off.
+        send_events(ws, upstream, minute, LANGUAGE)
+        _hears(ws, upstream, _updated(WHISPER))
+        send_events(ws, upstream, minute, _original_words(None))
+        _hears(ws, upstream, _updated(None))
+        send_events(ws, upstream, minute)
+        ws.close()
+        row = _ended_row(world)
+    assert (row["sound_seconds"], row["cost_usd"]) == (240, pytest.approx(0.17))
+
+
+@pytest.mark.parametrize(
+    ("before", "asked", "cost"), [(None, {}, 0.034), (WHISPER, None, 0.051)], ids=["turn on", "turn off"]
+)
+def test_when_openai_refuses_the_setting_the_original_words_stay_as_they_were(world, before, asked, cost):
+    with world.open_translation() as ws:
+        upstream = _begun(world)
+        _hears(ws, upstream, _updated(before))
+        send_events(ws, upstream, _original_words(asked))
+        _hears(ws, upstream, REFUSED)
+        send_events(ws, upstream, translation_sound(60 * ONE_SECOND))
+        ws.close()
+        assert _ended_row(world)["cost_usd"] == pytest.approx(cost)
+
+
+@pytest.mark.parametrize(
+    ("before", "updates", "answer", "cost"),
+    [
+        ((), (_original_words({}),), _updated(None), 0.051),
+        ((_updated(None),), (LANGUAGE, _original_words({})), REFUSED, 0.051),
+        ((_updated(None),), (LANGUAGE, _original_words({})), _updated(None), 0.051),
+        ((_updated(WHISPER),), (LANGUAGE, _original_words(None)), _updated(WHISPER), 0.034),
+        ((_updated(None),), (_original_words({}), LANGUAGE), _updated(WHISPER), 0.051),
+    ],
+    ids=[
+        "on, and the answer to the opening",
+        "on, and a refused language",
+        "on, and an accepted language",
+        "off, and an accepted language",
+        "on, and a language that waits",
+    ],
+)
+def test_the_answer_to_an_earlier_event_does_not_change_the_later_setting(world, before, updates, answer, cost):
+    with world.open_translation() as ws:
+        upstream = _begun(world)
+        for earlier in before:
+            _hears(ws, upstream, earlier)
+        send_events(ws, upstream, *updates)
+        _hears(ws, upstream, answer)
+        send_events(ws, upstream, translation_sound(60 * ONE_SECOND))
+        ws.close()
+        assert _ended_row(world)["cost_usd"] == pytest.approx(cost)
+
+
+@pytest.mark.parametrize(("transcription", "cost"), [({}, None), (None, 0.034)], ids=["on", "off"])
+def test_original_words_without_a_price_make_the_cost_unknown_only_when_they_are_on(world, transcription, cost):
+    world.client.__exit__(None, None, None)
+    world.client = world.client_for(world.api, translation_prices={TRANSLATE: 0.034})
+    world.client.__enter__()
+    with world.open_translation() as ws:
+        send_events(ws, _begun(world), _original_words(transcription), translation_sound(60 * ONE_SECOND))
+        ws.close()
+        row = _ended_row(world)
+    assert (row["sound_seconds"], row["cost_usd"]) == (60, None if cost is None else pytest.approx(cost))
+
+
 # The end.
 
 

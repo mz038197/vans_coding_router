@@ -80,8 +80,8 @@ test("a translation that has no sound yet shows 0", async () => {
 });
 
 test("the page says how the cost is estimated, and explains only the marks that the table shows", async () => {
-  const estimate = "即時口譯金額是估計值，用送出的聲音長度計算，安靜的時間也算；正式帳單以 OpenAI 為準。";
-  const unknown = "未知：口譯的模型沒有設定價格，沒有算進金額，分鐘數照樣計算。";
+  const estimate = "即時口譯金額是估計值，用送出的聲音長度計算，安靜的時間也算，包含「顯示原文」的費用；正式帳單以 OpenAI 為準。";
+  const unknown = "未知：口譯或原文的模型沒有設定價格，沒有算進金額，分鐘數照樣計算。";
   const running = "進行中：口譯還沒結束，分鐘數和金額只算到目前為止。";
   const hint = async (...all) => (await pressUsage(all.map((one) => student(one)))).hints[1];
   assert.equal(await hint(null), estimate);

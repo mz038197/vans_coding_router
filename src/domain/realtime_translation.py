@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from src.domain.realtime_translation_settings import ORIGINAL_WORDS_MODEL
+
 DEFAULT_LANGUAGE = "en"
+ORIGINAL_WORDS_MODEL_ID = f"openai@{ORIGINAL_WORDS_MODEL}"
 # At the end, OpenAI translates the sound that it still has. It can take this long.
 LAST_TRANSLATION_WAIT_SECONDS = 5
 

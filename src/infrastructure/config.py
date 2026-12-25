@@ -110,7 +110,8 @@ class RealtimeSettings:
     prices: dict[str, TokenPrices] = field(default_factory=dict)
     # US dollars for one minute of the person's speech.
     caption_prices: dict[str, float] = field(default_factory=dict)
-    # US dollars for one minute of the sound that a translation sends to OpenAI.
+    # US dollars for one minute of the sound that a translation sends to OpenAI. The model of the original
+    # words is here too.
     translation_prices: dict[str, float] = field(default_factory=dict)
 
 

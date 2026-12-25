@@ -21,9 +21,9 @@ from src.domain.client_event_rules import (
 
 ORIGINAL_WORDS_MODEL = "gpt-realtime-whisper"
 
-_UPDATE = "session.update"
 _APPEND = "session.input_audio_buffer.append"
 CLOSE = "session.close"
+UPDATE = "session.update"
 
 
 class TranslationEvent(NamedTuple):
@@ -33,6 +33,8 @@ class TranslationEvent(NamedTuple):
     text: str
     # The length of the sound in it, after base64. 0: it has no sound.
     sound_bytes: int
+    # It turns the original words on or off. None: it does not name them, so they stay as they are.
+    original_words_on: bool | None
 
 
 def check_translation_event(text: str | None) -> TranslationEvent:
@@ -42,12 +44,18 @@ def check_translation_event(text: str | None) -> TranslationEvent:
         checked.kind,
         checked.text,
         sound_bytes=len(_decoded(checked.event["audio"])) if checked.kind == _APPEND else 0,
+        original_words_on=_original_words_on(checked.event) if checked.kind == UPDATE else None,
     )
+
+
+def _original_words_on(update: dict[str, Any]) -> bool | None:
+    settings = update["session"].get("audio", {}).get("input", {})
+    return settings["transcription"] is not None if "transcription" in settings else None
 
 
 def _with_its_main_field(event: dict[str, Any]) -> dict[str, Any]:
     """An event without its main field gets null there. The check then refuses it and names the field."""
-    if event.get("type") == _UPDATE:
+    if event.get("type") == UPDATE:
         return {**event, "session": event.get("session")}
     if event.get("type") == _APPEND:
         return {**event, "audio": event.get("audio")}
@@ -90,7 +98,7 @@ _RULES = ClientEventRules(
     unreadable_code="realtime_translation_message_unreadable",
     sound_event=_APPEND,
     events={
-        _UPDATE: {
+        UPDATE: {
             "session": _settings(
                 {
                     "audio": _settings(

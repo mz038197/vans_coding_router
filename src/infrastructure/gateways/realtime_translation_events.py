@@ -18,11 +18,15 @@ from src.domain.realtime_translation_end import (
     RealtimeTranslationTooMuchSoundError,
     is_new_translated_text,
 )
-from src.domain.realtime_translation_settings import CLOSE, check_translation_event
+from src.domain.realtime_translation_settings import CLOSE, UPDATE, check_translation_event
+from src.domain.realtime_translation_usage import OriginalWordsSetting
 from src.domain.realtime_translation_words import RealtimeTranslationWords
+from src.domain.session_words import transcription_is_on
 from src.infrastructure.gateways.relayed_session import SendToOpenAI, ToProgram
 
 _CLOSED = "session.closed"
+_UPDATED = "session.updated"
+_ERROR = "error"
 _SOUND = "session.output_audio.delta"
 
 
@@ -38,7 +42,7 @@ class RealtimeTranslationEvents:
         *,
         begun: Callable[[], None],
         sound_bytes: Callable[[], int],
-        sound_sent: Callable[[int], None],
+        sound_sent: Callable[[int, bool], None],
         active: Callable[[], None],
     ) -> None:
         self._words = words
@@ -46,15 +50,18 @@ class RealtimeTranslationEvents:
         self._begun = begun
         # All the sound that went to OpenAI, in bytes.
         self._sound_bytes = sound_bytes
-        # Called with the length in bytes, when the sound is on its way to OpenAI.
+        # Called with the length in bytes, and whether the original words are on, when the sound is on its
+        # way to OpenAI.
         self._sound_sent = sound_sent
         # Called for each sign that somebody uses the translation.
         self._active = active
+        self._original_words = OriginalWordsSetting()
         # The program or the router asked OpenAI to end the session.
         self._close_asked = False
         self._closed = asyncio.Event()
 
     def opening(self) -> dict[str, Any]:
+        self._original_words.asked(False)
         return opening_session_update()
 
     async def from_program(self, text: str | None, send: SendToOpenAI) -> dict[str, Any] | None:
@@ -66,15 +73,18 @@ class RealtimeTranslationEvents:
             self._close_asked = True
         if self._sound_bytes() + checked.sound_bytes > MOST_SOUND_BYTES:
             raise RealtimeTranslationTooMuchSoundError()
+        if checked.kind == UPDATE:
+            self._original_words.asked(checked.original_words_on)
+        original_words_on = self._original_words.is_on
         try:
             await send(checked.text)
         except asyncio.CancelledError:
             # The end stops a send that waits for the network. `websockets` wrote the sound before that wait,
             # so OpenAI can get it and bill it.
-            self._sound_sent(checked.sound_bytes)
+            self._sound_sent(checked.sound_bytes, original_words_on)
             raise
         if checked.sound_bytes:
-            self._sound_sent(checked.sound_bytes)
+            self._sound_sent(checked.sound_bytes, original_words_on)
             if self._sound_bytes() >= MOST_SOUND_BYTES:
                 raise RealtimeTranslationTooMuchSoundError()
         return None
@@ -87,6 +97,10 @@ class RealtimeTranslationEvents:
         if is_new_translated_text(event):
             self._active()
         kind = event.get("type")
+        if kind == _UPDATED:
+            self._original_words.confirmed(transcription_is_on(event.get("session")))
+        elif kind == _ERROR:
+            self._original_words.refused()
         if kind == _CLOSED:
             if not self._close_asked:
                 raise UpstreamTransportError(self.openai_left)
