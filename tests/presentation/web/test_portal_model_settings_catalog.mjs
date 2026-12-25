@@ -6,7 +6,7 @@ import vm from "node:vm";
 const web = "../../../src/presentation/fastapi/web/model_settings/";
 const window = {};
 const context = vm.createContext({ window });
-for (const file of ["catalog.js", "draft.js", "view.js"]) {
+for (const file of ["catalog.js", "tiers.js", "draft.js", "view.js", "tiers_view.js"]) {
   vm.runInContext(readFileSync(new URL(web + file, import.meta.url), "utf8"), context);
 }
 const { draft: rules, view } = window.VansModelSettings;
@@ -148,7 +148,7 @@ test("a model that is gone or cannot do the feature has a mark and a dot, and th
   assert.deepEqual(dots(draft), ["textShelf", "imageShelf", "speechShelf", "decisionShelf"]);
   const problems = plain(rules.problems(draft, CATALOG));
   assert.deepEqual(problems.find((problem) => problem.shelf === "textShelf"), {
-    shelf: "textShelf", tab: "models", text: "名稱 openai@old：廠商清單已經沒有", blocks: false,
+    shelf: "textShelf", tab: "models", text: "名稱 openai@old：廠商清單已經沒有", blocks: false, model: "openai@old",
   });
   assert.ok(problems.every((problem) => problem.blocks === false));
   // The models stay in the document that the save sends.

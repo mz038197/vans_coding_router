@@ -148,9 +148,12 @@
   }
 
   // What the teacher must look at: [{ shelf, tab, text, blocks }]. `blocks` stops the save.
+  // `model`, `tier` and `field` can say which row it is, see tiers.js.
   // The page passes this list to the view (the dots and the list of reasons).
-  function problems(draft, catalog) {
-    return [...root.VansModelSettings.catalog.markProblems(draft, catalog)];
+  // `base` is the draft that the server has.
+  function problems(draft, catalog, base) {
+    const { tiers, catalog: catalogRules } = root.VansModelSettings;
+    return [...tiers.problems(draft, catalog, base), ...catalogRules.markProblems(draft, catalog)];
   }
 
   function structuredCopy(value) {

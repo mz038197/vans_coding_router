@@ -40,7 +40,7 @@
   function markProblems(draft, catalog) {
     return Object.entries(draft.shelves).flatMap(([shelf, ids]) => ids.flatMap((id) => {
       const text = PROBLEM_TEXTS[markOf(catalog, shelf, id)];
-      return text ? [{ shelf, tab: 'models', text: `${draft.models.get(id).name || id}：${text}`, blocks: false }] : [];
+      return text ? [{ shelf, tab: 'models', text: `${draft.models.get(id).name || id}：${text}`, blocks: false, model: id }] : [];
     }));
   }
 

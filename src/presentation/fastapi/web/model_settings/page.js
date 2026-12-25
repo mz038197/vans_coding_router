@@ -1,7 +1,7 @@
 // The model settings page (ADR 0122): its state, its requests and its events.
 // The rules of the draft are in draft.js. The HTML is in view.js.
 (function (root) {
-  const { draft: rules, catalog: catalogRules, view } = root.VansModelSettings;
+  const { draft: rules, catalog: catalogRules, tiers: tierRules, view, tiersView } = root.VansModelSettings;
 
   // ?model_settings=<class id>/<session id>
   function targetFromUrl(search) {
@@ -22,6 +22,7 @@
       open: async () => read(await request(url)),
       save: async (draft) => read(await request(url, { method: 'PATCH', body: JSON.stringify(rules.saveBody(draft)) })),
       readCatalog: () => request('/teacher/upstream-model-catalog/full'),
+      readTierDefaults: async () => (await request('/teacher/auto-tier-defaults')).items,
     };
   }
 
@@ -29,12 +30,16 @@
 
   // The state of the page, with no DOM. `base` is the draft that the server has.
   function createEditor(source) {
-    const state = { title: '', place: '', draft: null, base: null, openError: '', saving: false, refusal: '', catalog: null, catalogError: '' };
+    const state = { title: '', place: '', draft: null, base: null, openError: '', saving: false, refusal: '', catalog: null, catalogError: '', tierDefaults: [] };
+    const ready = (draft) => tierRules.withDefaultTiers(draft, state.tierDefaults);
 
     async function open() {
       try {
-        const { title, place, draft } = await source.open();
-        Object.assign(state, { title, place, draft, base: draft });
+        // Without the usual difficulties the page still works.
+        const [opened, tierDefaults] = await Promise.all([source.open(), source.readTierDefaults().catch(() => [])]);
+        state.tierDefaults = tierDefaults;
+        const draft = ready(opened.draft);
+        Object.assign(state, { title: opened.title, place: opened.place, draft, base: draft });
       } catch (err) {
         state.openError = reasonOf(err);
       }
@@ -50,8 +55,10 @@
     }
 
     function change(rule) {
-      state.draft = rule(state.draft);
+      state.draft = ready(rule(state.draft));
     }
+
+    const problems = () => rules.problems(state.draft, state.catalog, state.base);
 
     const isDirty = () => Boolean(state.draft) && rules.isChanged(state.draft, state.base);
 
@@ -74,7 +81,7 @@
       }
     }
 
-    return { state, open, readCatalog, change, isDirty, save };
+    return { state, open, readCatalog, change, problems, isDirty, save };
   }
 
   // The value of a model setting for the draft. Undefined: the value is not good.
@@ -91,7 +98,7 @@
     const editor = createEditor(source);
     const { state } = editor;
     // What is only on the screen.
-    const ui = { shelf: rules.TEXT_SHELF, openModel: null, savedNow: false, filters: catalogRules.NO_FILTERS, showsUnclassified: false };
+    const ui = { shelf: rules.TEXT_SHELF, tab: 'models', reasons: [], openModel: null, savedNow: false, filters: catalogRules.NO_FILTERS, showsUnclassified: false };
     const listeners = new AbortController();
 
     const slot = (name) => host.querySelector(`[data-slot="${name}"]`);
@@ -102,7 +109,10 @@
       shelf: ui.shelf,
       catalog: state.catalog,
       catalogError: state.catalogError,
-      problems: rules.problems(state.draft, state.catalog),
+      problems: editor.problems(),
+      tab: ui.tab,
+      tierDefaults: state.tierDefaults,
+      base: state.base,
       openModel: ui.openModel,
       filters: ui.filters,
       showsUnclassified: ui.showsUnclassified,
@@ -138,6 +148,13 @@
     function drawPicker() {
       if (dialog('picker').open) dialog('picker').innerHTML = view.pickerHtml(viewContext());
     }
+    // While the teacher types in a difficulty: all that depends on it, and not the fields.
+    function drawTierNotes() {
+      const ctx = viewContext();
+      slot('says').innerHTML = view.saysHtml(ctx);
+      slot('tabs').innerHTML = tiersView.tabButtonsHtml(ctx);
+      host.querySelectorAll('[data-tier-notes]').forEach((notes) => { notes.innerHTML = tiersView.tierNotesHtml(ctx, notes.dataset.tierNotes); });
+    }
     const drawAll = (...keys) => drawAnd([drawStatus, drawChoice, drawNav, drawFeature, drawPicker], ...keys);
 
     // A screen reader reads the same text again only when the slot was empty before.
@@ -153,7 +170,10 @@
 
     /* ---------- What the teacher does ---------- */
 
-    const nameOf = (id) => view.modelName(state.draft, id);
+    // The rows on the screen: the models of the feature, or the models of 誰來判斷.
+    const onJudges = () => tiersView.currentTab(viewContext()) === 'judge';
+    const rowIds = () => (onJudges() ? tierRules.judgesOf(state.draft) : rules.modelIds(state.draft, ui.shelf));
+    const nameOf = (id) => (onJudges() ? tierRules.judgeName(state.catalog, id) : view.modelName(state.draft, id));
 
     function changeDraft(rule, ...keys) {
       ui.savedNow = false;
@@ -162,13 +182,26 @@
     }
 
     function move(from, to) {
-      const id = rules.modelIds(state.draft, ui.shelf)[from];
+      const id = rowIds()[from];
+      const isJudge = onJudges();
       const act = to < from ? 'up' : 'down';
       const other = act === 'up' ? 'down' : 'up';
-      changeDraft((draft) => rules.moveModel(draft, ui.shelf, from, to), `${act}:${id}`, `${other}:${id}`);
+      changeDraft((draft) => (isJudge ? tierRules.moveJudge(draft, from, to) : rules.moveModel(draft, ui.shelf, from, to)), `${act}:${id}`, `${other}:${id}`);
       announce(`${nameOf(id)} 現在是第 ${to + 1} 個`);
     }
-    const indexOf = (id) => rules.modelIds(state.draft, ui.shelf).indexOf(id);
+    const indexOf = (id) => rowIds().indexOf(id);
+
+    function moveTier(id, step) {
+      const [act, other] = step < 0 ? ['tier-up', 'tier-down'] : ['tier-down', 'tier-up'];
+      changeDraft((draft) => tierRules.moveTier(draft, id, step), `${act}:${id}`, `${other}:${id}`);
+      announce(`現在是第 ${tierRules.tiersOf(state.draft).findIndex((tier) => tier.id === id) + 1} 個難度`);
+    }
+
+    // Each reason why the save is not possible, and then the reminders.
+    function showReasons(problems) {
+      ui.reasons = [...problems.filter((problem) => problem.blocks), ...problems.filter((problem) => !problem.blocks)];
+      showMessage({ kind: 'blocked', problems: ui.reasons });
+    }
 
     async function readCatalog() {
       await editor.readCatalog();
@@ -192,6 +225,11 @@
     const ACTIONS = {
       async save() {
         if (state.saving) return;
+        const problems = editor.problems();
+        if (problems.some((problem) => problem.blocks)) {
+          showReasons(problems);
+          return;
+        }
         const saving = editor.save();
         drawStatus();
         const saved = await saving;
@@ -209,9 +247,42 @@
       leave,
       'close-dialog': () => dialog('message').close(),
       feature({ shelf }) {
-        Object.assign(ui, { shelf, openModel: null });
+        Object.assign(ui, { shelf, tab: 'models', openModel: null });
         drawAnd([drawNav, drawFeature]);
         slot('nav').querySelector('[aria-current]').scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      },
+      tab({ tab }) {
+        ui.tab = tab;
+        drawAnd([drawFeature]);
+      },
+      'open-problem'({ index }) {
+        const problem = ui.reasons[index];
+        dialog('message').close();
+        Object.assign(ui, { shelf: problem.shelf, tab: problem.tab, openModel: null });
+        drawAnd([drawNav, drawFeature], ...tiersView.keysOfProblem(problem));
+        document.activeElement.scrollIntoView({ block: 'center' });
+      },
+      'add-tier'() {
+        changeDraft(tierRules.addTier);
+        byKey(`tier-name:${tierRules.tiersOf(state.draft).at(-1).id}`).select();
+      },
+      'remove-tier'({ id }) {
+        const at = tierRules.tiersOf(state.draft).findIndex((tier) => tier.id === id);
+        const next = tierRules.tiersOf(state.draft)[at + 1] ?? tierRules.tiersOf(state.draft)[at - 1];
+        changeDraft((draft) => tierRules.removeTier(draft, id), `tier-name:${next?.id}`, 'default-tiers', 'add-tier');
+        announce('已刪除難度');
+      },
+      'tier-up': ({ id }) => moveTier(id, -1),
+      'tier-down': ({ id }) => moveTier(id, 1),
+      'fill-tier'({ id }) {
+        const description = tierRules.defaultDescription(state.draft, id, state.tierDefaults);
+        changeDraft((draft) => tierRules.updateTier(draft, id, { description }), `tier-description:${id}`);
+      },
+      'default-tiers': () => changeDraft((draft) => tierRules.useDefaultTiers(draft, state.tierDefaults), 'tab:tiers', 'tab:models'),
+      'reset-judges': () => changeDraft((draft) => ({ ...draft, provider: { ...draft.provider, selectorShelf: [] } }), 'tab:judge', 'tab:models'),
+      'add-judge'({ id }) {
+        changeDraft((draft) => tierRules.addJudge(draft, id), `remove:${id}`);
+        announce(`已加入 ${nameOf(id)}`);
       },
       'open-picker'() {
         Object.assign(ui, { filters: catalogRules.NO_FILTERS, showsUnclassified: false });
@@ -222,7 +293,7 @@
       'close-picker': () => dialog('picker').close(),
       'reload-catalog'() {
         state.catalogError = '';
-        drawAnd([drawPicker], 'close-picker');
+        drawAnd([drawFeature, drawPicker], dialog('picker').open ? 'close-picker' : 'tab:judge');
         readCatalog();
       },
       'filter-type': ({ value, key }) => changeFilters(catalogRules.toggleType(ui.filters, value), key),
@@ -239,6 +310,11 @@
         announce(`已加入 ${nameOf(id)}`);
       },
       remove({ id }) {
+        if (onJudges()) {
+          changeDraft((draft) => tierRules.removeJudge(draft, id), `add-judge:${id}`, 'tab:judge');
+          announce(`已移除 ${nameOf(id)}`);
+          return;
+        }
         if (ui.openModel === id) ui.openModel = null;
         changeDraft((draft) => rules.removeModel(draft, ui.shelf, id), 'undo');
         announce(`已移除 ${nameOf(id)}`);
@@ -270,9 +346,19 @@
     // Typing changes the draft and only the text that shows it: a new drawing would take the
     // next click away.
     on(host, 'input', (event) => {
-      const { field, id } = event.target.dataset;
+      const { field, id, tierField, tier, tierOf } = event.target.dataset;
       if (event.target.name === 'msChoice') {
         changeDraft((draft) => rules.setMode(draft, event.target.value));
+        return;
+      }
+      if (tierOf) {
+        changeDraft((draft) => tierRules.setModelTier(draft, tierOf, event.target.value));
+        return;
+      }
+      if (tierField) {
+        ui.savedNow = false;
+        editor.change((draft) => tierRules.updateTier(draft, tier, { [tierField]: event.target.value }));
+        [drawStatus, drawNav, drawTierNotes].forEach((draw) => draw());
         return;
       }
       if ('search' in event.target.dataset) {

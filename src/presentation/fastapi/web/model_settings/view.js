@@ -8,11 +8,14 @@
 // - openModel: the Model ID with its settings open, or null
 // - filters: the filters of the list to add, see catalog.js
 // - showsUnclassified: is the group 還沒分類的新模型 open?
+// tiers_view.js has the tabs of 文字對話 and their fields of `ctx`.
 //
 // `data-key` gives page.js the element that gets the focus back after a new drawing.
 (function (root) {
   const rules = root.VansModelSettings.draft;
   const catalogRules = root.VansModelSettings.catalog;
+  // tiers_view.js uses parts of this file, so it loads after it.
+  const tiersView = () => root.VansModelSettings.tiersView;
 
   // The order of the page. `sends` is what goes to OpenAI.
   const FEATURES = [
@@ -63,6 +66,12 @@
     settings: svg('<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>'),
   };
 
+  // `id` is the `data-id` of the button. `icon` is needed only when the action has a different name.
+  function iconButtonHtml({ act, icon = act, id, label, title, isDisabled = false, attributes = '' }) {
+    return `<button type="button" class="ms-icon-btn" data-act="${act}" data-id="${escapeHtml(id)}" data-key="${act}:${escapeHtml(id)}"${isDisabled ? ' disabled' : ''}${attributes} aria-label="${escapeHtml(label)}" title="${title}">${ICONS[icon]}</button>`;
+  }
+  const dotHtml = () => '<i class="ms-dot"></i> <span class="ms-hidden">有問題</span> ';
+
   const modelName = (draft, id) => rules.modelOf(draft, id)?.name || id;
 
   /* ---------- The frame ---------- */
@@ -99,7 +108,7 @@
   function navHtml({ draft, shelf, problems }) {
     return FEATURES.map((feature) => {
       const count = rules.modelIds(draft, feature.shelf).length;
-      const dot = problems.some((problem) => problem.shelf === feature.shelf) ? '<i class="ms-dot"></i> <span class="ms-hidden">有問題</span> ' : '';
+      const dot = problems.some((problem) => problem.shelf === feature.shelf) ? dotHtml() : '';
       return `<button type="button" data-act="feature" data-shelf="${feature.shelf}" data-key="feature:${feature.shelf}"${feature.shelf === shelf ? ' aria-current="page"' : ''}${count ? '' : ' class="is-off"'}>${svg(feature.icon)}<span>${feature.label}</span> ${dot}<span class="ms-count">${count || '關'}</span></button>`;
     }).join('');
   }
@@ -108,15 +117,14 @@
 
   function featureHtml(ctx) {
     const feature = featureOf(ctx.shelf);
-    const says = explanation(ctx.draft, ctx.shelf, ctx.catalog);
     return `<h2>${feature.label}</h2><p class="ms-hint">${feature.hint}${feature.sends ?? ''}</p>
-      ${says ? `<p class="ms-says">${escapeHtml(says)}</p>` : ''}
-      ${tabsHtml(ctx)}${modelsHtml(ctx)}`;
+      <div data-slot="says">${saysHtml(ctx)}</div>
+      ${tiersView().tabsHtml(ctx)}${tiersView().tabBodyHtml(ctx) ?? modelsHtml(ctx)}`;
   }
 
-  // The place of the tabs of 文字對話.
-  function tabsHtml(_ctx) {
-    return '';
+  function saysHtml(ctx) {
+    const says = explanation(ctx.draft, ctx.shelf, ctx.catalog);
+    return says ? `<p class="ms-says">${escapeHtml(says)}</p>` : '';
   }
 
   // What vcr-auto really does on this feature (ADR 0122). Empty when the feature is off.
@@ -161,14 +169,14 @@
   }
 
   function chosenRowHtml(ctx, id, index, count) {
-    const name = escapeHtml(modelName(ctx.draft, id));
+    const name = modelName(ctx.draft, id);
     const safeId = escapeHtml(id);
     const isText = ctx.shelf === rules.TEXT_SHELF;
     const isOpen = isText && ctx.openModel === id;
-    const button = (act, label, title, attributes = '') => `<button type="button" class="ms-icon-btn" data-act="${act}" data-id="${safeId}" data-key="${act}:${safeId}"${attributes} aria-label="${label}" title="${title}">${ICONS[act]}</button>`;
+    const button = (act, label, title, isDisabled, attributes) => iconButtonHtml({ act, id, label, title, isDisabled, attributes });
     return `<li class="ms-row-group" data-model="${safeId}" data-index="${index}"><div class="ms-row" draggable="true"><span class="ms-number">${index + 1}</span>
-      ${whoHtml(id, name, marksHtml(ctx, id))}${rowSettingsHtml(ctx, id)}
-      <span class="ms-row-buttons">${button('up', `${name} 往上`, '往上', index ? '' : ' disabled')}${button('down', `${name} 往下`, '往下', index < count - 1 ? '' : ' disabled')}${isText ? button('settings', `${name} 的細部設定`, '細部設定', ` aria-expanded="${isOpen}"`) : ''}${button('remove', `移除 ${name}`, '移除')}</span></div>
+      ${whoHtml(id, escapeHtml(name), marksHtml(ctx, id))}${tiersView().modelTierHtml(ctx, id)}
+      <span class="ms-row-buttons">${button('up', `${name} 往上`, '往上', index === 0)}${button('down', `${name} 往下`, '往下', index === count - 1)}${isText ? button('settings', `${name} 的細部設定`, '細部設定', false, ` aria-expanded="${isOpen}"`) : ''}${button('remove', `移除 ${name}`, '移除')}</span></div>
       ${isOpen ? modelSettingsHtml(rules.modelOf(ctx.draft, id)) : ''}</li>`;
   }
 
@@ -184,11 +192,6 @@
   function unreadChosenHtml(catalog, ids) {
     const names = catalogRules.unreadProvidersOf(catalog, ids).map(providerLabel);
     return names.length ? `<p class="ms-warning ms-unread">現在讀不到 ${escapeHtml(names.join('、'))} 的模型清單，所以不知道它的模型還能不能用。</p>` : '';
-  }
-
-  // The place of a setting on the row itself, such as the difficulty.
-  function rowSettingsHtml(_ctx, _id) {
-    return '';
   }
 
   // `name` and `after` are HTML. `types` are the types to show after the provider.
@@ -265,11 +268,14 @@
 
   /* ---------- Messages ---------- */
 
-  function dialogHtml({ kind, text }) {
+  function dialogHtml({ kind, text, problems }) {
     const shell = (title, body, buttons) => `<h2 id="msDialogTitle">${title}</h2><div id="msDialogText">${body}</div><div class="ms-dialog-actions">${buttons}</div>`;
     if (kind === 'discard') {
       return shell('要放棄修改嗎？', '<p>還沒儲存的修改會不見。</p>',
         '<button type="button" class="ms-btn" data-act="close-dialog">繼續編輯</button><button type="button" class="ms-btn is-primary" data-act="discard">放棄修改</button>');
+    }
+    if (kind === 'blocked') {
+      return shell('還不能儲存', tiersView().reasonsHtml(problems), '<button type="button" class="ms-btn" data-act="close-dialog">關閉</button>');
     }
     return shell('沒有儲存', `<p>${escapeHtml(text)}</p><p>你的修改還在，改好後可以再儲存。</p>`,
       '<button type="button" class="ms-btn is-primary" data-act="close-dialog">知道了</button>');
@@ -289,9 +295,17 @@
     navHtml,
     featureHtml,
     explanation,
+    saysHtml,
     pickerHtml,
     pickerListHtml,
     dialogHtml,
     openingHtml,
+    // Parts for tiers_view.js.
+    escapeHtml,
+    whoHtml,
+    iconButtonHtml,
+    dotHtml,
+    unreadHtml,
+    catalogWaitHtml,
   };
 })(window);

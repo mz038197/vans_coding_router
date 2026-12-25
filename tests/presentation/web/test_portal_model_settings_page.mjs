@@ -6,7 +6,8 @@ import vm from "node:vm";
 const web = "../../../src/presentation/fastapi/web/";
 const window = {};
 const context = vm.createContext({ window, URLSearchParams });
-for (const file of ["catalog.js", "draft.js", "view.js", "page.js"]) {
+const FILES = ["catalog.js", "tiers.js", "draft.js", "view.js", "tiers_view.js", "page.js"];
+for (const file of FILES) {
   vm.runInContext(readFileSync(new URL(`${web}model_settings/${file}`, import.meta.url), "utf8"), context);
 }
 const { draft: rules, page } = window.VansModelSettings;
@@ -21,6 +22,7 @@ const STORED = {
     models: [{ id: "openai@tts", name: "TTS", speechShelf: true }, { id: "openai@b", name: "B" }, { id: "openai@a", name: "A" }],
   }],
 };
+const DEFAULTS = [{ id: "light", name: "輕量", description: "簡單" }, { id: "hard", name: "困難", description: "難" }];
 const SESSION_URL = "/teacher/classes/12/sessions/34";
 
 // A server with one Class Session. `onPatch` can refuse or wait.
@@ -30,6 +32,7 @@ function fakeServer({ onPatch } = {}) {
   async function request(url, options = {}) {
     calls.push({ url, method: options.method ?? "GET", body: options.body && JSON.parse(options.body) });
     if (url === "/teacher/upstream-model-catalog/full") return { models: [], provider_features: {}, unread_providers: [] };
+    if (url === "/teacher/auto-tier-defaults") return { items: plain(DEFAULTS) };
     assert.equal(url, SESSION_URL);
     if (options.method === "PATCH") {
       if (onPatch) await onPatch();
@@ -150,8 +153,9 @@ test("only a good value of a model setting goes in the draft", () => {
 });
 
 test("the Portal loads the page files, in the order that they need", () => {
-  const at = ["catalog.js", "draft.js", "view.js", "page.js"].map((name) => portalHtml.indexOf(`<script src="/portal/static/model_settings/${name}"></script>`));
-  assert.ok(at[0] > 0 && at[0] < at[1] && at[1] < at[2] && at[2] < at[3]);
+  const at = FILES.map((name) => portalHtml.indexOf(`<script src="/portal/static/model_settings/${name}"></script>`));
+  assert.ok(at[0] > 0);
+  assert.deepEqual(at, [...at].sort((a, b) => a - b));
   assert.match(portalHtml, /href="\/portal\/static\/model_settings\/page\.css"/);
   // The wizard is still the entry.
   assert.doesNotMatch(portalHtml, /href="[^"]*model_settings=/);
