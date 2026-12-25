@@ -6,7 +6,7 @@ import vm from "node:vm";
 const web = "../../../src/presentation/fastapi/web/model_settings/";
 const window = {};
 const context = vm.createContext({ window, URLSearchParams });
-for (const file of ["draft.js", "settings_file.js", "view.js", "page.js"]) {
+for (const file of ["catalog.js", "draft.js", "settings_file.js", "view.js", "page.js"]) {
   vm.runInContext(readFileSync(new URL(web + file, import.meta.url), "utf8"), context);
 }
 const { draft: rules, settingsFile, view, page } = window.VansModelSettings;
