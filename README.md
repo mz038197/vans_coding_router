@@ -100,6 +100,7 @@ realtime:
     "openai@gpt-transcribe": 0.0045
   translation_prices: # for one minute of the sound that a Realtime Translation sends, with silence
     "openai@gpt-realtime-translate": 0.034
+    "openai@gpt-realtime-whisper": 0.017 # extra, while the text of the original words is on
 ```
 
 Change them when OpenAI does. The costs that are stored already do not change. A model without a price works, but its cost is unknown. A price entry that is wrong or not complete stops the start of the router.
@@ -385,7 +386,7 @@ The key can also be in the address (`&api_key=<key>`) or in the header `x-api-ke
 | Field of `session.update` | What the router does |
 |---------------------------|----------------------|
 | `session.audio.output.language` | The language of the translation. **It is English (`en`) when you set nothing.** The router does not check the code, such as `ja`, `ko` or `zh`. When OpenAI refuses it, you get the `error` event of OpenAI |
-| `session.audio.input.transcription` | The text of the original words. It is off by default. An object turns it on, and null turns it off. The model is always `gpt-realtime-whisper`: use `{}` or name that model |
+| `session.audio.input.transcription` | The text of the original words. It is off by default and costs extra. An object turns it on, and null turns it off. The model is always `gpt-realtime-whisper`: use `{}` or name that model |
 | `session.audio.input.noise_reduction` | Less noise. Use `{"type": "near_field"}` for a headset and `{"type": "far_field"}` for a laptop or a room microphone. `strength` is optional, from 0 to 1. Null turns it off |
 
 For example, this event changes the language to Japanese, and turns on the original words and the noise reduction:
@@ -458,7 +459,7 @@ In all the cases below, the router sends an `error` event with `code` and `messa
 
 The router checks the key and the shelf every 15 seconds. A program that reads slowly at the end follows the rules of a Voice Conversation: the router can drop sound, and waits up to 2 minutes for the program to read the rest.
 
-**Usage**: there is no monthly limit. The router estimates the cost from the length of the sound that it sends to OpenAI, with silence, and the [price for one minute](#configuration). The usage table of a class in the Portal has a column 即時口譯 with the minutes and the estimated cost in US dollars. `GET /v1/realtime/usage` does not include translations. The text of the original words costs extra: about US$0.017 for one minute of sound in a test on 2026-12-25. The estimate does not include this cost. The bill of OpenAI is the final one.
+**Usage**: there is no monthly limit. The router estimates the cost from the length of the sound that it sends to OpenAI, with silence, and the [price for one minute](#configuration). The usage table of a class in the Portal has a column 即時口譯 with the minutes and the estimated cost in US dollars. `GET /v1/realtime/usage` does not include translations. The text of the original words costs extra: US$0.017 for one minute of sound. The estimate includes this cost for the sound that the router sends while that text is on. The bill of OpenAI is the final one.
 
 The router stores no sound. It stores the translated text as a Prompt Log when the sitting has Prompt Logs on, and always for a Personal API Key. The original words are in it only when you turned them on.
 

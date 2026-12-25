@@ -18,7 +18,7 @@ The six-step wizard (ADR 0038) gave chat three steps of its own and put all the 
 - **Unsaved changes stay on the page when the sign-in ends.** This is an exception to ADR 0111, which leaves the Portal at the first 401 and loses a draft:
   - With unsaved changes, the page stays and shows 登入已經過期, with a link that opens the Sign-in Page in a new tab. With no unsaved changes, the Portal leaves as ADR 0111 says.
   - The page says each end of the sign-in one time. A new 儲存, an upload or 下載範本 says it again when it sends a request to the server.
-  - A message never takes the place of a question that is open. It shows after the teacher chooses 繼續編輯. After 放棄修改, it does not show.
+  - A message never takes the place of a question that is open. It shows after the teacher chooses 繼續編輯. 登入已經過期 shows only if the sign-in is still ended. After 放棄修改, it does not show.
   - The Portal deletes the API Key that the Probe tab keeps, and a personal API Key that it shows after a reset. The name, the menu and the draft stay on the screen.
   - Before each save, the page reads the account of the sign-in. When it is not the account that opened the page, the page stores nothing, keeps the changes, and tells the teacher to sign in with the first account.
   - A sign-out with unsaved changes first asks the teacher to give up the changes.
