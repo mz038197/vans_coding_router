@@ -144,5 +144,5 @@ def test_a_test_file_that_pytest_cannot_read_makes_the_commands_fail(project):
 def test_the_check_that_master_needs_waits_for_all_groups():
     """The protection of master names the check "pytest". GitHub counts a skipped job as passed, so it must always run."""
     job = yaml.safe_load((REPO / ".github/workflows/tests.yml").read_text(encoding="utf-8"))["jobs"]["pytest"]
-    assert (job["name"], job["needs"], job["if"]) == ("pytest", "group", "${{ !cancelled() }}")
+    assert (job["name"], job["needs"], job["if"]) == ("pytest", "group", "always()")
     assert job["steps"][0]["run"] == 'test "${{ needs.group.result }}" = success'

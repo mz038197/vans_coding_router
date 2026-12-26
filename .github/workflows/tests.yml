@@ -4,7 +4,7 @@ run-name: "#${{ github.event.pull_request.number }} into ${{ github.base_ref }}:
 
 # Runs all tests on every pull request. No tests run after a merge: before a deploy, scripts/check_tested.py makes sure
 # that the pull request passed with exactly the files of master.
-# tests/groups.py divides them into groups that run at the same time, and each group runs four tests at the same time.
+# tests/groups.py divides the tests into groups that run at the same time, and each group runs four tests at the same time.
 # This workflow needs no secrets. The Postgres password below is a throwaway
 # value for the CI service container only.
 
@@ -73,11 +73,11 @@ jobs:
           retention-days: 7
 
   # The protection of master needs a check with the name "pytest". GitHub counts a skipped job as passed, so this
-  # job also runs, and fails, when a group failed.
+  # job always runs. It fails when a group failed, and when somebody cancelled the run.
   pytest:
     name: pytest
     needs: group
-    if: ${{ !cancelled() }}
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

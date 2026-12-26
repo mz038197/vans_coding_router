@@ -7,7 +7,7 @@ It needs GH_TOKEN and GITHUB_REPOSITORY. All the facts come from GitHub:
 
 - A pull request into master made the commit, and its branch is in this repo. A fork never counts.
 - The workflow Tests passed for that pull request, on the last commit of its branch.
-- The branch had the newest master, and the merge changed no file. The tests ran on the branch together with the master
+- The branch had the newest master when it was merged, and the merge changed no file. The tests ran on the branch together with the master
   of that time, so they ran on exactly these files. An administrator can merge without this, so it is not certain.
 """
 
@@ -69,7 +69,7 @@ def tested_run(commit: str, repo: str, github: GitHub) -> str:
     merged = github(f"repos/{repo}/commits/{commit}")
     before = merged["parents"][0]["sha"]
     if github(f"repos/{repo}/compare/{before}...{head}")["behind_by"] != 0:
-        raise NotTested(f"PR #{number} 合併時，分支沒有最新的 master，所以合併後的內容沒有測過。")
+        raise NotTested(f"PR #{number} 合併時，分支沒有最新的 master，或是用了 rebase 合併，所以不能確認合併後的內容測過。")
     if merged["commit"]["tree"]["sha"] != github(f"repos/{repo}/commits/{head}")["commit"]["tree"]["sha"]:
         raise NotTested(f"PR #{number} 合併後的內容和測過的不一樣。")
     return passed[0]["html_url"]
