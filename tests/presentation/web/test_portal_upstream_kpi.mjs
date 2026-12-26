@@ -463,6 +463,51 @@ test("an uncapped OpenAI key light shows only its in-flight count and never 滿�
   assert.doesNotMatch(tile, /滿載|is-full|7\//);
 });
 
+const spendLine = (summary) =>
+  `<span title="整個 OpenAI 組織的花費，資料可能晚一天">本月已用 ${summary} · 可能晚一天</span>`;
+
+test("an OpenAI key with Organization Monthly Spend adds one line and stays 可用", () => {
+  const { upstreamKpiTilesHtml } = loadKpi();
+  const keys = [
+    openaiKey({ organization_monthly_spend: { used_usd: 12.25, limit_usd: 100, summary: "$12.25 of $100" } }),
+    openaiKey({ index: 1 }),
+  ];
+  const [first, second] = tiles(upstreamKpiTilesHtml({ openai: { pool: { keys } } }));
+
+  assert.match(first, /<div class="val val-muted">可用<\/div>/);
+  assert.ok(first.includes(`<div class="sub">${spendLine("$12.25 of $100")}</div>`), first);
+  assert.doesNotMatch(second, /本月已用/);
+});
+
+test("an OpenAI key without a readable limit shows only what is spent", () => {
+  const { upstreamKpiTilesHtml } = loadKpi();
+  const key = openaiKey({ organization_monthly_spend: { used_usd: 12, limit_usd: null, summary: "$12" } });
+  const [tile] = tiles(upstreamKpiTilesHtml({ openai: { pool: { keys: [key] } } }));
+
+  assert.ok(tile.includes(spendLine("$12")), tile);
+});
+
+test("an OpenAI tile whose spend could not be read is the tile without an Admin key", () => {
+  const { upstreamKpiTilesHtml } = loadKpi();
+  const html = (key) => upstreamKpiTilesHtml({ openai: { pool: { keys: [key] } } });
+
+  assert.equal(html(openaiKey({ organization_monthly_spend: null })), html(openaiKey()));
+});
+
+test("a quarantined OpenAI key keeps its Quarantine Release button beside the spend", () => {
+  const { upstreamKpiTilesHtml } = loadKpi();
+  const key = openaiKey({
+    quarantined: true,
+    quarantine_remaining_sec: 300,
+    organization_monthly_spend: { used_usd: 100, limit_usd: 100, summary: "$100 of $100" },
+  });
+  const [tile] = tiles(upstreamKpiTilesHtml({ openai: { pool: { keys: [key] } } }));
+
+  assert.deepEqual(statuses(tile), ["隔離中 5 分"]);
+  assert.deepEqual(releaseButtons(tile), ["openai|0"]);
+  assert.ok(tile.includes(spendLine("$100 of $100")), tile);
+});
+
 // The Monitor tab list reads the same /teacher/upstream-pools data as the tiles.
 function renderMonitorList(data) {
   const host = { innerHTML: "" };

@@ -2721,6 +2721,44 @@ def test_teacher_upstream_pools_include_account_credit_remaining(tmp_path, monke
     assert "ollama-secret" not in text
 
 
+@pytest.mark.parametrize("admin_key", ["admin-secret", ""])
+def test_teacher_upstream_pools_show_the_openai_spend_only_with_an_admin_key(tmp_path, monkeypatch, admin_key):
+    from src.infrastructure.config import ProviderSettings
+    from src.infrastructure.gateways.openai_compatible_gateway import OpenAICompatibleGateway
+    from src.infrastructure.gateways.routing_gateway import RoutingGateway
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["authorization"] == "Bearer admin-secret"
+        if request.url.path == "/v1/organization/costs":
+            bucket = {"results": [{"amount": {"value": 12.5, "currency": "usd"}}]}
+            return httpx.Response(200, json={"data": [bucket], "has_more": False, "next_page": None})
+        return httpx.Response(200, json={"threshold_amount": 10000, "currency": "USD", "interval": "month"})
+
+    monkeypatch.setenv("OPENAI_API_KEY", "openai-secret")
+    monkeypatch.setenv("OPENAI_ADMIN_KEY", admin_key)
+    openai = OpenAICompatibleGateway(
+        ProviderSettings(
+            name="openai",
+            base_url="https://api.openai.com/v1",
+            api_key_envs=("OPENAI_API_KEY",),
+            admin_api_key_env="OPENAI_ADMIN_KEY",
+        ),
+        usage_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    http, repo, _settings = _client(tmp_path, llm_gateway=RoutingGateway({"openai": openai}))
+    teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")
+
+    response = http.get("/teacher/upstream-pools", cookies=_portal_cookie(repo, teacher))
+
+    assert response.status_code == 200
+    key = response.json()["providers"]["openai"]["pool"]["keys"][0]
+    if admin_key:
+        assert key["organization_monthly_spend"]["summary"] == "$12.50 of $100"
+    else:
+        assert "organization_monthly_spend" not in key
+    assert "secret" not in response.text
+
+
 def test_teacher_upstream_pools_isolates_usage_error_per_key(tmp_path, monkeypatch):
     def handler(request: httpx.Request) -> httpx.Response:
         key = (request.headers.get("authorization") or "").removeprefix("Bearer ").strip()

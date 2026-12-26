@@ -179,6 +179,48 @@ def key_monthly_limit_from_key_payload(payload: Any, *, now: datetime) -> dict[s
     }
 
 
+def organization_costs_from_page(payload: Any) -> tuple[float, str | None] | None:
+    """Return the dollars on one page of OpenAI organization costs, and the cursor of the next page.
+
+    None when a part of the page is unreadable, so a sum never misses a cost silently.
+    A page with no costs is zero dollars.
+    """
+    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+        return None
+    total = 0.0
+    for bucket in payload["data"]:
+        results = bucket.get("results") if isinstance(bucket, dict) else None
+        if not isinstance(results, list):
+            return None
+        for result in results:
+            amount = result.get("amount") if isinstance(result, dict) else None
+            if not isinstance(amount, dict) or str(amount.get("currency")).lower() != "usd":
+                return None
+            value = _as_finite_number(amount.get("value"))
+            if value is None:
+                return None
+            total += value
+    if not payload.get("has_more"):
+        return total, None
+    next_page = payload.get("next_page")
+    return (total, next_page) if isinstance(next_page, str) and next_page else None
+
+
+def organization_spend_limit_from_payload(payload: Any) -> float | None:
+    """Return the monthly hard spend limit (dollars) of an OpenAI organization. OpenAI gives cents."""
+    if not isinstance(payload, dict) or payload.get("currency") != "USD" or payload.get("interval") != "month":
+        return None
+    cents = _as_finite_number(payload.get("threshold_amount"))
+    return None if cents is None else cents / 100
+
+
+def organization_monthly_spend(used: float, limit: float | None) -> dict[str, Any]:
+    summary = f"${_format_dollars(used)}"
+    if limit is not None:
+        summary += f" of ${_format_dollars(limit)}"
+    return {"used_usd": round(used, 6), "limit_usd": limit, "summary": summary}
+
+
 # Published included monthly amounts. Ollama's usage document has spend, not this cap.
 _INCLUDED_USD_BY_PLAN = {
     "pro": 60.0,

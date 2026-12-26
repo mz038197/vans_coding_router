@@ -208,6 +208,7 @@ class PortalUseCase:
             "overlay_included_monthly_usage",
             "overlay_account_credit_remaining",
             "overlay_key_monthly_limit",
+            "overlay_organization_monthly_spend",
         ):
             overlay = getattr(gateway, method_name, None)
             if not callable(overlay):
