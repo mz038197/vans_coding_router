@@ -367,15 +367,35 @@ Agent Builder 的設定：Authorization URL `https://ai.vanscoding.com/oauth/aut
 powershell -ExecutionPolicy Bypass -File scripts\deploy-fly.ps1
 ```
 
-這個本機指令不等 `Tests`，直接部署。要先確認測試通過，請用下面 GitHub Actions 的手動部署。
+這個本機指令不檢查測試結果，直接部署。要先確認測試通過，請用下面 GitHub Actions 的手動部署。
 
 ### 自動（已設定）
 
-`git push origin master` → GitHub Actions `Tests` 通過 → [`.github/workflows/fly-deploy.yml`](../.github/workflows/fly-deploy.yml) → `flyctl deploy`。
+PR 的 `Tests` 通過 → 合併到 `master` → [`.github/workflows/fly-deploy.yml`](../.github/workflows/fly-deploy.yml) 確認測過的內容 → `flyctl deploy`。
 
-部署只在同一個 commit 的 `Tests` 通過後才跑。測試失敗就不部署。master 已經有更新的 commit 時，舊 commit 不部署。
+`Tests` 只在 PR 上跑，分成幾組同時跑。合併到 `master` 後不再跑 `Tests`。
 
-也可以在 GitHub 的 **Actions → Fly Deploy → Run workflow** 選 `master` 手動部署。手動部署也要先有這個 commit 的 `Tests` 通過紀錄。
+部署前，[`scripts/check_tested.py`](../scripts/check_tested.py) 向 GitHub 確認下面每一項。有一項不符合或查不到，就不部署，也不會自動重測。原因寫在 Fly Deploy 的 log。
+
+- 這個 commit 是由合併到 `master` 的 PR 產生的。
+- PR 的分支在這個 repo，不是 fork。
+- PR 的最後一個 commit 有通過的 `Tests`。
+- 合併時，PR 的分支已經有最新的 `master`。
+- 合併後的內容和 PR 分支的內容完全相同。
+
+所以這些情況不會部署：
+
+- 從 fork 開的 PR。
+- 沒有經過 PR，直接推到 `master` 的 commit。
+- 用 rebase 合併有多個 commit 的 PR。請改用 merge commit 或 squash。
+
+合併前，先把 PR 的分支更新到最新的 `master`，等 `Tests` 再通過一次。這個做法上線前就開著的 PR 也要這樣做，因為舊的 `Tests` 紀錄不算數。
+
+確認沒有通過時，開一個新的 PR，照上面的步驟測試和合併。如果原因是向 GitHub 查不到結果，稍後手動部署就好。
+
+`master` 已經有更新的 commit 時，舊 commit 不部署。
+
+也可以在 GitHub 的 **Actions → Fly Deploy → Run workflow** 選 `master` 手動部署。手動部署做同樣的確認。
 
 一次性設定 deploy token：
 
@@ -452,7 +472,7 @@ fly scale count 0 --region nrt --app vans-coding-router --yes
 
 | 問題 | 處理 |
 |------|------|
-| GitHub Actions deploy 失敗 | 確認 `FLY_API_TOKEN`；看 Actions log |
+| GitHub Actions deploy 失敗 | 看 Actions log。寫「沒有部署」時，照〈4. 部署〉的「自動」處理；其他情況確認 `FLY_API_TOKEN` |
 | `/health` 502 | `fly logs`；檢查 `DATABASE_URL`、provider API keys |
 | OAuth redirect 錯 | `PUBLIC_URL` 與 Google Console URI 一致 |
 | 學生 key 無效 | Neon 是否有資料；Portal 重發 key |
