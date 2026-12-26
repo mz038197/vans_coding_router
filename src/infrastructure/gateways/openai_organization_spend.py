@@ -29,7 +29,9 @@ _REQUEST_TIMEOUT = httpx.Timeout(10.0)
 # The costs are per day, so a fresh number every few minutes is enough.
 _GOOD_READ_TTL_SEC = 300.0
 _FAILED_READ_TTL_SEC = 60.0
-# The Portal panel waits this long for the first read of a month, and never for a later one.
+# While a new read runs, the panel shows the old number up to this age.
+_SHOW_OLD_FOR_SEC = 900.0
+# Each refresh of the panel waits this long for a read, only when there is no number to show.
 FIRST_READ_WAIT_SEC = 2.0
 _DAYS_PER_PAGE = 31
 _MAX_PAGES = 5
@@ -47,6 +49,7 @@ class OpenAIOrganizationSpend:
         self._month: datetime | None = None
         self._spend: dict[str, Any] | None = None
         self._read_again_at = 0.0
+        self._show_until = 0.0
         self._reading: asyncio.Task[None] | None = None
 
     async def current(self) -> dict[str, Any] | None:
@@ -56,9 +59,12 @@ class OpenAIOrganizationSpend:
             return self._spend
         if self._reading is None or self._reading.done():
             self._reading = asyncio.create_task(self._read(month))
-        if self._month != month:
+        if not self._can_show(month):
             await asyncio.wait({self._reading}, timeout=FIRST_READ_WAIT_SEC)
-        return self._spend if self._month == month else None
+        return self._spend if self._can_show(month) else None
+
+    def _can_show(self, month: datetime) -> bool:
+        return self._month == month and time.monotonic() < self._show_until
 
     async def stop(self) -> None:
         if self._reading is not None:
@@ -70,14 +76,17 @@ class OpenAIOrganizationSpend:
         used, limit = await asyncio.gather(self._costs_since(month), self._spend_limit())
         self._spend = None if used is None else organization_monthly_spend(used, limit)
         self._month = month
-        self._read_again_at = time.monotonic() + (_FAILED_READ_TTL_SEC if used is None else _GOOD_READ_TTL_SEC)
+        complete = used is not None and limit is not None
+        now = time.monotonic()
+        self._read_again_at = now + (_GOOD_READ_TTL_SEC if complete else _FAILED_READ_TTL_SEC)
+        self._show_until = now + _SHOW_OLD_FOR_SEC
 
     async def _costs_since(self, month: datetime) -> float | None:
         """The sum of every page. None when a page is missing, because a part of the sum is a wrong number."""
         params: dict[str, Any] = {"start_time": int(month.timestamp()), "limit": _DAYS_PER_PAGE}
         total = 0.0
         for _ in range(_MAX_PAGES):
-            page = organization_costs_from_page(await self._get(_COSTS_PATH, params))
+            page = await self._read_document(_COSTS_PATH, organization_costs_from_page, params)
             if page is None:
                 return None
             cost, next_page = page
@@ -85,13 +94,16 @@ class OpenAIOrganizationSpend:
             if next_page is None:
                 return total
             params = {**params, "page": next_page}
-        logger.info("openai_organization_document_unavailable path=%s reason=too_many_pages", _COSTS_PATH)
+        self._log_unavailable(_COSTS_PATH, "too_many_pages")
         return None
 
     async def _spend_limit(self) -> float | None:
-        return organization_spend_limit_from_payload(await self._get(_SPEND_LIMIT_PATH))
+        return await self._read_document(_SPEND_LIMIT_PATH, organization_spend_limit_from_payload)
 
-    async def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
+    async def _read_document(
+        self, path: str, parse: Callable[[Any], Any], params: dict[str, Any] | None = None
+    ) -> Any:
+        """GET one document and parse it; None, with one log line, when it is unavailable or unreadable."""
         try:
             client = await self._client()
             response = await client.get(
@@ -101,9 +113,17 @@ class OpenAIOrganizationSpend:
                 timeout=_REQUEST_TIMEOUT,
             )
             if response.status_code == 200:
-                return response.json()
-            reason = f"status_{response.status_code}"
+                parsed = parse(response.json())
+                if parsed is not None:
+                    return parsed
+                reason = "unreadable"
+            else:
+                reason = f"status_{response.status_code}"
         except Exception as exc:
             reason = type(exc).__name__
-        logger.info("openai_organization_document_unavailable path=%s reason=%s", path, reason)
+        self._log_unavailable(path, reason)
         return None
+
+    @staticmethod
+    def _log_unavailable(path: str, reason: str) -> None:
+        logger.info("openai_organization_document_unavailable path=%s reason=%s", path, reason)

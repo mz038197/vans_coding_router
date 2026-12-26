@@ -2,6 +2,7 @@ import asyncio
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -80,6 +81,13 @@ def routing_for(monkeypatch):
         return RoutingGateway({"openai": gateway})
 
     return build
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    clock = SimpleNamespace(now=1000.0)
+    monkeypatch.setattr(openai_organization_spend, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    return clock
 
 
 async def _keys(routing: RoutingGateway) -> list[dict]:
@@ -167,6 +175,7 @@ async def test_a_failed_read_keeps_the_tile_and_never_shows_the_key(routing_for,
     assert first.pop("organization_monthly_spend") is None
     assert {**first, "index": 1, "label": second["label"]} == second
     assert FAKE_ADMIN_KEY not in caplog.text
+    assert f"openai_organization_document_unavailable path={COSTS_PATH.removeprefix('/v1')} reason=" in caplog.text
     # The page asks every 5 seconds: a failure is not sent to OpenAI again each time.
     assert len(fake.requests) == asked
 
@@ -224,6 +233,35 @@ async def test_a_slow_read_does_not_hold_the_panel_and_shows_later(routing_for, 
     assert waiting["organization_monthly_spend"] is None
     assert later["organization_monthly_spend"]["summary"] == "$7 of $100"
     assert fake.paths().count(COSTS_PATH) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_limit_that_could_not_be_read_is_asked_again_after_a_minute(routing_for, clock):
+    fake = FakeOpenAI(costs=_costs(_bucket(1)), limit=httpx.Response(500))
+    routing = routing_for(fake)
+
+    without, _ = await _keys(routing)
+    fake.replies[LIMIT_PATH] = _limit(10000)
+    clock.now += 61
+    await _keys(routing)
+    await asyncio.sleep(0.05)
+    with_limit, _ = await _keys(routing)
+
+    assert without["organization_monthly_spend"]["summary"] == "$1"
+    assert with_limit["organization_monthly_spend"]["summary"] == "$1 of $100"
+
+
+@pytest.mark.asyncio
+async def test_a_number_from_long_ago_does_not_show_when_the_panel_opens_again(routing_for, clock):
+    fake = FakeOpenAI(costs=_costs(_bucket(1)), limit=_limit(10000))
+    routing = routing_for(fake)
+
+    await _keys(routing)
+    fake.replies[COSTS_PATH] = _costs(_bucket(50))
+    clock.now += 24 * 60 * 60
+    opened_again, _ = await _keys(routing)
+
+    assert opened_again["organization_monthly_spend"]["summary"] == "$50 of $100"
 
 
 @pytest.mark.asyncio

@@ -122,8 +122,8 @@ OpenAI 的說明寫，建立時可以選權限（[Admin key 說明](https://help
 - 花費是整個組織的，包含不經過 router 的用量。
 - 花費的資料以天為單位，可能晚一天。月份從每月 1 日 00:00 UTC 開始。
 - 上限是組織的每月硬上限（後台的 **Enforce a hard limit**）。查不到上限時，只顯示已用的金額。
-- 金鑰要屬於 `OPENAI_API_KEY` 的組織。`OPENAI_API_KEY_2` 可以是另一個帳號，所以第二張卡片不顯示花費。
-- 查詢失敗時，這一行不出現，卡片的其他資訊不變。router 約 1 分鐘後再查。日誌的 `openai_organization_document_unavailable` 寫出原因，例如 `status_401`。
+- 花費顯示在第一把有設定的 OpenAI 金鑰的卡片，通常是 `OPENAI_API_KEY`。Admin key 要屬於同一個組織。`OPENAI_API_KEY_2` 可以是另一個帳號，所以第二張卡片不顯示花費。
+- 花費查詢失敗時，這一行不出現，卡片的其他資訊不變。有人開著頁面時，router 約 1 分鐘後再查花費和上限。日誌的 `openai_organization_document_unavailable` 寫出原因，例如 `status_401`。
 
 **停用**：拿掉 Fly secret `OPENAI_ADMIN_KEY`，再到 OpenAI 後台刪除金鑰。
 
