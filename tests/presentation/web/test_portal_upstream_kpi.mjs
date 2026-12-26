@@ -464,7 +464,7 @@ test("an uncapped OpenAI key light shows only its in-flight count and never 滿�
 });
 
 const spendLine = (summary) =>
-  `<span title="整個 OpenAI 組織的花費，資料可能晚一天">本月已用 ${summary} · 可能晚一天</span>`;
+  `<span title="整個 OpenAI 組織的花費，資料可能晚一天">本月已用 ${summary} · <span class="upstream-kpi-late">可能晚一天</span></span>`;
 
 test("an OpenAI key with Organization Monthly Spend adds one line and stays 可用", () => {
   const { upstreamKpiTilesHtml } = loadKpi();
@@ -477,6 +477,12 @@ test("an OpenAI key with Organization Monthly Spend adds one line and stays 可�
   assert.match(first, /<div class="val val-muted">可用<\/div>/);
   assert.ok(first.includes(`<div class="sub">${spendLine("$12.25 of $100")}</div>`), first);
   assert.doesNotMatch(second, /本月已用/);
+});
+
+test("可能晚一天 goes to the next line as one piece", () => {
+  const css = readFileSync(new URL("../../../src/presentation/fastapi/web/portal.css", import.meta.url), "utf8");
+
+  assert.match(css, /\.upstream-kpi-late\s*\{[^}]*white-space:\s*nowrap/);
 });
 
 test("an OpenAI key without a readable limit shows only what is spent", () => {

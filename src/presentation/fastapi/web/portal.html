@@ -1694,7 +1694,7 @@
       const organizationSpend = (key) => {
         const summary = key.organization_monthly_spend?.summary;
         return summary
-          ? `<span title="整個 OpenAI 組織的花費，資料可能晚一天">${escapeHtml(`本月已用 ${summary} · 可能晚一天`)}</span>`
+          ? `<span title="整個 OpenAI 組織的花費，資料可能晚一天">${escapeHtml(`本月已用 ${summary}`)} · <span class="upstream-kpi-late">可能晚一天</span></span>`
           : '';
       };
       const keyStatusTiles = (provider) => (providers?.[provider]?.pool?.keys || []).map((key) => `<div class="upstream-kpi">
