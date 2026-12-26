@@ -1682,6 +1682,7 @@
       color: var(--warning);
       white-space: nowrap;
     }
+    .upstream-kpi-late { white-space: nowrap; }
     .upstream-kpi .sub .upstream-quarantine-release { margin: 0 0 0 auto; padding: 0 8px; min-height: 24px; font-size: 12px; }
 
     /* Narrow: the rail moves above the course column, stops sticking, and its keys scroll sideways. */

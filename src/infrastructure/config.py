@@ -280,6 +280,8 @@ class ProviderSettings:
     api_key_envs: tuple[str, ...] = ()
     # Live Calls use their own key, outside the key pool (ADR 0115). The config names its env var.
     live_api_key_env: str = ""
+    # Reads the spend of the OpenAI organization for the Portal, and never forwards a call (VC-271).
+    admin_api_key_env: str = ""
     max_concurrent_per_key: int = 0
     queue_timeout_sec: float = 120.0
     acquire_delay_ms: int = 0
@@ -306,6 +308,12 @@ def resolve_provider_api_keys(provider: ProviderSettings) -> list[str]:
         if value:
             return [value]
     return []
+
+
+def resolve_provider_admin_api_key(provider: ProviderSettings) -> str:
+    if not provider.admin_api_key_env:
+        return ""
+    return (os.getenv(provider.admin_api_key_env) or "").strip()
 
 
 _SPEECH_ONLY_CAPABILITIES = frozenset(
@@ -472,6 +480,7 @@ def _load_providers(raw: dict[str, Any]) -> dict[str, ProviderSettings]:
             api_key_env=str(item.get("api_key_env", "")),
             api_key_envs=api_key_envs,
             live_api_key_env=str(item.get("live_api_key_env") or ""),
+            admin_api_key_env=str(item.get("admin_api_key_env") or ""),
             max_concurrent_per_key=int(item.get("max_concurrent_per_key", 0)),
             queue_timeout_sec=float(item.get("queue_timeout_sec", 120)),
             acquire_delay_ms=int(item.get("acquire_delay_ms", 0)),

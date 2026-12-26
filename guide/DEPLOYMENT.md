@@ -68,6 +68,7 @@ notepad "$HOME\.vans_coding_router\fly.secrets.env"
 | `OPENROUTER_API_KEY` | 選填（OpenRouter 帳號 A） |
 | `OPENROUTER_API_KEY_2` | 選填（帳號 B；與 A 為不同帳號時可內部分流） |
 | `OPENAI_API_KEY` | 選填 |
+| `OPENAI_ADMIN_KEY` | 選填。只用來在上游狀態顯示 OpenAI 本月花費。權限很大，設定前先看下方〈OpenAI 本月花費（Admin key）〉 |
 | `OPENAI_LIVE_API_KEY` | 選填。只給即時對話（Live）用的 OpenAI 金鑰，不進金鑰池。見下方〈即時對話（Live）〉 |
 | `LIVE_MONTHLY_MINUTES_PER_USER` / `LIVE_MONTHLY_MINUTES_SITE` | 選填。即時對話的每人和全站每月上限，單位是換算分鐘。程式沒有預設值 |
 | `TAVILY_API_KEY` | 選填（Web Search；未設定時 `POST /v1/search` 回 503 `web_search_unavailable`） |
@@ -98,6 +99,33 @@ powershell -ExecutionPolicy Bypass -File scripts\deploy-fly.ps1 -SecretsOnly
 - **隱私**：聲音和視訊從使用者的電腦直接送到 OpenAI，不經過 router。router 不儲存聲音、影像或逐字稿。OpenAI 預設會把濫用監控紀錄留最多 30 天，裡面可能有學生的聲音和影像。
 - **關閉功能**：拿掉其中一個上限。新的通話不能開始；已經開始的通話，在沒有上限時會在 5 秒內結束。
 - **錯誤通知**：router 連續 5 分鐘不能結束一個通話時，送出一次錯誤通知，並繼續重試。這時到 OpenAI 看這把金鑰的用量。
+
+### OpenAI 本月花費（Admin key）
+
+設定 `OPENAI_ADMIN_KEY` 後，「我的課程」的第一張 OpenAI 卡片多一行「本月已用 $x of $上限」。沒設定時，router 不查花費，卡片只有「可用」或「暫停使用」。
+
+**風險**：Admin key 管理整個 OpenAI 組織。權限沒有縮小的 Admin key 可以建立和刪除金鑰、管理成員、改花費上限。這把金鑰外洩，比一般的 API 金鑰外洩嚴重得多。不需要看花費時，不要設定。
+
+**建立金鑰**（只有 Organization Owner 能做）：
+
+1. 在 OpenAI 後台的 [Admin keys](https://platform.openai.com/settings/organization/admin-keys) 建立一把，只給 router 用。
+2. 選權限時，只開讀取用量和讀取花費上限需要的項目。不要開任何寫入權限。
+3. 後台可以設到期日時，設一個到期日。
+4. 把金鑰填進本機的 `fly.secrets.env`，再照上面的步驟套用。不要寫進 repo、票或對話。
+
+OpenAI 的說明寫，建立時可以選權限（[Admin key 說明](https://help.openai.com/en/articles/9687866-admin-and-audit-logs-api-for-the-api-platform)）。2026-12-26 查官方文件時，沒有查到「只讀用量」這個選項的名稱，也沒有查到讀花費上限需要哪個權限。讀上限的權限太大時，可以不開：卡片只顯示「本月已用 $x」。
+
+**router 怎麼用這把金鑰**：只送兩個讀取請求到 OpenAI，`GET /v1/organization/costs` 和 `GET /v1/organization/spend_limit`。不用它轉發學生的請求。金鑰不會出現在畫面、日誌或錯誤訊息。
+
+**看數字時要知道**：
+
+- 花費是整個組織的，包含不經過 router 的用量。
+- 花費的資料以天為單位，可能晚一天。月份從每月 1 日 00:00 UTC 開始。
+- 上限是組織的每月硬上限（後台的 **Enforce a hard limit**）。查不到上限時，只顯示已用的金額。
+- 花費顯示在第一把有設定的 OpenAI 金鑰的卡片，通常是 `OPENAI_API_KEY`。Admin key 要屬於同一個組織。`OPENAI_API_KEY_2` 可以是另一個帳號，所以第二張卡片不顯示花費。
+- 花費查詢失敗時，這一行不出現，卡片的其他資訊不變。有人開著頁面時，router 約 1 分鐘後再查花費和上限。日誌的 `openai_organization_document_unavailable` 寫出原因，例如 `status_401`。
+
+**停用**：拿掉 Fly secret `OPENAI_ADMIN_KEY`，再到 OpenAI 後台刪除金鑰。
 
 ### Service Credential（Key Check）
 

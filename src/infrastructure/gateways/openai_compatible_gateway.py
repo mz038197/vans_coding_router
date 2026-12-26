@@ -27,6 +27,7 @@ from src.domain.extra_usage import (
 )
 from src.infrastructure.config import (
     ProviderSettings,
+    resolve_provider_admin_api_key,
     resolve_provider_api_keys,
 )
 from src.infrastructure.gateways.copilot_compat import (
@@ -45,6 +46,7 @@ from src.infrastructure.gateways.credit_exhaustion_error import (
     credit_exhaustion_error,
     default_credit_exhaustion_message,
 )
+from src.infrastructure.gateways.openai_organization_spend import OpenAIOrganizationSpend
 from src.infrastructure.gateways.realtime_proxy import (
     RealtimeUpstreamTarget,
     UpstreamUrl,
@@ -80,6 +82,12 @@ class OpenAICompatibleGateway:
         self._monthly_usage_cache: dict[int, tuple[dict[str, Any], float]] = {}
         self._account_credit_cache: dict[int, tuple[float, float]] = {}
         self._key_monthly_limit_cache: dict[int, tuple[dict[str, Any], float]] = {}
+        admin_key = resolve_provider_admin_api_key(provider)
+        self._organization_spend = (
+            OpenAIOrganizationSpend(provider.base_url, admin_key, self._ensure_usage_client)
+            if admin_key and provider.name == "openai"
+            else None
+        )
         # Build once at construction so concurrent requests share one pool.
         self._pool = self._create_pool()
 
@@ -153,6 +161,8 @@ class OpenAICompatibleGateway:
             self._client = httpx.AsyncClient(timeout=self.timeout)
 
     async def shutdown(self) -> None:
+        if self._organization_spend is not None:
+            await self._organization_spend.stop()
         if self._client is not None:
             await self._client.aclose()
             self._client = None
@@ -231,6 +241,17 @@ class OpenAICompatibleGateway:
             row["key_monthly_limit"] = limit
             attached.append(row)
         return {**pool, "keys": attached}
+
+    async def attach_organization_monthly_spend(self, pool: dict[str, Any]) -> dict[str, Any]:
+        """Overlay Organization Monthly Spend onto the first openai key; unchanged without an Admin key.
+
+        One Admin key reads one organization, and the second pool key can be of another account.
+        """
+        keys = list(pool.get("keys") or [])
+        if self._organization_spend is None or not keys:
+            return pool
+        first = {**keys[0], "organization_monthly_spend": await self._organization_spend.current()}
+        return {**pool, "keys": [first, *keys[1:]]}
 
     async def _account_credit_remaining_for_index(self, index: int) -> float | None:
         now = time.monotonic()

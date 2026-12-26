@@ -1688,13 +1688,19 @@
         const sub = `${alerts}<span>${escapeHtml([cap, resets].filter(Boolean).join(' · '))}</span>`;
         return tile(creditText, credit == null, upstreamKpiMeterHtml(fraction, warn), sub);
       };
-      // Anthropic and OpenAI show no money on the tile, so their tiles show only the in-flight
-      // light and Key Quarantine: no Account Credit Remaining, Key Monthly Limit or Included
-      // Monthly Usage (VC-272). Anthropic has no balance API; OpenAI money needs an Admin key (VC-271).
+      // Anthropic and OpenAI tiles lead with 可用 or 暫停使用, not with money: neither has an API for
+      // the balance (VC-272). With an Admin key, the first OpenAI key adds the Organization Monthly
+      // Spend below it (VC-271).
+      const organizationSpend = (key) => {
+        const summary = key.organization_monthly_spend?.summary;
+        return summary
+          ? `<span title="整個 OpenAI 組織的花費，資料可能晚一天">${escapeHtml(`本月已用 ${summary}`)} · <span class="upstream-kpi-late">可能晚一天</span></span>`
+          : '';
+      };
       const keyStatusTiles = (provider) => (providers?.[provider]?.pool?.keys || []).map((key) => `<div class="upstream-kpi">
           <div class="lbl"><span class="upstream-kpi-name">${upstreamLogoHtml(provider)}<span>#${Number(key.index)}</span></span>${upstreamKpiLightHtml(key)}</div>
           <div class="val val-muted">${key.quarantined ? '暫停使用' : '可用'}</div>
-          <div class="sub">${key.quarantined ? quarantine(provider, key) : ''}</div>
+          <div class="sub">${key.quarantined ? quarantine(provider, key) : ''}${organizationSpend(key)}</div>
         </div>`).join('');
       return ollamaKeys.map(ollamaTile).join('')
         + openrouterKeys.map(openrouterTile).join('')
