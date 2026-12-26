@@ -1,28 +1,34 @@
 name: Tests
+# scripts/check_tested.py reads the start of this title: the pull request that the run tested. Change them together.
+run-name: "#${{ github.event.pull_request.number }} into ${{ github.base_ref }}: ${{ github.event.pull_request.title }}"
 
-# Runs the test suite on every pull request and on every push to master.
+# Runs all tests on every pull request. No tests run after a merge: before a deploy, scripts/check_tested.py makes sure
+# that the pull request passed with exactly the files of master.
+# tests/groups.py divides them into groups that run at the same time, and each group runs four tests at the same time.
 # This workflow needs no secrets. The Postgres password below is a throwaway
 # value for the CI service container only.
 
 on:
   pull_request:
-  push:
-    branches:
-      - master
 
 permissions:
   contents: read
 
 concurrency:
   group: tests-${{ github.ref }}
-  # Cancel an older run only on a pull request. Each push to master keeps its own run.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true # a new commit in the pull request makes the older run useless
 
 jobs:
-  pytest:
-    name: pytest
+  group:
+    name: group ${{ matrix.group }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      # The other groups go on, so one run shows all the failures.
+      fail-fast: false
+      matrix:
+        # To change the number of groups, change only this list.
+        group: [1, 2, 3]
     services:
       postgres:
         image: postgres:16
@@ -52,18 +58,39 @@ jobs:
           node-version: 22
 
       - name: Install Python and dependencies
-        run: uv sync --frozen
+        run: uv sync --frozen --group ci
 
-      - name: Run tests
-        # GitHub runs "shell: bash" with "-eo pipefail", so a pytest failure fails this step.
-        shell: bash
-        run: uv run pytest -q -rs | tee pytest-output.txt
+      # The computer has four processors. Each process gets its own database (tests/conftest.py).
+      - name: Run the tests of this group
+        run: uv run --no-sync python tests/groups.py run ${{ matrix.group }} ${{ strategy.job-total }} results/tests.xml -n 4
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ matrix.group }}
+          path: results
+          if-no-files-found: error
+          overwrite: true # when somebody runs a failed group again
+          retention-days: 7
+
+  # The protection of master needs a check with the name "pytest". GitHub counts a skipped job as passed, so this
+  # job also runs, and fails, when a group failed.
+  pytest:
+    name: pytest
+    needs: group
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Make sure that each group passed
+        run: test "${{ needs.group.result }}" = success
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: results-*
+          path: results
 
       # CI has Postgres and Node.js, so every test must run. A skipped test is not a pass.
-      - name: Check that no test was skipped
-        shell: bash
-        run: |
-          if grep -E "^SKIPPED " pytest-output.txt; then
-            echo "pytest skipped the tests above. Every test must run in CI."
-            exit 1
-          fi
+      - name: Make sure that every test ran one time and no test was skipped
+        run: python3 tests/groups.py check results

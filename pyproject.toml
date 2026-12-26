@@ -23,3 +23,8 @@ dependencies = [
     "python-multipart>=0.0.20",
     "cryptography>=49.0.0",
 ]
+
+[dependency-groups]
+ci = [
+    "pytest-xdist>=3.9.0",
+]

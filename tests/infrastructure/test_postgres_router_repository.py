@@ -1,5 +1,4 @@
 import json
-import os
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -37,7 +36,7 @@ from tests.infrastructure.realtime_translation_rows import (
 )
 
 
-def _settings() -> RouterSettings:
+def _settings(url: str) -> RouterSettings:
     return RouterSettings(
         auth=AuthSettings(
             teacher_domain="school.edu",
@@ -45,17 +44,15 @@ def _settings() -> RouterSettings:
             session_secret="test-secret",
         ),
         database=DatabaseSettings(
-            url=os.environ["TEST_DATABASE_URL"],
+            url=url,
             archive_dir="/tmp/vcr-archive",
         ),
     )
 
 
 @pytest.fixture
-def postgres_repo():
-    if not os.getenv("TEST_DATABASE_URL"):
-        pytest.skip("TEST_DATABASE_URL is not set")
-    repo = build_router_repository(_settings())
+def postgres_repo(postgres_url):
+    repo = build_router_repository(_settings(postgres_url))
     yield repo
     with repo._connect() as conn:
         conn.execute(
@@ -482,15 +479,15 @@ def test_postgres_issued_classroom_api_key_follows_the_edited_session_window(pos
     assert repo.verify_api_key_with_reason(key) == (None, "not_started")
 
 
-def test_postgres_a_fresh_database_has_exactly_the_snapshot_columns(postgres_repo):
+def test_postgres_a_fresh_database_has_exactly_the_snapshot_columns(postgres_repo, postgres_url):
     schema = f"fresh_schema_{uuid.uuid4().hex[:12]}"
-    base_url = os.environ["TEST_DATABASE_URL"]
+    base_url = postgres_url
     separator = "&" if "?" in base_url else "?"
     fresh_url = f"{base_url}{separator}options=-csearch_path%3D{schema}"
     with psycopg.connect(base_url, autocommit=True) as conn:
         conn.execute(f"CREATE SCHEMA {schema}")
     try:
-        settings = _settings()
+        settings = _settings(postgres_repo.database_url)
         build_router_repository(
             replace(settings, database=replace(settings.database, url=fresh_url))
         )
@@ -670,8 +667,8 @@ def test_postgres_portal_session_from_before_the_sign_in_method_becomes_a_google
         conn.execute("ALTER TABLE portal_sessions DROP COLUMN sign_in_method")
 
     # The startup migration runs on every start; the second start must change nothing.
-    build_router_repository(_settings())
-    reopened = build_router_repository(_settings())
+    build_router_repository(_settings(postgres_repo.database_url))
+    reopened = build_router_repository(_settings(postgres_repo.database_url))
 
     context = reopened.authenticate_router_sign_in(token)
     assert context is not None
@@ -684,13 +681,13 @@ def test_postgres_database_from_before_the_photo_address_gets_the_column(postgre
     with postgres_repo._connect() as conn:
         conn.execute("ALTER TABLE users DROP COLUMN picture_url")
 
-    reopened = build_router_repository(_settings())
+    reopened = build_router_repository(_settings(postgres_repo.database_url))
     assert reopened.get_user(user["id"])["name"] == "Student"
     assert reopened.own_picture_url(user["id"]) is None
     reopened.upsert_google_user("student@example.com", "Student", picture_url="https://photos.example.com/a.png")
 
     # The startup migration runs on every start; the next start must keep the address.
-    again = build_router_repository(_settings())
+    again = build_router_repository(_settings(postgres_repo.database_url))
     assert again.own_picture_url(user["id"]) == "https://photos.example.com/a.png"
 
 
@@ -803,7 +800,7 @@ def test_postgres_class_usage_has_the_cost_of_voice_conversations(postgres_repo)
 
 
 def test_postgres_realtime_translations_keep_their_usage(postgres_repo):
-    check_translations_keep_their_usage(lambda: build_router_repository(_settings()))
+    check_translations_keep_their_usage(lambda: build_router_repository(_settings(postgres_repo.database_url)))
 
 
 def test_postgres_class_usage_has_the_realtime_translations(postgres_repo):
@@ -932,7 +929,7 @@ def _document_row_versions(repo) -> list:
 def test_postgres_a_start_moves_the_captions_model_to_its_own_shelf_in_sittings_and_templates(postgres_repo):
     [session_id], [teacher_id] = _store_document_texts(postgres_repo, [json.dumps(OLD_DOCUMENT, ensure_ascii=False)])
 
-    reopened = build_router_repository(_settings())
+    reopened = build_router_repository(_settings(postgres_repo.database_url))
 
     assert reopened.get_session_chat_language_models(session_id) == MOVED_DOCUMENT
     assert reopened.get_router_model_template(teacher_id) == MOVED_DOCUMENT
@@ -940,12 +937,12 @@ def test_postgres_a_start_moves_the_captions_model_to_its_own_shelf_in_sittings_
 
 def test_postgres_a_second_start_writes_nothing_after_the_move(postgres_repo):
     _store_document_texts(postgres_repo, [json.dumps(OLD_DOCUMENT, ensure_ascii=False)])
-    build_router_repository(_settings())
+    build_router_repository(_settings(postgres_repo.database_url))
     moved = _stored_document_texts(postgres_repo)
     assert json.loads(moved[0][0]) == MOVED_DOCUMENT
 
     before = _document_row_versions(postgres_repo)
-    build_router_repository(_settings())
+    build_router_repository(_settings(postgres_repo.database_url))
     assert _document_row_versions(postgres_repo) == before
 
     assert _stored_document_texts(postgres_repo) == moved
@@ -956,7 +953,7 @@ def test_postgres_a_start_writes_nothing_when_the_captions_model_is_not_on_the_f
     _store_document_texts(postgres_repo, texts)
 
     before = _document_row_versions(postgres_repo)
-    build_router_repository(_settings())
+    build_router_repository(_settings(postgres_repo.database_url))
     assert _document_row_versions(postgres_repo) == before
 
     assert _stored_document_texts(postgres_repo) == (texts, texts)
@@ -966,7 +963,7 @@ def test_postgres_a_start_keeps_damaged_documents_and_still_moves_the_others(pos
     old = json.dumps(OLD_DOCUMENT)
     _store_document_texts(postgres_repo, [old, None, *DAMAGED_TEXTS, old])
 
-    build_router_repository(_settings())
+    build_router_repository(_settings(postgres_repo.database_url))
 
     sittings, templates = _stored_document_texts(postgres_repo)
     assert sittings[1:-1] == [None, *DAMAGED_TEXTS]
@@ -978,7 +975,7 @@ def test_postgres_a_start_keeps_damaged_documents_and_still_moves_the_others(pos
 def test_postgres_a_start_moves_a_good_entry_next_to_damaged_parts(postgres_repo):
     [session_id], [teacher_id] = _store_document_texts(postgres_repo, [PARTLY_DAMAGED_TEXT])
 
-    reopened = build_router_repository(_settings())
+    reopened = build_router_repository(_settings(postgres_repo.database_url))
 
     assert reopened.get_session_chat_language_models(session_id) == PARTLY_DAMAGED_MOVED
     assert reopened.get_router_model_template(teacher_id) == PARTLY_DAMAGED_MOVED
@@ -989,7 +986,7 @@ def test_postgres_a_document_with_shelves_is_read_and_a_start_does_not_change_it
     [session_id], [teacher_id] = _store_document_texts(postgres_repo, [text])
 
     before = _document_row_versions(postgres_repo)
-    reopened = build_router_repository(_settings())
+    reopened = build_router_repository(_settings(postgres_repo.database_url))
 
     check_repository_reads_shelves(reopened, session_id, teacher_id)
     assert _document_row_versions(postgres_repo) == before

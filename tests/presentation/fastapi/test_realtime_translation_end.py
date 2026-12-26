@@ -440,6 +440,8 @@ def test_a_new_translation_that_asked_for_its_end_still_ends_the_old_one(world):
             _assert_ended(world, old, "realtime_translation_replaced", slots_in_use=1)
             assert new.receive_json()["type"] == "session.created"
             assert _goes_on(new, second)
+            # The last answer of OpenAI ends the new one. Without it, the router waits here for 10 real seconds.
+            second.emit(SESSION_CLOSED)
 
 
 def test_the_router_does_not_see_that_a_program_left_while_its_sound_waits(world):
