@@ -201,16 +201,70 @@ async def test_without_an_admin_key_nothing_is_asked_and_the_keys_do_not_change(
     assert fake.requests == []
 
 
+OLD = (_costs(_bucket(1)), _limit(10000))
+NEW = (_costs(_bucket(50)), _limit(10000))
+NO_LIMIT = (_costs(_bucket(1)), httpx.Response(500))
+NO_COSTS = (httpx.Response(500), _limit(10000))
+MINUTE = 60
+
+
+# The numbers are the rows of the table on VC-271. Rows 1, 2, 12 and 13 have their own tests.
 @pytest.mark.asyncio
-async def test_a_good_read_is_kept_for_the_next_refresh(routing_for):
+@pytest.mark.parametrize(
+    ("before", "age", "after", "shown", "shown_next", "asks_again"),
+    [
+        pytest.param(OLD, 5 * MINUTE - 1, NEW, "$1 of $100", "$1 of $100", False, id="3-complete-fresh"),
+        pytest.param(OLD, 5 * MINUTE, NEW, "$1 of $100", "$50 of $100", True, id="4-complete-old"),
+        pytest.param(OLD, 15 * MINUTE, NEW, "$50 of $100", "$50 of $100", True, id="5-complete-too-old"),
+        pytest.param(NO_LIMIT, MINUTE - 1, NEW, "$1", "$1", False, id="6-no-limit-fresh"),
+        pytest.param(NO_LIMIT, MINUTE, NEW, "$1", "$50 of $100", True, id="7-no-limit-old"),
+        pytest.param(NO_LIMIT, 15 * MINUTE, NEW, "$50 of $100", "$50 of $100", True, id="8-no-limit-too-old"),
+        pytest.param(NO_COSTS, MINUTE - 1, NEW, None, None, False, id="9-failed-fresh"),
+        pytest.param(NO_COSTS, MINUTE, NEW, "$50 of $100", "$50 of $100", True, id="10-failed-old"),
+        pytest.param(OLD, 5 * MINUTE, NO_COSTS, "$1 of $100", None, True, id="11-old-then-failed"),
+    ],
+)
+async def test_what_a_refresh_shows_after_an_earlier_read(
+    routing_for, clock, before, age, after, shown, shown_next, asks_again
+):
+    async def summary() -> str | None:
+        first, _ = await _keys(routing)
+        return (first["organization_monthly_spend"] or {}).get("summary")
+
+    fake = FakeOpenAI(costs=before[0], limit=before[1])
+    routing = routing_for(fake)
+    await summary()
+    fake.replies = {COSTS_PATH: after[0], LIMIT_PATH: after[1]}
+    clock.now += age
+
+    assert await summary() == shown
+    await asyncio.sleep(0.05)
+    assert await summary() == shown_next
+    assert sorted(fake.paths()) == sorted([COSTS_PATH, LIMIT_PATH] * (2 if asks_again else 1))
+
+
+@pytest.mark.asyncio
+async def test_a_number_too_old_does_not_show_while_a_slow_read_runs(routing_for, clock, monkeypatch):
+    answer = asyncio.Event()
+
+    async def slow() -> dict:
+        await answer.wait()
+        return _costs(_bucket(50))
+
     fake = FakeOpenAI(costs=_costs(_bucket(1)), limit=_limit(10000))
     routing = routing_for(fake)
+    await _keys(routing)
+    fake.replies[COSTS_PATH] = lambda request: slow()
+    clock.now += 15 * MINUTE
+    monkeypatch.setattr(openai_organization_spend, "FIRST_READ_WAIT_SEC", 0.01)
 
-    first, _ = await _keys(routing)
-    again, _ = await _keys(routing)
+    waiting, _ = await _keys(routing)
+    answer.set()
+    monkeypatch.setattr(openai_organization_spend, "FIRST_READ_WAIT_SEC", 5)
+    later, _ = await _keys(routing)
 
-    assert again == first
-    assert sorted(fake.paths()) == [COSTS_PATH, LIMIT_PATH]
+    assert waiting["organization_monthly_spend"] is None
+    assert later["organization_monthly_spend"]["summary"] == "$50 of $100"
 
 
 @pytest.mark.asyncio
@@ -233,35 +287,6 @@ async def test_a_slow_read_does_not_hold_the_panel_and_shows_later(routing_for, 
     assert waiting["organization_monthly_spend"] is None
     assert later["organization_monthly_spend"]["summary"] == "$7 of $100"
     assert fake.paths().count(COSTS_PATH) == 1
-
-
-@pytest.mark.asyncio
-async def test_a_limit_that_could_not_be_read_is_asked_again_after_a_minute(routing_for, clock):
-    fake = FakeOpenAI(costs=_costs(_bucket(1)), limit=httpx.Response(500))
-    routing = routing_for(fake)
-
-    without, _ = await _keys(routing)
-    fake.replies[LIMIT_PATH] = _limit(10000)
-    clock.now += 61
-    await _keys(routing)
-    await asyncio.sleep(0.05)
-    with_limit, _ = await _keys(routing)
-
-    assert without["organization_monthly_spend"]["summary"] == "$1"
-    assert with_limit["organization_monthly_spend"]["summary"] == "$1 of $100"
-
-
-@pytest.mark.asyncio
-async def test_a_number_from_long_ago_does_not_show_when_the_panel_opens_again(routing_for, clock):
-    fake = FakeOpenAI(costs=_costs(_bucket(1)), limit=_limit(10000))
-    routing = routing_for(fake)
-
-    await _keys(routing)
-    fake.replies[COSTS_PATH] = _costs(_bucket(50))
-    clock.now += 24 * 60 * 60
-    opened_again, _ = await _keys(routing)
-
-    assert opened_again["organization_monthly_spend"]["summary"] == "$50 of $100"
 
 
 @pytest.mark.asyncio

@@ -79,7 +79,7 @@ class OpenAIOrganizationSpend:
         complete = used is not None and limit is not None
         now = time.monotonic()
         self._read_again_at = now + (_GOOD_READ_TTL_SEC if complete else _FAILED_READ_TTL_SEC)
-        self._show_until = now + _SHOW_OLD_FOR_SEC
+        self._show_until = now if used is None else now + _SHOW_OLD_FOR_SEC
 
     async def _costs_since(self, month: datetime) -> float | None:
         """The sum of every page. None when a page is missing, because a part of the sum is a wrong number."""
