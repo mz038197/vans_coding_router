@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import json
-import os
 import threading
 
 import pytest
@@ -225,9 +224,7 @@ def start_router(request, tmp_path):
         settings = RouterSettings(auth=auth, database=DatabaseSettings(path=path, archive_dir=str(tmp_path / "archive")))
         yield lambda: SqliteRouterRepository(path, settings)
         return
-    url = os.getenv("TEST_DATABASE_URL")
-    if not url:
-        pytest.skip("TEST_DATABASE_URL is not set")
+    url = request.getfixturevalue("postgres_url")
     settings = RouterSettings(auth=auth, database=DatabaseSettings(url=url, archive_dir=str(tmp_path / "archive")))
     yield lambda: build_router_repository(settings)
     with build_router_repository(settings)._connect() as conn:
