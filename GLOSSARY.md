@@ -36,6 +36,10 @@ _Avoid_: Credit Exhaustion, limit remaining, key usage, 月用量, credits (ambi
 The spend so far this month on one OpenRouter key, as dollars used out of the monthly spending cap set on that key in OpenRouter, plus when the cap resets (00:00 UTC on the 1st). A key with no cap, or a cap that resets daily or weekly, has no Key Monthly Limit and its Portal tile shows only Account Credit Remaining. It is not Account Credit Remaining: a key can be under its cap while its account has no credit left. It is not Included Monthly Usage.
 _Avoid_: Account Credit Remaining, 餘額, Included Monthly Usage, budget (ambiguous), limit remaining (as the displayed number)
 
+**Organization Monthly Spend** (Portal: `本月已用 $x of $y`):
+The spend of one whole OpenAI organization in this month, in dollars. The month starts at 00:00 UTC on the 1st. The monthly hard spend limit of that organization is beside it when the router can read one. The spend includes use that does not go through the router. The router reads it only with the optional Admin key. The Portal shows it only on the tile of the first configured OpenAI key, and says that it can be one day late. It is not the spend of one key, so it is not a Key Monthly Limit. It is not Account Credit Remaining, because it does not say how much prepaid credit is left.
+_Avoid_: Key Monthly Limit, Account Credit Remaining, 餘額, Included Monthly Usage, key usage
+
 **Credit Exhaustion**:
 An Upstream Refusal that means the upstream account or that key has insufficient credits (account balance or per-key spending cap). It is not Extra Usage Exhaustion, not a rate-limit busy signal, and not Account Credit Remaining.
 _Avoid_: Extra Usage Exhaustion, quota full, rate limit, payment required (as a routing class), Account Credit Remaining, 餘額
