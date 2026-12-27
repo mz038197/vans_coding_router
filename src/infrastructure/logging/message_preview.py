@@ -2,6 +2,8 @@ import json
 import re
 from typing import Any
 
+from src.infrastructure.logging.log_images import IMAGE_LABEL, without_images
+
 PREVIEW_MAX_LEN = 500
 PREVIEW_TRUNCATED_SUFFIX = "...[preview truncated, see full log]"
 _USER_REQUEST_PATTERN = re.compile(r"<userRequest>(.*?)</userRequest>", re.DOTALL | re.IGNORECASE)
@@ -20,6 +22,7 @@ _ATTACHMENT_PATH_PATTERN = re.compile(r"""filePath=["']([^"']+)["']""", re.IGNOR
 
 
 def flatten_content(content: Any) -> str:
+    content = without_images(content)
     if content is None:
         return ""
     if isinstance(content, str):
@@ -136,7 +139,7 @@ def messages_for_log(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         }
         for key in ("tool_calls", "tool_call_id", "tool_name"):
             if key in msg:
-                entry[key] = msg[key]
+                entry[key] = without_images(msg[key])
         logged.append(entry)
     return logged
 
@@ -152,11 +155,20 @@ def _extract_tagged_user_text(content: str) -> str | None:
     return None
 
 
-def _truncate_preview(text: str) -> str:
-    if len(text) <= PREVIEW_MAX_LEN:
+def _truncate_preview(text: str, max_len: int = PREVIEW_MAX_LEN) -> str:
+    if len(text) <= max_len:
         return text
-    keep = PREVIEW_MAX_LEN - len(PREVIEW_TRUNCATED_SUFFIX)
+    keep = max_len - len(PREVIEW_TRUNCATED_SUFFIX)
     return text[:keep] + PREVIEW_TRUNCATED_SUFFIX
+
+
+def _preview_with_image_label(preview: str, content: str) -> str:
+    """The cut preview; it still ends with IMAGE_LABEL when the message has an image that the cut left out."""
+    truncated = _truncate_preview(preview)
+    if IMAGE_LABEL not in content or IMAGE_LABEL in truncated:
+        return truncated
+    ending = f"\n{IMAGE_LABEL}"
+    return _truncate_preview(preview, PREVIEW_MAX_LEN - len(ending)) + ending
 
 
 def _is_user_like_message(msg: dict[str, Any]) -> bool:
@@ -191,7 +203,7 @@ def build_message_preview(messages: list[dict[str, Any]]) -> str:
         content = content_to_str(msg.get("content"))
         preview = _preview_from_content(content)
         if preview:
-            return _truncate_preview(preview)
+            return _preview_with_image_label(preview, content)
 
     for msg in reversed(messages):
         content = content_to_str(msg.get("content")).strip()
@@ -217,10 +229,11 @@ REALTIME_TRANSLATION_PATH = "/v1/realtime/translations"
 RESPONSE_LOG_MAX_CHARS = 131_072
 LOG_TRUNCATED_SUFFIX = "...[log truncated]"
 TOOL_CALLS_ONLY_LABEL = "[僅 tool_calls]"
-IMAGE_ONLY_LABEL = "[圖片]"
 
 
 def truncate_log_text(text: str) -> tuple[str, bool]:
+    """Images go first, so that a large one does not push the text after it over the limit."""
+    text = without_images(text)
     if len(text) <= RESPONSE_LOG_MAX_CHARS:
         return text, False
     keep = RESPONSE_LOG_MAX_CHARS - len(LOG_TRUNCATED_SUFFIX)

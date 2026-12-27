@@ -99,6 +99,18 @@ def openai_stream_error_bytes(
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n".encode("utf-8")
 
 
+def openai_stream_responses_error_event(message: str) -> bytes:
+    """The `error` event of the Responses API. Client libraries look for the `error` object in it."""
+    payload = {
+        "type": "error",
+        "code": None,
+        "message": message,
+        "param": None,
+        **make_openai_error_body(message, error_type="server_error"),
+    }
+    return f"event: error\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n".encode("utf-8")
+
+
 def openai_stream_chat_error_bytes(message: str, *, model: str = "") -> bytes:
     return encode_chat_stream_error(message, model=model)
 
