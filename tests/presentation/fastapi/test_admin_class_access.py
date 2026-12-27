@@ -84,7 +84,8 @@ def world(tmp_path) -> World:
     register_error_handlers(app)
     app.include_router(create_portal_router(PortalUseCase(repo, settings), settings))
 
-    users = {name: repo.upsert_google_user(f"{name}@example.com", name) for name in ("owner", "admin", "other", "student")}
+    names = ("owner", "admin", "other", "student")
+    users = {name: repo.upsert_google_user(f"{name}@example.com", name) for name in names}
     repo.update_user(users["owner"]["id"], roles=["teacher"])
     repo.update_user(users["other"]["id"], roles=["teacher"])
     repo.update_user(users["admin"]["id"], roles=["admin"])
@@ -197,9 +198,13 @@ def test_a_user_who_is_no_longer_an_admin_is_refused_at_the_next_request(world, 
 
     world.repo.update_user(world.users["admin"]["id"], roles=roles_after)
 
-    for path in paths:
-        assert world.get("admin", path).status_code == 403, path
-    assert world.request("admin", "POST", world.class_path("sessions"), json=_NEW_SESSION).status_code == 403
+    # The role change ends the sign-in (401). After a new sign-in, the role table refuses the user (403).
+    for refused in (401, 403):
+        for path in paths:
+            assert world.get("admin", path).status_code == refused, path
+        added = world.request("admin", "POST", world.class_path("sessions"), json=_NEW_SESSION)
+        assert added.status_code == refused
+        world.cookies.pop("admin")
 
 
 def test_admin_cannot_read_the_personal_prompt_log_of_another_user(world):

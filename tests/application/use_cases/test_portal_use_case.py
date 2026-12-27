@@ -18,7 +18,7 @@ def test_prompt_logs_passes_time_range_filters(tmp_path):
     klass = repo.create_class(teacher["id"], "AI", None)
 
     logs = use_case.prompt_logs(
-        teacher_id=teacher["id"],
+        user_id=teacher["id"],
         class_id=klass["id"],
         session_id=None,
         keyword=None,
@@ -51,7 +51,7 @@ def test_prompt_logs_default_limit_without_filters(tmp_path):
         )
 
     logs = use_case.prompt_logs(
-        teacher_id=teacher["id"],
+        user_id=teacher["id"],
         class_id=klass["id"],
         session_id=None,
         keyword=None,
