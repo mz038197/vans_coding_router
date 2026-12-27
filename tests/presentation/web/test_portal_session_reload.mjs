@@ -30,7 +30,7 @@ function extractNamedFunction(source, name) {
 }
 
 function loadReload({ selectedCourseId, elements, meKeys = [] }) {
-  const calls = { teacher: [], admin: [], monitor: [], keyRows: [], api: [], refresh: 0 };
+  const calls = { teacher: [], monitor: [], keyRows: [], api: [], refresh: 0 };
   const context = {
     selectedCourseId,
     async api(url) {
@@ -51,9 +51,6 @@ function loadReload({ selectedCourseId, elements, meKeys = [] }) {
     async loadClassSessions(classId) {
       calls.teacher.push(classId);
     },
-    async loadAdminClassSessions(classId) {
-      calls.admin.push(classId);
-    },
     async refresh() {
       calls.refresh += 1;
     },
@@ -72,17 +69,6 @@ test("saving a session setting reloads only that course's sessions, not the whol
   });
   await context.reloadSessionViews(7);
   assert.deepEqual(calls.teacher, [7]);
-  assert.equal(calls.refresh, 0);
-});
-
-test("an open admin session list reloads in place too", async () => {
-  const { context, calls } = loadReload({
-    selectedCourseId: "",
-    elements: { "admin-sessions-7": visiblePanel },
-  });
-  await context.reloadSessionViews(7);
-  assert.deepEqual(calls.admin, [7]);
-  assert.deepEqual(calls.teacher, []);
   assert.equal(calls.refresh, 0);
 });
 

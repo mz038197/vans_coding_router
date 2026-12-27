@@ -408,6 +408,7 @@
     let teacherClassesLoading = false;
     let teacherClassesError = '';
     let teacherClassesVersion = 0;
+    let courseToOpen = null;      // the id of a Class that 我的課程 opens when it has the Classes
     let monitorSessions = [];
     let portalPublicUrl = 'https://ai.vanscoding.com';
     let redemptionsCache = {};
@@ -746,8 +747,8 @@
       return `<button type="button" class="icon-btn" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}" onclick="${onclick}"><i class="${iconClass}"></i></button>`;
     }
 
-    // A Class Session's status tag, which is also its end / reopen control. The admin list's
-    // inspector and the 我的課程 card summary both render it, so they always agree.
+    // A Class Session's status tag, which is also its end / reopen control. The 我的課程
+    // card summary renders it.
     // The label and the CSS class of a status come from one table, so they cannot disagree.
     function sessionStatusTagParts(status) {
       return {
@@ -755,12 +756,6 @@
         upcoming: { label: '未開始', cls: 'tag-upcoming' },
         ended: { label: '已結束', cls: 'tag-ended' },
       }[status];
-    }
-
-    // The plain status tag of a row in the admin session list (no control).
-    function sessionStatusMark(session, course) {
-      const { label, cls } = sessionStatusTagParts(sessionStatusAt(session, course, Date.now()));
-      return `<span class="tag ${cls}">${label}</span>`;
     }
 
     function sessionStatusCell(classId, session, course) {
@@ -785,29 +780,19 @@
       return renderStatusTag('key', 'active');
     }
 
-    // The 我的課程 card summary passes withTime: false, since it shows the time elsewhere in the row.
-    function sessionNameCell(classId, session, allowOwnerActions, { withTime = true } = {}) {
+    // It has no time: the 我的課程 card summary shows the time elsewhere in the row.
+    function sessionNameCell(classId, session) {
       const rawName = (session.name || '').trim();
       const label = escapeHtml(sessionDisplayName(session));
-      const when = session.session_at || session.created_at;
-      const sub = withTime && when
-        ? `<span class="session-name-sub">${escapeHtml(formatLocalDateTime(when))}</span>`
-        : '';
-      const edit = allowOwnerActions
-        ? iconBtn('fas fa-pen', '編輯名稱', `beginEditSessionName(${classId}, ${session.id}, this)`)
-        : '';
       return `<div class="cell-with-action" data-session-id="${session.id}" data-name="${escapeHtml(rawName)}">
-        <div class="cell-main"><span class="session-name-label">${label}</span>${sub}</div>
-        ${edit}
+        <div class="cell-main"><span class="session-name-label">${label}</span></div>
+        ${iconBtn('fas fa-pen', '編輯名稱', `beginEditSessionName(${classId}, ${session.id}, this)`)}
       </div>`;
     }
 
-    function sessionInviteCell(session, allowOwnerActions) {
+    function sessionInviteCell(session) {
       const code = escapeHtml(session.invite_code || '');
-      const copy = allowOwnerActions
-        ? `<button type="button" class="icon-btn copy-invite-btn" title="複製邀請碼" aria-label="複製邀請碼" data-code="${code}" onclick="copyInviteCode(this)"><i class="fas fa-copy"></i></button>`
-        : '';
-      return `<div class="cell-with-action"><code>${code}</code>${copy}</div>`;
+      return `<div class="cell-with-action"><code>${code}</code><button type="button" class="icon-btn copy-invite-btn" title="複製邀請碼" aria-label="複製邀請碼" data-code="${code}" onclick="copyInviteCode(this)"><i class="fas fa-copy"></i></button></div>`;
     }
 
     // ADR 0091: a Class Session is a start-to-end window; both ends stay editable.
@@ -1012,7 +997,7 @@
       </label>`;
     }
 
-    function sessionCapabilitiesCell(classId, session, allowOwnerActions) {
+    function sessionCapabilitiesCell(classId, session) {
       const imageOn = sessionHasShelf(session, 'imageShelf');
       const embeddingsOn = sessionHasShelf(session, 'embeddingsShelf');
       const ttsOn = sessionHasShelf(session, 'speechShelf');
@@ -1024,14 +1009,10 @@
       const promptOn = sessionPromptLoggingEnabled(session);
       const decisionOn = sessionHasShelf(session, 'decisionShelf');
       const chip = (name, on, title) => `<span class="capability-chip ${on ? 'is-on' : 'is-off'}"${title ? ` title="${escapeHtml(title)}"` : ''}>${escapeHtml(name)} ${on ? '開' : '關'}</span>`;
-      const prompt = allowOwnerActions
-        ? capabilityToggleHtml('session-prompt-toggle', '關閉後不記錄 prompt 內容；Token 用量照常記錄', promptOn, `toggleSessionPromptLogging(${classId}, ${session.id}, this.checked, this)`, `Prompt ${promptOn ? '開' : '關'}`)
-        : chip('Prompt', promptOn, '');
+      const prompt = capabilityToggleHtml('session-prompt-toggle', '關閉後不記錄 prompt 內容；Token 用量照常記錄', promptOn, `toggleSessionPromptLogging(${classId}, ${session.id}, this.checked, this)`, `Prompt ${promptOn ? '開' : '關'}`);
       const searchOn = sessionWebSearchEnabled(session);
-      const search = allowOwnerActions
-        ? capabilityToggleHtml('session-web-search-toggle', '開啟後，這堂課的 Coding Agent 可以搜尋公開網路，並讀取指定的公開網頁', searchOn, `toggleSessionWebSearch(${classId}, ${session.id}, this.checked, this)`, `網路搜尋與讀取 ${searchOn ? '開' : '關'}`)
-        : chip('網路搜尋與讀取', searchOn, '');
-      return `<div class="session-capabilities${allowOwnerActions ? '' : ' session-capabilities-readonly'}">
+      const search = capabilityToggleHtml('session-web-search-toggle', '開啟後，這堂課的 Coding Agent 可以搜尋公開網路，並讀取指定的公開網頁', searchOn, `toggleSessionWebSearch(${classId}, ${session.id}, this.checked, this)`, `網路搜尋與讀取 ${searchOn ? '開' : '關'}`);
+      return `<div class="session-capabilities">
         ${chip('生圖', imageOn, '')}${chip('嵌入', embeddingsOn, '')}${chip('文字轉語音（TTS）', ttsOn, '')}${chip('語音轉文字（STT）', speechOn, '把錄音轉成文字')}${chip('即時字幕', captionsOn, '邊說邊出字')}${chip('即時口譯', translationOn, '說一種語言，馬上聽到另一種語言')}${chip('即時對話（Live）', liveOn, '語音和視訊即時對話')}${chip('語音對話（Realtime）', realtimeOn, '用聲音和 AI 對話')}${chip('決策', decisionOn, '決策模型')}${prompt}${search}
       </div>`;
     }
@@ -1981,7 +1962,9 @@
     // newer choice or reload replaced this one. A failed load is on the page as an error.
     async function chooseTeacher(teacherId) {
       const id = Number(teacherId);
-      chosenTeacherId = id === currentUserId ? null : id;
+      const chosen = id === currentUserId ? null : id;
+      if (chosen !== chosenTeacherId) courseToOpen = null;
+      chosenTeacherId = chosen;
       const loaded = loadTeacherClasses();
       teacherClasses = [];
       teacherClassesLoading = true;
@@ -1991,6 +1974,15 @@
       renderTeacherPicker();
       syncTeacherClassViews();
       return !teacherClassesError;
+    }
+
+    // 我的課程 with this teacher and this Class chosen. 系統管理 calls it.
+    function openCourse(classId, teacherId) {
+      chooseTeacher(teacherId);
+      courseToOpen = classId;
+      showTab('classTab');
+      scrollTo(0, 0);
+      document.getElementById('courseSelect').focus();
     }
 
     // Load the Classes of the chosen teacher. It drops an answer that is late: another load
@@ -2103,6 +2095,18 @@
       document.getElementById('modelSettingsPage').focus();
     }
 
+    // The address can name a Class Session of another teacher. Then the admin works with that teacher.
+    async function chooseTeacherFromUrl() {
+      const target = window.VansModelSettings.page.targetFromUrl(location.search);
+      if (!adminStanding || !target || target.template || teacherClasses.some((item) => item.id === target.classId)) return;
+      try {
+        // The names of the teachers tell if two of them have the same name.
+        const [classes] = await Promise.all([api('/admin/classes'), loadTeachers()]);
+        const course = (classes.items || []).find((item) => item.id === target.classId);
+        if (course) await chooseTeacher(course.teacher_id);
+      } catch (_) { /* The page opens without the name of the teacher. */ }
+    }
+
     function openModelSettingsFromUrl() {
       const { page } = window.VansModelSettings;
       const target = page.targetFromUrl(location.search);
@@ -2122,10 +2126,10 @@
     }
 
     function modelSettingsPlace(session) {
-      const classes = [...teacherClasses, ...(adminData?.classes?.items || [])];
-      const course = classes.find((item) => item.id === session.class_id);
+      const course = teacherClasses.find((item) => item.id === session.class_id);
+      const other = course && otherChosenTeacher();
       const when = session.session_at ? formatLocalDateTime(session.session_at) : '';
-      return [course && course.name, sessionDisplayName(session), when].filter(Boolean).join('｜');
+      return [course && course.name, other && `老師：${teacherLabel(other)}`, sessionDisplayName(session), when].filter(Boolean).join('｜');
     }
 
     // Back to the place that opened the page. The list there can be old now.
@@ -2143,8 +2147,8 @@
         document.querySelector(`#${tab} .open-model-template`).focus();
         return;
       }
-      if (shownTab === 'adminTab' || (shownTab === 'classTab' && selectedCourseId === String(classId))) {
-        const focusRow = () => document.querySelector(`#${shownTab} .session-model-settings-btn[data-session-id="${sessionId}"]`)?.focus();
+      if (shownTab === 'classTab' && selectedCourseId === String(classId)) {
+        const focusRow = () => document.querySelector(`#classTab .session-model-settings-btn[data-session-id="${sessionId}"]`)?.focus();
         focusRow();
         reloadSessionViews(classId)
           // The new list has a new button. The teacher can be at another place already.
@@ -2153,7 +2157,8 @@
         return;
       }
       const select = document.getElementById('courseSelect');
-      if ([...select.options].some((option) => option.value === String(classId))) select.value = String(classId);
+      if (adminStanding) courseToOpen = classId;
+      else if ([...select.options].some((option) => option.value === String(classId))) select.value = String(classId);
       showTab('classTab');
       select.focus();
     }
@@ -2165,11 +2170,18 @@
         selectedCourseId = '';
         return;
       }
-      const status = document.getElementById('courseStatusFilter').value || 'active';
-      const query = document.getElementById('courseSearch').value || '';
-      const filtered = filterCourses(teacherClasses, status, query);
+      const statusFilter = document.getElementById('courseStatusFilter');
+      const search = document.getElementById('courseSearch');
       const select = document.getElementById('courseSelect');
-      const previous = select.value;
+      const opening = teacherClasses.find((c) => c.id === courseToOpen);
+      courseToOpen = null;
+      if (opening) {
+        // The filters must not hide the Class.
+        search.value = '';
+        if (!filterCourses([opening], statusFilter.value, '').length) statusFilter.value = 'all';
+      }
+      const filtered = filterCourses(teacherClasses, statusFilter.value || 'active', search.value || '');
+      const previous = opening ? String(opening.id) : select.value;
       select.innerHTML = '<option value="">請選擇課程</option>' + filtered.map(c =>
         `<option value="${c.id}">${escapeHtml(c.name)} · ${c.member_count ?? 0} 位</option>`
       ).join('');
@@ -2656,142 +2668,19 @@
       await loadCourseActivity(classId);
     }
 
-    function sessionLayoutState(classId) {
-      window.__sessionLayout = window.__sessionLayout || {};
-      const key = String(classId);
-      if (!window.__sessionLayout[key]) {
-        window.__sessionLayout[key] = { selectedId: null, expandedId: undefined };
-      }
-      return window.__sessionLayout[key];
-    }
-
-    function sessionLayoutIsWide(box) {
-      const width = box.clientWidth || 0;
-      if (box.dataset.sessionLayoutWide === '1') return width >= 640;
-      return width >= 700;
-    }
-
-    function rerenderSessionLayout(classId) {
-      document.querySelectorAll('[data-session-layout]').forEach((box) => {
-        const args = box.__sessionLayoutArgs;
-        if (args && String(args.classId) === String(classId)) {
-          renderSessionTable(args.classId, args.sessions, args.options);
-        }
-      });
-    }
-
-    function selectSessionLayout(classId, sessionId) {
-      const state = sessionLayoutState(classId);
-      state.selectedId = sessionId;
-      state.expandedId = sessionId;
-      rerenderSessionLayout(classId);
-    }
-
-    function toggleSessionLayoutBand(classId, sessionId) {
-      const state = sessionLayoutState(classId);
-      state.expandedId = state.expandedId === sessionId ? null : sessionId;
-      if (state.expandedId) state.selectedId = state.expandedId;
-      rerenderSessionLayout(classId);
-    }
-
-    function bindSessionLayoutObserver(box) {
-      if (box.dataset.sessionLayoutObserved) return;
-      box.dataset.sessionLayoutObserved = '1';
-      box.setAttribute('data-session-layout', '');
-      const observer = new ResizeObserver(() => {
-        const args = box.__sessionLayoutArgs;
-        if (!args) return;
-        const wide = sessionLayoutIsWide(box);
-        if ((wide ? '1' : '0') === box.dataset.sessionLayoutWide) return;
-        renderSessionTable(args.classId, args.sessions, args.options);
-      });
-      observer.observe(box);
-    }
-
-    // The full Class Session settings: the admin list's inspector and the left half of a 我的課程 card.
-    // A 我的課程 card passes showHead: false, since its summary row already shows the name and status.
-    function sessionFieldsHtml(classId, session, { course, allowOwnerActions, showRedemptions, showHead = true }) {
-      const redemptionBox = showRedemptions
-        ? `<div id="redemption-row-${classId}-${session.id}" class="session-field session-field-wide session-redemptions hidden"><div id="redemption-body-${classId}-${session.id}"></div></div>`
-        : '';
-      const head = showHead
-        ? `<div class="session-layout-head">${sessionNameCell(classId, session, allowOwnerActions)}${sessionStatusCell(classId, session, course)}</div>`
-        : '';
+    // The full Class Session settings: the left half of a 我的課程 card. The summary row of the
+    // card shows the name and the status.
+    function sessionFieldsHtml(classId, session) {
       return `
-        ${head}
         <div class="session-fields">
-          <div class="session-field"><span class="session-kicker">邀請碼</span>${sessionInviteCell(session, allowOwnerActions)}</div>
+          <div class="session-field"><span class="session-kicker">邀請碼</span>${sessionInviteCell(session)}</div>
           <div class="session-field"><span class="session-kicker">座位</span>${sessionSeatLimitCell(classId, session)}</div>
           <div class="session-field"><span class="session-kicker">課堂時段</span>${sessionWindowCell(classId, session)}</div>
-          ${redemptionBox}
-          ${allowOwnerActions ? `<div class="session-field"><span class="session-kicker">安裝清單</span>${sessionCatalogCell(classId, session)}</div>` : ''}
+          <div id="redemption-row-${classId}-${session.id}" class="session-field session-field-wide session-redemptions hidden"><div id="redemption-body-${classId}-${session.id}"></div></div>
+          <div class="session-field"><span class="session-kicker">安裝清單</span>${sessionCatalogCell(classId, session)}</div>
           <div class="session-field session-field-wide">${sessionModelAllowlistCell(classId, session)}</div>
-          <div class="session-field session-field-wide"><span class="session-kicker">能力</span>${sessionCapabilitiesCell(classId, session, allowOwnerActions)}</div>
+          <div class="session-field session-field-wide"><span class="session-kicker">能力</span>${sessionCapabilitiesCell(classId, session)}</div>
         </div>`;
-    }
-
-    function renderSessionTable(classId, sessions, options = {}) {
-      const course = options.course || teacherClasses.find(c => c.id === classId);
-      const box = options.host || document.getElementById('sessions-panel');
-      const allowOwnerActions = options.allowOwnerActions !== false;
-      const showRedemptions = options.showRedemptions !== false;
-      if (!box) return;
-      box.__sessionLayoutArgs = { classId, sessions, options };
-      bindSessionLayoutObserver(box);
-      window.__sessionById = window.__sessionById || {};
-      sessions.forEach((s) => { window.__sessionById[s.id] = s; });
-      if (!sessions.length) {
-        box.innerHTML = '<p class="hint">尚無課堂。</p>';
-        return;
-      }
-      const state = sessionLayoutState(classId);
-      const wide = sessionLayoutIsWide(box);
-      if ((wide ? '1' : '0') !== (box.dataset.sessionLayoutWide || '')) {
-        if (wide && state.expandedId) state.selectedId = state.expandedId;
-        if (!wide && state.selectedId) state.expandedId = state.selectedId;
-        box.dataset.sessionLayoutWide = wide ? '1' : '0';
-      }
-      if (!sessions.some((session) => session.id === state.selectedId)) state.selectedId = sessions[0].id;
-      if (state.expandedId != null && !sessions.some((session) => session.id === state.expandedId)) {
-        state.expandedId = sessions[0].id;
-      }
-      if (!wide && state.expandedId === undefined) state.expandedId = state.selectedId;
-
-      const statusMark = (session) => sessionStatusMark(session, course);
-      const fields = (session) => sessionFieldsHtml(classId, session, { course, allowOwnerActions, showRedemptions });
-      const rowButton = (session) => {
-        const current = session.id === state.selectedId ? ' is-current' : '';
-        const when = formatLocalDateTime(session.session_at || session.created_at);
-        return `<button type="button" class="session-layout-row${current}" onclick="selectSessionLayout(${classId}, ${session.id})">
-          <span class="sl-name">${escapeHtml(sessionDisplayName(session))}</span>
-          ${statusMark(session)}
-          <span class="session-name-sub">${escapeHtml(when)}</span>
-          <span class="sl-seats">${sessionRedemptionCount(session)} / ${sessionSeatLimit(session)}</span>
-        </button>`;
-      };
-
-      if (wide) {
-        const selected = sessions.find((session) => session.id === state.selectedId) || sessions[0];
-        box.innerHTML = `<div class="session-layout session-layout-split">
-          <div class="session-layout-list">${sessions.map(rowButton).join('')}</div>
-          <div class="session-layout-inspector">${fields(selected)}</div>
-        </div>`;
-        return;
-      }
-      box.innerHTML = `<div class="session-layout session-layout-bands">${sessions.map((session) => {
-        const open = state.expandedId === session.id;
-        const when = formatLocalDateTime(session.session_at || session.created_at);
-        return `<section class="session-band${open ? ' is-open' : ''}">
-          <button type="button" class="session-band-summary" aria-expanded="${open ? 'true' : 'false'}" onclick="toggleSessionLayoutBand(${classId}, ${session.id})">
-            <span class="sl-name">${escapeHtml(sessionDisplayName(session))}</span>
-            ${statusMark(session)}
-            <span class="session-name-sub">${escapeHtml(when)}</span>
-            <span class="sl-seats">${sessionRedemptionCount(session)} / ${sessionSeatLimit(session)}</span>
-            <i class="fas fa-chevron-${open ? 'up' : 'down'}" aria-hidden="true"></i>
-          </button>
-          ${open ? `<div class="session-band-body">${fields(session)}</div>` : ''}
-        </section>`;
-      }).join('')}</div>`;
     }
 
     // ---------- 我的課程: one card per Class Session (layout F, ADR 0041) ----------
@@ -3057,7 +2946,7 @@
       const body = open ? `<div class="course-card-body">
           <div class="course-card-settings">
             <h4>設定</h4>
-            ${sessionFieldsHtml(classId, session, { course, allowOwnerActions: true, showRedemptions: true, showHead: false })}
+            ${sessionFieldsHtml(classId, session)}
           </div>
           <div class="course-card-activity">
             <h4>學生用量</h4>
@@ -3070,7 +2959,7 @@
       // buttons of their own beside the toggle, and a click elsewhere on the row toggles.
       return `<section class="course-card${open ? ' is-open' : ''}" id="course-card-${session.id}">
         <div class="course-card-summary" onclick="onCourseCardSummaryClick(event, ${classId}, ${session.id})">
-          ${sessionNameCell(classId, session, true, { withTime: false })}
+          ${sessionNameCell(classId, session)}
           ${sessionStatusCell(classId, session, course)}
           <button type="button" class="course-card-toggle" aria-expanded="${open ? 'true' : 'false'}" onclick="toggleCourseCard(${classId}, ${session.id})">
             <span class="sr-only">${escapeHtml(sessionDisplayName(session))}</span>
@@ -4364,10 +4253,6 @@ snippets:
       if (teacherPanel && selectedCourseId && String(selectedCourseId) === String(classId)) {
         await loadClassSessions(classId);
       }
-      const adminHost = document.getElementById(`admin-sessions-${classId}`);
-      if (adminHost && !adminHost.classList.contains('hidden')) {
-        await loadAdminClassSessions(classId);
-      }
       // No full refresh(): it rebuilds the course detail panel and loses the teacher's place.
       // Only the other views that show this sitting's name, window or status re-render.
       // The save already succeeded, so a failure here must not surface as a save error.
@@ -4379,40 +4264,6 @@ snippets:
         const me = await api('/auth/me');
         renderActiveKeysRows(me.keys || []);
       } catch (_) { /* ignore */ }
-    }
-
-    async function loadAdminClassSessions(classId) {
-      const host = document.getElementById(`admin-sessions-${classId}`);
-      if (!host) return;
-      host.classList.remove('hidden');
-      host.innerHTML = '<p class="hint">載入中…</p>';
-      try {
-        const payload = await api(`/teacher/classes/${classId}/sessions`);
-        redemptionsCache[classId] = (await api(`/teacher/classes/${classId}/redemptions`)).items || [];
-        const course = (adminData?.classes?.items || []).find(c => c.id === classId);
-        renderSessionTable(classId, payload.items || [], {
-          host,
-          allowOwnerActions: false,
-          showRedemptions: true,
-          course,
-        });
-      } catch (err) {
-        host.innerHTML = `<p class="hint">${escapeHtml(String(err.message || err))}</p>`;
-      }
-    }
-
-    function toggleAdminClassSessions(classId, buttonEl) {
-      const host = document.getElementById(`admin-sessions-${classId}`);
-      if (!host) return;
-      if (!host.classList.contains('hidden') && host.dataset.loaded === '1') {
-        host.classList.add('hidden');
-        if (buttonEl) buttonEl.textContent = '課堂';
-        return;
-      }
-      if (buttonEl) buttonEl.textContent = '收合';
-      loadAdminClassSessions(classId).then(() => {
-        host.dataset.loaded = '1';
-      });
     }
 
     // 結束課程: shown to the course owner and to admins. The owner ends it through
@@ -4760,10 +4611,7 @@ snippets:
               <td>${escapeHtml(c.teacher_name || c.teacher_email || '-')}</td>
               <td>${renderStatusTag('course', c.status)}</td>
               <td>${c.member_count ?? 0}</td>
-              <td><button type="button" class="btn-secondary btn-sm" onclick="toggleAdminClassSessions(${c.id}, this)">課堂</button></td>
-            </tr>
-            <tr>
-              <td colspan="6"><div id="admin-sessions-${c.id}" class="hidden" data-loaded="0"></div></td>
+              <td><button type="button" class="btn-secondary btn-sm" onclick="openCourse(${c.id}, ${c.teacher_id})">課堂</button></td>
             </tr>
           `).join('')}
           </table>
@@ -4934,6 +4782,7 @@ snippets:
     initLogin()
       .catch(() => showLoginShell());
     refresh()
+      .then(chooseTeacherFromUrl)
       .then(openModelSettingsFromUrl)
       .catch(() => showLoginShell());
     portalSessionCheckTimer = setInterval(() => { checkPortalSession(); }, 15000);

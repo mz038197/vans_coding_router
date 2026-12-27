@@ -137,6 +137,7 @@ function makeSandbox({ activeTab = "keyTab", selectedCourseId = "7", savedTab = 
     currentRoles: ["student"],
     teacherClasses: [],
     teacherClassesVersion: 0,
+    courseToOpen: null,
     chosenTeacherId: null,
     document: {
       getElementById(id) {
@@ -186,7 +187,6 @@ function makeSandbox({ activeTab = "keyTab", selectedCourseId = "7", savedTab = 
     stopUpstreamPoolsPoll() {},
     enhancePortalWithWebMcp() {},
     async loadClassSessions() {},
-    async loadAdminClassSessions() {},
   };
 
   const { code } = loadTeacherTabFns();
@@ -394,12 +394,12 @@ test("a model on several features turns on the chip of each one, and is in the l
   const context = {};
   vm.createContext(context);
   const names = ["escapeHtml", "sessionModels", "sessionShelfModels", "sessionHasShelf", "sessionPromptLoggingEnabled",
-    "sessionWebSearchEnabled", "sessionCapabilitiesCell", "sessionModelChoiceLabel", "sessionAutoSelectionBadge",
+    "sessionWebSearchEnabled", "capabilityToggleHtml", "sessionCapabilitiesCell", "sessionModelChoiceLabel", "sessionAutoSelectionBadge",
     "modelIdPrefix", "upstreamLogoHtml", "shortModelName", "modelLabelHtml", "sessionModelListHtml", "sessionModelAllowlistCell"];
   vm.runInContext(names.map((name) => extractNamedFunction(portalHtml, name)).join("\n"), context);
   const row = (shelves, fields = {}) => {
     const session = { id: 34, session_chat_language_models: [{ shelves, models: [{ id: "openai@both", name: "兩用" }, { id: "openai@image", name: "只生圖" }] }], ...fields };
-    const chips = [...context.sessionCapabilitiesCell(12, session, false).matchAll(/is-on"[^>]*>([^<]+) 開</g)].map((found) => found[1]);
+    const chips = [...context.sessionCapabilitiesCell(12, session).matchAll(/is-on"[^>]*>([^<]+) 開</g)].map((found) => found[1]);
     return { chips, models: context.sessionModelAllowlistCell(12, session).replace(/<[^>]*>/g, " ") };
   };
   const both = row({ textShelf: ["openai@both"], imageShelf: ["openai@image", "openai@both"], realtimeTranscriptionShelf: ["openai@both"], speechTranscriptionShelf: ["openai@both"] });
@@ -415,7 +415,6 @@ test("a model on several features turns on the chip of each one, and is in the l
 test("課堂設定 has a 網路搜尋與讀取 switch that patches web_search_enabled", () => {
   const cell = extractNamedFunction(portalHtml, "sessionCapabilitiesCell");
   assert.match(cell, /網路搜尋與讀取 \$\{searchOn/);
-  assert.match(cell, /chip\('網路搜尋與讀取'/);
   assert.match(cell, /toggleSessionWebSearch\(/);
   const source = extractNamedFunction(portalHtml, "toggleSessionWebSearch");
   assert.match(source, /method:\s*'PATCH'/);

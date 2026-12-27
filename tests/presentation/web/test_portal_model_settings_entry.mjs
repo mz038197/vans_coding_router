@@ -57,7 +57,8 @@ function portal({ search = "", tab = "inviteTab", selectedCourseId = "", rows = 
     sessionDisplayName: (session) => session.name,
     formatLocalDateTime: (value) => value,
     teacherClasses: [{ id: 12, name: "我的班" }],
-    adminData: { classes: { items: [{ id: 99, name: "別人的班" }] } },
+    adminStanding: false,
+    otherChosenTeacher: () => null,
     selectedCourseId,
     downloadTextFile() {},
     portalLeaving: false,
@@ -142,17 +143,6 @@ test("the focus stays where the teacher went during the reload", async () => {
   mounted[0].onLeave();
   await settle();
   assert.equal(focused.length, 2);
-});
-
-test("an admin goes back to the list of the admin, also for the class of another teacher", async () => {
-  const { box, shown, mounted, focused, reloaded } = portal({ tab: "adminTab", rows: ["adminTab 7"] });
-  box.openModelSettings("99/7");
-  mounted[0].onLeave();
-  await settle();
-  assert.deepEqual(shown, []);
-  assert.deepEqual(reloaded, [99]);
-  assert.equal(focused[1], '#adminTab .session-model-settings-btn[data-session-id="7"]');
-  assert.equal(box.modelSettingsPlace({ class_id: 99, name: "第一堂" }), "別人的班｜第一堂");
 });
 
 test("a list that cannot be read after the page says why", async () => {

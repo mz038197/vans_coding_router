@@ -143,7 +143,6 @@ function loadSummaryRow() {
     "sessionStatusAt",
     "sessionStatusTagParts",
     "sessionStatusCell",
-    "sessionStatusMark",
     "onCourseCardSummaryClick",
   ];
   const toggled = [];
@@ -171,21 +170,6 @@ test("the status tag of a running or upcoming sitting ends it; an ended one reop
   const finishedTag = sessionStatusCell(7, finished, ACTIVE);
   assert.match(finishedTag, /已結束/);
   assert.match(finishedTag, /beginEditSessionExpires\(7, 23\)/);
-});
-
-test("a session list row tags an upcoming sitting 未開始, not 進行中", () => {
-  const { sessionStatusMark } = loadSummaryRow();
-  const tag = sessionStatusMark(notStarted, ACTIVE);
-  assert.match(tag, /未開始/);
-  assert.match(tag, /tag-upcoming/);
-  assert.doesNotMatch(tag, /進行中/);
-});
-
-test("a session list row tags a running sitting 進行中 and a finished one 已結束", () => {
-  const { sessionStatusMark } = loadSummaryRow();
-  assert.equal(sessionStatusMark(running, ACTIVE), '<span class="tag tag-active">進行中</span>');
-  assert.equal(sessionStatusMark(finished, ACTIVE), '<span class="tag tag-ended">已結束</span>');
-  assert.equal(sessionStatusMark(notStarted, ENDED), '<span class="tag tag-ended">已結束</span>');
 });
 
 test("once the course end date has passed, a running sitting is tagged 已結束", () => {

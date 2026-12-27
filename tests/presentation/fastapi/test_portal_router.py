@@ -298,13 +298,9 @@ def test_portal_upstream_tiles_wrap_on_a_phone(tmp_path):
     assert ".upstream-kpi { flex: none; }" in phone
 
 
-def test_portal_session_list_tags_use_the_three_status_tag(tmp_path):
+def test_portal_upcoming_tag_is_neutral_and_not_like_ended(tmp_path):
     client, _, _ = _client(tmp_path)
-    html = client.get("/portal").text
     css = client.get("/portal/static/portal.css").text
-    admin = html[html.index("function renderSessionTable("):html.index("function sessionInProgressAt(")]
-    assert "sessionStatusMark(session, course)" in admin
-    assert "isSessionActive(" not in admin
     # 未開始 is neutral (colour means status only, ADR 0045) and does not look like 已結束.
     upcoming = css[css.index(".tag-upcoming {"):].split("}", 1)[0]
     ended = css[css.index(".tag-ended {"):].split("}", 1)[0]
@@ -333,20 +329,16 @@ def test_portal_my_courses_shows_one_card_per_class_session(tmp_path):
     assert class_tab.index('id="upstreamKpi"') < class_tab.index('class="course-toolbar"') < class_tab.index('id="courseDetail"')
     panel = html[html.index("function renderCourseDetailPanel("):html.index("function monitorSessionOptionLabel(")]
     assert panel.index("endCourseButtonHtml(course)") < panel.index('id="courseTotals"') < panel.index("session-form-compact") < panel.index('id="sessions-panel"')
-    loader = html[html.index("async function loadClassSessions("):html.index("function sessionLayoutState(")]
+    loader = html[html.index("async function loadClassSessions("):html.index("function sessionFieldsHtml(")]
     assert "renderCourseCards(" in loader
-    assert "renderSessionTable(" not in loader
     card = html[html.index("function courseCardHtml("):html.index("function renderCourseCards(")]
-    assert "sessionFieldsHtml(classId, session, { course, allowOwnerActions: true, showRedemptions: true, showHead: false })" in card
+    assert "sessionFieldsHtml(classId, session)" in card
     # The rename pencil and status tag come before the toggle button opens, so they sit beside it.
     summary = card[card.index('class="course-card-summary"'):card.index("${body}")]
     toggle_at = summary.index('class="course-card-toggle"')
-    assert summary.index("sessionNameCell(classId, session, true, { withTime: false })") < toggle_at
+    assert summary.index("sessionNameCell(classId, session)") < toggle_at
     assert summary.index("sessionStatusCell(classId, session, course)") < toggle_at
     assert summary.index("${escapeHtml(when)}") > toggle_at
-    # The admin list's inspector keeps its name and status head row.
-    admin = html[html.index("function renderSessionTable("):html.index("function sessionInProgressAt(")]
-    assert "showHead" not in admin
     assert "學生用量" in card
     assert "最新紀錄" in card
     assert "此課堂未記錄 Prompt 內容" in html
@@ -355,15 +347,9 @@ def test_portal_my_courses_shows_one_card_per_class_session(tmp_path):
     assert "@container (max-width: 760px)" in css
 
 
-def test_portal_session_list_uses_wide_inspector_and_narrow_rows(tmp_path):
+def test_portal_session_shows_its_models_as_a_list(tmp_path):
     client, _, _ = _client(tmp_path)
     html = client.get("/portal").text
-    assert "session-layout-split" in html
-    assert "session-layout-bands" in html
-    assert "selectSessionLayout" in html
-    assert "toggleSessionLayoutBand" in html
-    assert "return width >= 700" in html
-    assert "width >= 640" in html
     assert "session-model-list" in html
     assert "尚未勾選對話模型" in html
     assert "<th>課堂座位</th>" not in html
@@ -383,10 +369,9 @@ def test_portal_session_row_shows_occupied_seats_versus_limit(tmp_path):
     assert "seat_limit" in html
     assert '{"seat_limit"' in html or "{ seat_limit" in html
     assert "該席仍佔用課堂座位" in html
-    fields = html[html.index("function sessionFieldsHtml("):html.index("function renderSessionTable(")]
-    assert fields.index('session-kicker">座位') < fields.index('session-kicker">課堂時段') < fields.index("${redemptionBox}") < fields.index('session-kicker">安裝清單')
+    fields = html[html.index("function sessionFieldsHtml("):html.index("function classInProgressAt(")]
+    assert fields.index('session-kicker">座位') < fields.index('session-kicker">課堂時段') < fields.index('id="redemption-row-') < fields.index('session-kicker">安裝清單')
     assert "${sessionSeatLimitCell(classId, session)}</div>" in fields
-    assert "${sessionSeatLimitCell(classId, session)}${redemptionBox}" not in html
     assert 'class="session-field session-field-wide session-redemptions hidden"' in html
     assert 'class="roster-nowrap"' in html
     css = client.get("/portal/static/portal.css").text
@@ -399,7 +384,6 @@ def test_portal_session_row_shows_occupied_seats_versus_limit(tmp_path):
 def test_portal_session_row_shows_model_allowlist_editor(tmp_path):
     client, _, _ = _client(tmp_path)
     html = client.get("/portal").text
-    assert "session-layout" in html
     assert "sessionModelAllowlistCell" in html
     assert "openModelSettings(" in html
     assert 'id="modelSettingsPage"' in html

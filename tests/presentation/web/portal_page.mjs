@@ -14,6 +14,8 @@ const portalHtml = readFileSync(
   new URL("../../../src/presentation/fastapi/web/portal.html", import.meta.url),
   "utf8",
 );
+const readWeb = (name) => readFileSync(new URL(`../../../src/presentation/fastapi/web/${name}`, import.meta.url), "utf8");
+const MODEL_SETTINGS_FILES = ["catalog.js", "tiers.js", "draft.js", "settings_file.js", "view.js", "tiers_view.js", "page.js"];
 const VOID_TAGS = new Set(["input", "br", "img", "link", "meta", "hr", "path", "rect", "animate"]);
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", "#039": "'" };
 const decode = (text) => text.replace(/&(#?\w+);/g, (all, name) => ENTITIES[name] ?? all);
@@ -50,6 +52,10 @@ class Node {
   getAttribute(name) { return this.attrs[name] ?? null; }
   addEventListener(type, listener) { (this.listeners[type] ||= []).push(listener); }
   focus() {}
+  showModal() { this.open = true; }
+  close() { this.open = false; }
+  contains(node) { for (let at = node; at; at = at.parentNode) if (at === this) return true; return false; }
+  get isConnected() { return this.closest("body") !== null; }
   getBoundingClientRect() { return { left: 0, top: 0, width: 0, height: 0, bottom: 0, right: 0 }; }
 
   appendChild(node) { return this.insertBefore(node, null); }
@@ -148,7 +154,8 @@ function memoryStorage() {
   return { kept, getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, String(value)), removeItem: (key) => kept.delete(key) };
 }
 
-export async function openPortal({ respond, confirm = () => true }) {
+// `search` is the query of the address, such as "?model_settings=12/34".
+export async function openPortal({ respond, confirm = () => true, search = "" }) {
   const root = new Node("html");
   root.innerHTML = portalHtml.slice(portalHtml.indexOf("<body>"), portalHtml.lastIndexOf("  <script>"));
   const script = portalHtml.slice(portalHtml.lastIndexOf("  <script>") + "  <script>".length, portalHtml.lastIndexOf("</script>"));
@@ -170,15 +177,17 @@ export async function openPortal({ respond, confirm = () => true }) {
   };
   const context = {
     document,
-    location: { pathname: "/portal", search: "", replace() {}, reload() {} },
-    history: { replaceState() {} },
+    location: { pathname: "/portal", search, replace() {}, reload() {} },
+    history: { replaceState: (_state, _title, url) => { context.location.search = url.includes("?") ? url.slice(url.indexOf("?")) : ""; } },
+    scrollTo() {},
+    addEventListener() {},
+    AbortController,
     navigator: { userAgent: "Test", platform: "Test" },
     localStorage: memoryStorage(),
     sessionStorage: memoryStorage(),
     matchMedia: () => ({ matches: false, addEventListener() {} }),
     ResizeObserver: class { observe() {} disconnect() {} },
     VansAvatarMenu: { mount: () => ({ show() {}, clear() {} }) },
-    VansModelSettings: { page: { targetFromUrl: () => null } },
     confirm,
     alert: (message) => alerts.push(message),
     // The timers of the page do not run by themselves.
@@ -204,6 +213,7 @@ export async function openPortal({ respond, confirm = () => true }) {
   context.globalThis = context;
   vm.createContext(context);
   vm.runInContext(readFileSync(new URL("../../../src/presentation/fastapi/web/portal_webmcp.js", import.meta.url), "utf8"), context);
+  for (const name of MODEL_SETTINGS_FILES) vm.runInContext(readWeb(`model_settings/${name}`), context);
   vm.runInContext(script, context);
 
   // Every answer that is ready now is on the page after this.
@@ -220,11 +230,20 @@ export async function openPortal({ respond, confirm = () => true }) {
   };
   const buttons = (text) => root.querySelectorAll("button").filter((node) => node.shown && node.textContent.trim() === text);
 
+  const pressNode = async (button) => {
+    if (button.attrs.onclick) return fire(button, button.attrs.onclick);
+    for (let at = button; at; at = at.parentNode) {
+      for (const listener of at.listeners.click || []) listener({ target: button });
+    }
+    return settle();
+  };
+
   await settle();
   return {
     requests,
     alerts,
     tools,
+    search: () => context.location.search,
     storage: [context.localStorage, context.sessionStorage],
     settle,
     element,
@@ -237,10 +256,10 @@ export async function openPortal({ respond, confirm = () => true }) {
     async press(text) {
       const [button] = buttons(text);
       if (!button) throw new Error(`no button ${text} on the page`);
-      if (button.attrs.onclick) return fire(button, button.attrs.onclick);
-      for (const listener of button.listeners.click || []) listener({ target: button });
-      return settle();
+      return pressNode(button);
     },
+    // For a text that more than one button has.
+    pressNode,
     async choose(id, value) {
       const select = element(id);
       if (!select.shown) throw new Error(`#${id} is not on the page`);

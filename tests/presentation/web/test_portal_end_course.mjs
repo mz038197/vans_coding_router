@@ -131,6 +131,7 @@ function loadReopenCourse({ courses, selected, filter, confirmAnswer = true, fai
     currentRoles: ["admin"],
     teacherClasses: courses,
     selectedCourseId: String(selected),
+    courseToOpen: null,
     window: {
       confirm(message) {
         seen.confirm.push(message);
