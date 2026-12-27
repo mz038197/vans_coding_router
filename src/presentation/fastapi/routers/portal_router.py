@@ -435,9 +435,12 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
         )
 
     @router.get("/teacher/classes")
-    async def list_my_classes(session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie)):
+    async def list_my_classes(
+        teacher_id: int | None = None,
+        session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie),
+    ):
         return portal_call(
-            lambda: {"items": portal_use_case.list_classes(current_user_id(session_user_id))}
+            lambda: {"items": portal_use_case.list_classes(current_user_id(session_user_id), teacher_id)}
         )
 
     @router.patch("/teacher/classes/{class_id}")
@@ -833,6 +836,10 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
                 data.roles,
             )
         )
+
+    @router.get("/admin/teachers")
+    async def admin_teachers(session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie)):
+        return portal_call(lambda: {"items": portal_use_case.admin_teachers(current_user_id(session_user_id))})
 
     @router.get("/admin/classes")
     async def admin_classes(session_user_id: str | None = Cookie(default=None, alias=sign_in_cookie)):

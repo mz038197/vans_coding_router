@@ -68,6 +68,10 @@ function loadTeacherTabFns() {
     "showTab",
     "setTeacherMenuOpen",
     "syncCourseSelect",
+    "setTeacherClasses",
+    "syncTeacherClassViews",
+    "otherChosenTeacher",
+    "noCoursesHtml",
     "portalStanding",
     "refresh",
     "reloadSessionViews",
@@ -132,6 +136,8 @@ function makeSandbox({ activeTab = "keyTab", selectedCourseId = "7", savedTab = 
     currentUserId: null,
     currentRoles: ["student"],
     teacherClasses: [],
+    teacherClassesVersion: 0,
+    chosenTeacherId: null,
     document: {
       getElementById(id) {
         return byId[id] ?? null;
@@ -173,6 +179,7 @@ function makeSandbox({ activeTab = "keyTab", selectedCourseId = "7", savedTab = 
     renderTeacherKeyMeta() {},
     renderCourseDetailPanel() {},
     syncMonitorCourseSelect() {},
+    showTeacherPicker() {},
     ensureLogResourceTypes() {},
     syncProbeApiKey() {},
     startUpstreamPoolsPoll() {},

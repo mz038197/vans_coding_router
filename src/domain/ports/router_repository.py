@@ -129,6 +129,11 @@ class RouterRepositoryPort(Protocol):
     def list_users(self) -> list[dict[str, Any]]:
         ...
 
+    def list_teachers_and_class_owners(self) -> list[dict[str, Any]]:
+        """`id`, `name`, `email`, `owns_class` of every user with a teacher or admin row in the
+        role table, or with a Class. The role row alone is not a Standing (ADR 0113)."""
+        ...
+
     def update_user(
         self,
         user_id: int,

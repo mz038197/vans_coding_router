@@ -388,9 +388,8 @@ class PortalUseCase:
         self._assert_teacher(teacher_id)
         return self.repo.create_class(teacher_id, name, ends_at)
 
-    def list_classes(self, user_id: int) -> list[dict[str, Any]]:
-        self._assert_teacher(user_id)
-        return self.repo.list_classes(teacher_id=user_id)
+    def list_classes(self, user_id: int, teacher_id: int | None = None) -> list[dict[str, Any]]:
+        return self.repo.list_classes(teacher_id=self._class_teacher(user_id, teacher_id))
 
     def create_session(
         self,
@@ -837,6 +836,23 @@ class PortalUseCase:
         self._assert_admin(user_id)
         return self.repo.list_classes()
 
+    def admin_teachers(self, user_id: int) -> list[dict[str, Any]]:
+        """Everyone an admin can choose: a teacher or admin Standing now, or the owner of a Class."""
+        self._assert_admin(user_id)
+        teachers = []
+        for user in self.repo.list_teachers_and_class_owners():
+            can_create_class = self.standings.is_teacher_or_admin(user["id"])
+            if can_create_class or user["owns_class"]:
+                teachers.append(
+                    {
+                        "id": user["id"],
+                        "name": user["name"],
+                        "email": user["email"],
+                        "can_create_class": can_create_class,
+                    }
+                )
+        return teachers
+
     def admin_update_class(self, user_id: int, class_id: int, status: str) -> dict[str, Any] | None:
         self._assert_admin(user_id)
         return self.repo.set_class_status(class_id, status)
@@ -908,6 +924,14 @@ class PortalUseCase:
     def _assert_admin(self, user_id: int) -> None:
         if not self.standings.is_admin(user_id):
             raise PermissionError("admin only")
+
+    def _class_teacher(self, user_id: int, teacher_id: int | None) -> int:
+        """The teacher whose Classes the request is about. Only an admin can name another person."""
+        if teacher_id is None or teacher_id == user_id:
+            self._assert_teacher(user_id)
+            return user_id
+        self._assert_admin(user_id)
+        return teacher_id
 
     def _assert_class_owner(self, teacher_id: int, class_id: int) -> None:
         self._assert_teacher(teacher_id)

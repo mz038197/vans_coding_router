@@ -767,6 +767,24 @@ class RouterRepositoryBase(
             ).fetchall()
             return [self._with_roles(conn, dict(row)) for row in rows]
 
+    def list_teachers_and_class_owners(self) -> list[dict[str, Any]]:
+        sql = """
+            SELECT id, name, email, owns_class FROM (
+                SELECT u.id, u.name, u.email,
+                       EXISTS (SELECT 1 FROM classes c WHERE c.teacher_id = u.id) AS owns_class,
+                       EXISTS (SELECT 1 FROM user_roles r
+                               WHERE r.user_id = u.id AND r.role IN ('teacher', 'admin')) AS has_role
+                FROM users u
+            ) listed
+            WHERE owns_class OR has_role
+            ORDER BY name, email
+        """
+        with self._connect() as conn:
+            return [
+                {**dict(row), "owns_class": bool(row["owns_class"])}
+                for row in conn.execute(self._sql(sql)).fetchall()
+            ]
+
     def update_user(
         self,
         user_id: int,

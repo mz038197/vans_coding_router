@@ -1366,6 +1366,28 @@
 
     .tag-row { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 
+    /* An admin chooses a teacher (ADR 0125). The row stays in view only for another teacher. */
+    .teacher-picker {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin: 0 0 12px;
+      font-size: 14px;
+    }
+    .teacher-picker select { margin: 0; max-width: min(24rem, 100%); }
+    .teacher-picker-viewing { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+    .teacher-picker-error { color: var(--error-fg); }
+    .teacher-picker.is-other-teacher {
+      position: sticky;
+      top: var(--nav-height);
+      z-index: 30;
+      padding: 8px 12px;
+      background: var(--surface-2);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius);
+    }
+
     .course-toolbar {
       display: flex;
       flex-wrap: wrap;
@@ -1583,6 +1605,11 @@
       padding: 0;
       grid-column: 2;
       grid-row: 1;
+    }
+    /* Below the sticky row of the chosen teacher. */
+    .teacher-picker.is-other-teacher ~ #classTab .upstream-kpi-board {
+      top: calc(var(--nav-height) + 72px);
+      max-height: calc(100vh - var(--nav-height) - 96px);
     }
     .upstream-kpi-head {
       display: flex;

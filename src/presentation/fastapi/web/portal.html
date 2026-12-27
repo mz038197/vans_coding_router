@@ -187,6 +187,15 @@
           <div id="myLogsHint" class="hint"></div>
           <div id="myLogs" class="table-wrap"></div>
         </div>
+        <div id="teacherPicker" class="teacher-picker hidden">
+          <label for="teacherSelect">老師</label>
+          <select id="teacherSelect" onchange="chooseTeacher(this.value)"></select>
+          <span id="teacherPickerViewing" class="teacher-picker-viewing" role="status"></span>
+          <span id="teacherListError" class="teacher-picker-error hidden" role="alert">
+            <span id="teacherListErrorText"></span>
+            <button type="button" class="btn-secondary btn-sm" onclick="loadTeachers()">再試一次</button>
+          </span>
+        </div>
         <div id="classTab" class="hidden">
           <div class="class-layout">
           <aside id="upstreamKpi" class="upstream-kpi-board" aria-label="上游狀態"><div class="upstream-kpi-head">上游狀態</div><p class="hint">載入中…</p></aside>
@@ -201,12 +210,14 @@
             <select id="courseSelect" aria-label="課程" onchange="onCourseSelectChange()">
               <option value="">請選擇課程</option>
             </select>
-            <button type="button" class="btn-secondary" id="addCourseBtn">＋ 課程</button>
-            <span id="addCourseForm" class="add-course-form hidden">
-              <input id="className" placeholder="新課程名稱" aria-label="新課程名稱" />
-              <button type="button" id="createClassBtn" onclick="createClass()">建立</button>
+            <span id="addCourse">
+              <button type="button" class="btn-secondary" id="addCourseBtn">＋ 課程</button>
+              <span id="addCourseForm" class="add-course-form hidden">
+                <input id="className" placeholder="新課程名稱" aria-label="新課程名稱" />
+                <button type="button" id="createClassBtn" onclick="createClass()">建立</button>
+              </span>
             </span>
-            <button type="button" class="btn-secondary course-toolbar-template open-model-template" onclick="openModelSettings('template/course')">預設模型設定</button>
+            <button type="button" id="courseTemplateBtn" class="btn-secondary course-toolbar-template open-model-template" onclick="openModelSettings('template/course')">預設模型設定</button>
           </div>
           <div id="courseDetail"><p class="hint">請選擇課程</p></div>
           </div>
@@ -385,7 +396,18 @@
     let adminData = null;
     let adminUserSearchQuery = '';
     let adminPromptUsage = {};
+    // ADR 0125: an admin chooses a teacher. `teacherClasses` are the Classes of the chosen teacher,
+    // not always the person's own. Only chooseTeacher() changes the choice, and only
+    // setTeacherClasses() changes the Classes.
+    let adminStanding = false;
+    let teachers = [];            // items of GET /admin/teachers
+    let teachersError = '';
+    let teacherOptionsHtml = '';
+    let chosenTeacherId = null;   // null: the signed-in person
     let teacherClasses = [];
+    let teacherClassesLoading = false;
+    let teacherClassesError = '';
+    let teacherClassesVersion = 0;
     let monitorSessions = [];
     let portalPublicUrl = 'https://ai.vanscoding.com';
     let redemptionsCache = {};
@@ -1448,6 +1470,7 @@
       });
       setTeacherMenuOpen(false);
       syncClassroomInviteCard();
+      showTeacherPicker(id);
       if (id === 'monitorTab') { syncMonitorCourseSelect(); ensureLogResourceTypes(); }
       // One poll feeds both upstream views; only the visible tab keeps it running.
       if (id === 'monitorTab' || id === 'classTab') startUpstreamPoolsPoll();
@@ -1938,13 +1961,136 @@
       setTeacherMenuOpen(false);
       if (teacherOn) {
         document.getElementById('adminBtn').classList.toggle('hidden', !standing.admin);
-        teacherClasses = me.classes || [];
+        adminStanding = standing.admin;
+        if (!adminStanding) chosenTeacherId = null;
         renderTeacherKeyMeta(me.keys || []);
-        syncCourseSelect();
-        syncMonitorCourseSelect();
+        // The page stays on the chosen teacher: `me` has only the person's own Classes.
+        if (chosenTeacherId === null) setTeacherClasses(me.classes || []);
+        else await loadTeacherClasses();
+        syncTeacherClassViews();
         showTab(restoredTab || currentTeacherTabId());
       }
       enhancePortalWithWebMcp();
+    }
+
+    // ---- The teacher that an admin chooses (ADR 0125) ----
+
+    const TEACHER_PICKER_TABS = ['classTab'];
+
+    // Resolves to true when the Classes of this teacher are on the page, and to false when a
+    // newer choice or reload replaced this one. A failed load is on the page as an error.
+    async function chooseTeacher(teacherId) {
+      const id = Number(teacherId);
+      chosenTeacherId = id === currentUserId ? null : id;
+      const loaded = loadTeacherClasses();
+      teacherClasses = [];
+      teacherClassesLoading = true;
+      renderTeacherPicker();
+      syncTeacherClassViews();
+      if (!(await loaded)) return false;
+      renderTeacherPicker();
+      syncTeacherClassViews();
+      return !teacherClassesError;
+    }
+
+    // Load the Classes of the chosen teacher. It drops an answer that is late: another load
+    // or setTeacherClasses() came after it. Then it returns false.
+    async function loadTeacherClasses() {
+      const version = ++teacherClassesVersion;
+      let classes = [];
+      let error = '';
+      try {
+        const query = chosenTeacherId === null ? '' : `?teacher_id=${chosenTeacherId}`;
+        classes = (await api(`/teacher/classes${query}`)).items || [];
+      } catch (err) {
+        error = err.message || String(err);
+      }
+      if (version !== teacherClassesVersion) return false;
+      setTeacherClasses(classes, error);
+      return true;
+    }
+
+    function setTeacherClasses(classes, error = '') {
+      teacherClassesVersion += 1;
+      teacherClasses = classes;
+      teacherClassesLoading = false;
+      teacherClassesError = error;
+    }
+
+    function syncTeacherClassViews() {
+      syncCourseSelect();
+      syncMonitorCourseSelect();
+    }
+
+    // The list loads again each time the tab opens: 系統管理 can make a new teacher.
+    function showTeacherPicker(tabId) {
+      const shown = adminStanding && TEACHER_PICKER_TABS.includes(tabId);
+      document.getElementById('teacherPicker').classList.toggle('hidden', !shown);
+      if (!shown) return;
+      renderTeacherPicker();
+      loadTeachers();
+    }
+
+    async function loadTeachers() {
+      try {
+        teachers = (await api('/admin/teachers')).items || [];
+        teachersError = '';
+      } catch (err) {
+        teachersError = err.message || String(err);
+      }
+      renderTeacherPicker();
+      // The hint for a teacher with no Class has the name from the list.
+      if (!teacherClasses.length) syncCourseSelect();
+    }
+
+    // The chosen teacher when it is not the signed-in person, else null.
+    function otherChosenTeacher() {
+      if (chosenTeacherId === null) return null;
+      const listed = teachers.find((item) => item.id === chosenTeacherId);
+      if (listed) return listed;
+      // The list is not here yet, or the person left it. A Class has its owner's name too.
+      const owned = teacherClasses.find((item) => item.teacher_id === chosenTeacherId);
+      return { id: chosenTeacherId, name: owned?.teacher_name || '這位老師', email: owned?.teacher_email || '' };
+    }
+
+    // The Email comes after a name that more than one person has.
+    function teacherLabel(teacher) {
+      const sameName = teachers.filter((item) => item.name === teacher.name).length > 1;
+      if (!teacher.name) return teacher.email;
+      return sameName ? `${teacher.name}（${teacher.email}）` : teacher.name;
+    }
+
+    function renderTeacherPicker() {
+      const other = otherChosenTeacher();
+      const others = teachers.filter((item) => item.id !== currentUserId);
+      if (other && !others.some((item) => item.id === other.id)) others.push(other);
+      const html = `<option value="${currentUserId}">我自己</option>` + others.map((item) =>
+        `<option value="${item.id}">${escapeHtml(teacherLabel(item))}</option>`
+      ).join('');
+      const select = document.getElementById('teacherSelect');
+      // New options would close a list that the admin has open.
+      if (html !== teacherOptionsHtml) {
+        select.innerHTML = html;
+        teacherOptionsHtml = html;
+      }
+      select.value = String(chosenTeacherId ?? currentUserId);
+      document.getElementById('teacherPicker').classList.toggle('is-other-teacher', Boolean(other));
+      document.getElementById('teacherPickerViewing').textContent = other ? `正在看：${teacherLabel(other)} 的課程` : '';
+      document.getElementById('teacherListError').classList.toggle('hidden', !teachersError);
+      document.getElementById('teacherListErrorText').textContent = teachersError ? `老師名單載入失敗：${teachersError}` : '';
+      // The template is the admin's own, and a new Class would be the admin's own.
+      document.getElementById('courseTemplateBtn').classList.toggle('hidden', Boolean(other));
+      document.getElementById('addCourse').classList.toggle('hidden', Boolean(other));
+    }
+
+    function noCoursesHtml() {
+      if (teacherClassesLoading) return '<p class="hint">載入中…</p>';
+      if (teacherClassesError) {
+        return `<div class="error" role="alert">課程載入失敗：${escapeHtml(teacherClassesError)}</div>
+          <button type="button" class="btn-secondary" onclick="chooseTeacher(${chosenTeacherId ?? currentUserId})">再試一次</button>`;
+      }
+      const other = otherChosenTeacher();
+      return `<p class="hint">${other ? `${escapeHtml(teacherLabel(other))} 還沒有課程。` : '尚無課程，請先建立。'}</p>`;
     }
 
     // The model settings page (ADR 0122) takes the place of the tabs while the URL names a Class
@@ -2015,7 +2161,7 @@
     function syncCourseSelect() {
       if (!teacherClasses.length) {
         document.getElementById('courseSelect').innerHTML = '<option value="">請選擇課程</option>';
-        document.getElementById('courseDetail').innerHTML = '<p class="hint">尚無課程，請先建立。</p>';
+        document.getElementById('courseDetail').innerHTML = noCoursesHtml();
         selectedCourseId = '';
         return;
       }
@@ -2491,7 +2637,13 @@
       document.getElementById('className').focus();
     }
 
+    // A late answer for a Class that is not on the page any more must not replace the cards.
+    function isShownCourse(classId) {
+      return String(selectedCourseId) === String(classId);
+    }
+
     function showSessionError(classId, message) {
+      if (!isShownCourse(classId)) return;
       const box = document.getElementById('sessions-panel');
       if (box) box.innerHTML = `<div class="error">${escapeHtml(message)}</div>`;
     }
@@ -2499,6 +2651,7 @@
     async function loadClassSessions(classId, options = {}) {
       const payload = await api(`/teacher/classes/${classId}/sessions`);
       redemptionsCache[classId] = (await api(`/teacher/classes/${classId}/redemptions`)).items || [];
+      if (!isShownCourse(classId)) return;
       renderCourseCards(classId, payload.items || [], options);
       await loadCourseActivity(classId);
     }

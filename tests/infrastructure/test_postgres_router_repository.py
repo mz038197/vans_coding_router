@@ -996,3 +996,23 @@ def test_postgres_a_document_with_shelves_is_read_and_a_start_does_not_change_it
 def test_postgres_an_allowlist_change_takes_a_model_off_the_text_shelf_only(postgres_repo):
     [session_id], _ = _store_document_texts(postgres_repo, [json.dumps(SHELVES_DOCUMENT)])
     check_allowlist_change_keeps_the_other_shelves(postgres_repo, session_id)
+
+
+def test_postgres_lists_users_with_a_teacher_role_or_a_class(postgres_repo):
+    repo = postgres_repo
+    users = {
+        name: repo.upsert_google_user(f"{name}@gmail.com", name)["id"]
+        for name in ("admin", "former", "student", "teacher")
+    }
+    repo.update_user(users["admin"], roles=["admin", "teacher"])
+    repo.update_user(users["teacher"], roles=["teacher"])
+    for name in ("第一門", "第二門"):
+        repo.create_class(users["former"], name, None)
+
+    listed = repo.list_teachers_and_class_owners()
+
+    assert listed == [
+        {"id": users["admin"], "name": "admin", "email": "admin@gmail.com", "owns_class": False},
+        {"id": users["former"], "name": "former", "email": "former@gmail.com", "owns_class": True},
+        {"id": users["teacher"], "name": "teacher", "email": "teacher@gmail.com", "owns_class": False},
+    ]
