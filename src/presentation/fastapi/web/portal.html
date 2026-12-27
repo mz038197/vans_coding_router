@@ -255,6 +255,7 @@
             <button onclick="loadLogs()">查詢</button>
             <button class="btn-secondary" onclick="loadUsage()">用量</button>
           </div>
+          <div id="monitorCoursesNotice"></div>
           <div id="logsHint" class="hint"></div>
           <div id="logs" class="table-wrap"></div>
         </div>
@@ -409,6 +410,8 @@
     let teacherClassesError = '';
     let teacherClassesVersion = 0;
     let monitorSessions = [];
+    let monitorResultVersion = 0;  // the newest logs or usage that the teacher asked for
+    let promptDetailVersion = 0;
     let portalPublicUrl = 'https://ai.vanscoding.com';
     let redemptionsCache = {};
     let lastRedeemedKey = '';
@@ -1975,7 +1978,7 @@
 
     // ---- The teacher that an admin chooses (ADR 0125) ----
 
-    const TEACHER_PICKER_TABS = ['classTab'];
+    const TEACHER_PICKER_TABS = ['classTab', 'monitorTab'];
 
     // Resolves to true when the Classes of this teacher are on the page, and to false when a
     // newer choice or reload replaced this one. A failed load is on the page as an error.
@@ -1986,6 +1989,7 @@
       teacherClasses = [];
       teacherClassesLoading = true;
       renderTeacherPicker();
+      closePromptDetailModal();
       syncTeacherClassViews();
       if (!(await loaded)) return false;
       renderTeacherPicker();
@@ -2040,7 +2044,7 @@
       }
       renderTeacherPicker();
       // The hint for a teacher with no Class has the name from the list.
-      if (!teacherClasses.length) syncCourseSelect();
+      if (!teacherClasses.length) syncTeacherClassViews();
     }
 
     // The chosen teacher when it is not the signed-in person, else null.
@@ -2246,15 +2250,30 @@
       document.getElementById('monitorSessionId').innerHTML = '<option value="">全部課堂</option>';
     }
 
+    // The logs or the usage that still load belong to the earlier Class: drop them when they come.
+    function leaveMonitorClass() {
+      monitorResultVersion += 1;
+      resetMonitorSessionSelect();
+    }
+
+    function clearMonitorResults() {
+      monitorResultVersion += 1;
+      document.getElementById('logs').innerHTML = '';
+      document.getElementById('logsHint').textContent = '';
+    }
+
+    // Resolves to false when the page has a different Class now. The answer is then dropped.
     async function syncMonitorSessionSelect(classId) {
+      const isShown = () => document.getElementById('monitorClassId').value === String(classId);
       const select = document.getElementById('monitorSessionId');
       const previous = select.value;
       if (!classId) {
         resetMonitorSessionSelect();
-        return;
+        return true;
       }
       try {
         const payload = await api(`/teacher/classes/${classId}/sessions`);
+        if (!isShown()) return false;
         monitorSessions = payload.items || [];
         select.innerHTML = '<option value="">全部課堂</option>' + monitorSessions.map(s =>
           `<option value="${s.id}">${escapeHtml(monitorSessionOptionLabel(s))}</option>`
@@ -2264,18 +2283,26 @@
         } else {
           select.value = '';
         }
+        return true;
       } catch (err) {
+        if (!isShown()) return false;
         resetMonitorSessionSelect();
         throw err;
       }
     }
 
     function syncMonitorCourseSelect() {
+      // A teacher's own page with no Class stays empty, as for a person who is not an admin.
+      const needsNotice = !teacherClasses.length
+        && (teacherClassesLoading || teacherClassesError || otherChosenTeacher());
+      document.getElementById('monitorCoursesNotice').innerHTML = needsNotice ? noCoursesHtml() : '';
       const statusEl = document.getElementById('monitorStatusFilter');
       const status = statusEl ? statusEl.value : 'active';
       const filtered = filterCourses(teacherClasses, status, '');
       const select = document.getElementById('monitorClassId');
       const previous = select.value;
+      // The results of a Class that these Classes do not have belong to another teacher.
+      if (!teacherClasses.length || (previous && !teacherClasses.some(c => String(c.id) === previous))) clearMonitorResults();
       select.innerHTML = '<option value="">請選擇課程</option>' + filtered.map(c =>
         `<option value="${c.id}">${escapeHtml(c.name)}</option>`
       ).join('');
@@ -2284,11 +2311,12 @@
         syncMonitorSessionSelect(previous).catch(err => showLogsError(err.message));
       } else if (filtered.length === 1) {
         select.value = String(filtered[0].id);
+        leaveMonitorClass();
         syncMonitorSessionSelect(filtered[0].id)
-          .then(() => loadLogs())
+          .then((shown) => shown && loadLogs())
           .catch(err => showLogsError(err.message));
       } else {
-        resetMonitorSessionSelect();
+        leaveMonitorClass();
       }
     }
 
@@ -2297,24 +2325,21 @@
       if (document.getElementById('monitorClassId').value) {
         loadLogs().catch(err => showLogsError(err.message));
       } else {
-        document.getElementById('logs').innerHTML = '';
-        document.getElementById('logsHint').textContent = '';
+        clearMonitorResults();
       }
     }
 
     async function onMonitorClassChange() {
       const classId = document.getElementById('monitorClassId').value;
+      leaveMonitorClass();
       if (classId) {
         try {
-          await syncMonitorSessionSelect(classId);
-          await loadLogs();
+          if (await syncMonitorSessionSelect(classId)) await loadLogs();
         } catch (err) {
           showLogsError(err.message);
         }
       } else {
-        resetMonitorSessionSelect();
-        document.getElementById('logs').innerHTML = '';
-        document.getElementById('logsHint').textContent = '';
+        clearMonitorResults();
       }
     }
 
@@ -2569,12 +2594,15 @@
     async function showPromptDetail(logId, personal = false) {
       const classId = document.getElementById('monitorClassId').value;
       if (!personal && !classId) return;
+      const version = ++promptDetailVersion;
       const detail = await api(personal ? `/me/prompt-logs/${logId}` : `/teacher/classes/${classId}/prompt-logs/${logId}`);
+      if (version !== promptDetailVersion) return;
       renderPromptDetail(detail);
       document.getElementById('promptDetailModal').classList.add('show');
     }
 
     function closePromptDetailModal() {
+      promptDetailVersion += 1;
       document.getElementById('promptDetailModal').classList.remove('show');
       document.getElementById('promptDetailMeta').textContent = '';
       document.getElementById('promptDetailContent').innerHTML = '';
@@ -4520,10 +4548,12 @@ snippets:
       if (keyword) params.set('keyword', keyword);
       if (start) params.set('start_at', datetimeLocalToUtcIso(start));
       if (end) params.set('end_at', datetimeLocalToUtcIso(end));
+      const version = ++monitorResultVersion;
       try {
-        renderPromptLogs(await api(`/teacher/classes/${classId}/prompt-logs?${params.toString()}`));
+        const payload = await api(`/teacher/classes/${classId}/prompt-logs?${params.toString()}`);
+        if (version === monitorResultVersion) renderPromptLogs(payload);
       } catch (err) {
-        showLogsError(err.message);
+        if (version === monitorResultVersion) showLogsError(err.message);
       }
     }
 
@@ -4599,7 +4629,15 @@ snippets:
         return;
       }
       const sessionId = getSelectedMonitorSessionId();
-      const payload = await api(`/teacher/classes/${classId}/usage`);
+      const version = ++monitorResultVersion;
+      let payload;
+      try {
+        payload = await api(`/teacher/classes/${classId}/usage`);
+      } catch (err) {
+        if (version === monitorResultVersion) showLogsError(err.message);
+        return;
+      }
+      if (version !== monitorResultVersion) return;
       const items = filterUsageBySession(payload.items || [], sessionId);
       document.getElementById('logs').innerHTML = renderUsageTable(items);
       const sessionLabel = sessionId
