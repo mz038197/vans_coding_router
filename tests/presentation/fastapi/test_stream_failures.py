@@ -95,7 +95,7 @@ def test_copilot_reads_a_failure_after_some_text_as_a_reply(harness, call):
     assert all(event.get("error") is None and event.get("type") != "error" for event in _events(response))
 
 
-@pytest.mark.parametrize(("code", "status"), [(400, 400), (None, 502), ("invalid_image", 400), ("image_service_down", 502)])
+@pytest.mark.parametrize(("code", "status"), [(400, 400), (None, 502), ("invalid_image", 400), ("image_service_down", 502), ({"id": 1}, 502)])
 def test_a_chat_error_inside_a_started_upstream_stream_is_an_error_too(harness, code, status):
     """Some providers send HTTP 200 first, and the refusal as the first event of the stream."""
     inline = f"data: {json.dumps({'error': {'message': REASON, 'code': code}})}\n\n".encode()
@@ -203,6 +203,16 @@ def _event(payload: dict) -> bytes:
             RESPONSES,
             [_event({"type": "response.created"}), _event({"type": "response.in_progress"}), _event(INLINE_RESPONSES)],
             id="responses-created",
+        ),
+        pytest.param(
+            RESPONSES,
+            [
+                _event({"type": "response.created"}),
+                _event({"type": "response.output_item.added", "item": {"type": "reasoning", "id": "rs_1", "summary": []}}),
+                _event({"type": "response.reasoning_summary_part.added", "part": {"type": "summary_text", "text": ""}}),
+                _event(INLINE_RESPONSES),
+            ],
+            id="responses-empty-reasoning",
         ),
     ],
 )

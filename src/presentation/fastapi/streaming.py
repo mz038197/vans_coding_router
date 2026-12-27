@@ -48,6 +48,7 @@ _EVENTS_BEFORE_OUTPUT = frozenset({
     # These open an item or a part that has nothing in it yet.
     "response.output_item.added",
     "response.content_part.added",
+    "response.reasoning_summary_part.added",
 })
 # A provider can send comments for a long time to keep a slow call open. The client needs them too.
 _MAX_HOLD_SECONDS = 20.0

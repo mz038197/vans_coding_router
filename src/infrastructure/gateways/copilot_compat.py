@@ -478,7 +478,7 @@ def _inline_error(error: Any, backend: str) -> UpstreamServiceError:
     code = details.get("code")
     if isinstance(code, int) and 400 <= code <= 599:
         status_code = code
-    elif details.get("type") == "invalid_request_error" or code in _REQUEST_ERROR_CODES:
+    elif details.get("type") == "invalid_request_error" or str(code) in _REQUEST_ERROR_CODES:
         status_code = 400
     else:
         status_code = 502
