@@ -176,7 +176,7 @@ def test_automatic_and_picked_embeddings_follow_classroom_model_choice(tmp_path)
     assert auto.status_code == 200
     assert auto.json()["model"] == UPSTREAM_MODEL
     assert gateway.last_embeddings_body["model"] == EMBEDDINGS_ID
-    logs = repo.list_prompt_logs(teacher["id"], klass["id"])
+    logs = repo.list_prompt_logs(klass["id"])
     assert logs[0]["model"] == EMBEDDINGS_ID
 
     _teacher, _klass, _session, headers = _sitting(repo, choice="picked")
@@ -206,7 +206,7 @@ def test_embeddings_prompt_log_stores_text_and_a_stand_in_for_the_reply(tmp_path
         json={"model": EMBEDDINGS_ID, "input": ["alpha", "beta"]},
     )
     assert logged.status_code == 200
-    logs = repo.list_prompt_logs(teacher["id"], klass["id"])
+    logs = repo.list_prompt_logs(klass["id"])
     assert len(logs) == 1
     assert logs[0]["model"] == EMBEDDINGS_ID
     assert "alpha" in logs[0]["raw_prompt"]
@@ -221,7 +221,7 @@ def test_embeddings_prompt_log_stores_text_and_a_stand_in_for_the_reply(tmp_path
         json={"model": EMBEDDINGS_ID, "input": [11, 22]},
     )
     assert tokens.status_code == 200
-    logs = repo.list_prompt_logs(teacher["id"], klass["id"])
+    logs = repo.list_prompt_logs(klass["id"])
     assert len(logs) == 2
     assert "［非文字嵌入輸入］" in logs[0]["raw_prompt"] or "［非文字嵌入輸入］" in logs[1]["raw_prompt"]
     assert "11" not in logs[0]["raw_prompt"]
@@ -234,7 +234,7 @@ def test_embeddings_prompt_log_stores_text_and_a_stand_in_for_the_reply(tmp_path
         json={"model": EMBEDDINGS_ID, "input": "hidden"},
     )
     assert quiet.status_code == 200
-    assert len(repo.list_prompt_logs(teacher["id"], klass["id"])) == 2
+    assert len(repo.list_prompt_logs(klass["id"])) == 2
 
 
 def test_embeddings_refusal_is_the_provider_refusal(tmp_path):
@@ -253,7 +253,7 @@ def test_embeddings_refusal_is_the_provider_refusal(tmp_path):
     assert refused.status_code == 402
     assert refused.json()["error"]["message"] == "Insufficient credits"
     assert "Upstream provider error" not in refused.text
-    assert repo.list_prompt_logs(teacher["id"], klass["id"]) == []
+    assert repo.list_prompt_logs(klass["id"]) == []
 
 
 def test_personal_api_key_embeddings_follow_the_holder_template(tmp_path):

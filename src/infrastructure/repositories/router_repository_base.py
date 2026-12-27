@@ -767,6 +767,24 @@ class RouterRepositoryBase(
             ).fetchall()
             return [self._with_roles(conn, dict(row)) for row in rows]
 
+    def list_teachers_and_class_owners(self) -> list[dict[str, Any]]:
+        sql = """
+            SELECT id, name, email, owns_class FROM (
+                SELECT u.id, u.name, u.email,
+                       EXISTS (SELECT 1 FROM classes c WHERE c.teacher_id = u.id) AS owns_class,
+                       EXISTS (SELECT 1 FROM user_roles r
+                               WHERE r.user_id = u.id AND r.role IN ('teacher', 'admin')) AS has_role
+                FROM users u
+            ) listed
+            WHERE owns_class OR has_role
+            ORDER BY name, email
+        """
+        with self._connect() as conn:
+            return [
+                {**dict(row), "owns_class": bool(row["owns_class"])}
+                for row in conn.execute(self._sql(sql)).fetchall()
+            ]
+
     def update_user(
         self,
         user_id: int,
@@ -1904,7 +1922,7 @@ class RouterRepositoryBase(
                 ),
             )
 
-    def class_usage(self, teacher_id: int, class_id: int) -> list[dict[str, Any]]:
+    def class_usage(self, class_id: int) -> list[dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
                 self._sql(
@@ -1916,14 +1934,13 @@ class RouterRepositoryBase(
                            {_REQUEST_COUNT_COLUMN}
                     FROM class_members m
                     JOIN users u ON u.id = m.user_id
-                    JOIN classes c ON c.id = m.class_id
                     LEFT JOIN token_usage t ON t.user_id = u.id AND t.class_id = m.class_id
-                    WHERE m.class_id = ? AND c.teacher_id = ?
+                    WHERE m.class_id = ?
                     GROUP BY u.id, u.name, u.email
                     ORDER BY total_tokens DESC, u.name
                     """
                 ),
-                (SELECTOR_USAGE_ENDPOINT, class_id, teacher_id),
+                (SELECTOR_USAGE_ENDPOINT, class_id),
             ).fetchall()
             relayed = {
                 "voice_conversations": self._class_voice_conversations(conn, class_id),
@@ -1963,7 +1980,6 @@ class RouterRepositoryBase(
 
     def list_prompt_logs(
         self,
-        teacher_id: int,
         class_id: int,
         session_id: int | None = None,
         keyword: str | None = None,
@@ -1972,7 +1988,7 @@ class RouterRepositoryBase(
         limit: int = 100,
         api_endpoints: Sequence[str] | None = None,
     ) -> list[dict[str, Any]]:
-        params: list[Any] = [teacher_id, class_id]
+        params: list[Any] = [class_id]
         sql = """
             SELECT
                 l.id,
@@ -1995,9 +2011,8 @@ class RouterRepositoryBase(
                 u.name AS user_name,
                 u.email AS user_email
             FROM prompt_logs l
-            JOIN classes c ON c.id = l.class_id
             LEFT JOIN users u ON u.id = l.user_id
-            WHERE c.teacher_id = ? AND l.class_id = ?
+            WHERE l.class_id = ?
         """
         if session_id is not None:
             sql += " AND l.session_id = ?"
@@ -2064,18 +2079,17 @@ class RouterRepositoryBase(
         with self._connect() as conn:
             return [dict(row) for row in conn.execute(self._sql(sql), params).fetchall()]
 
-    def get_prompt_log(self, teacher_id: int, class_id: int, log_id: int) -> dict[str, Any] | None:
+    def get_prompt_log(self, class_id: int, log_id: int) -> dict[str, Any] | None:
         with self._connect() as conn:
             row = conn.execute(
                 self._sql(
                     """
                     SELECT l.messages_json, l.raw_prompt, l.api_endpoint, l.response_preview
                     FROM prompt_logs l
-                    JOIN classes c ON c.id = l.class_id
-                    WHERE c.teacher_id = ? AND l.class_id = ? AND l.id = ?
+                    WHERE l.class_id = ? AND l.id = ?
                     """
                 ),
-                (teacher_id, class_id, log_id),
+                (class_id, log_id),
             ).fetchone()
             return self._prompt_log_detail(row)
 

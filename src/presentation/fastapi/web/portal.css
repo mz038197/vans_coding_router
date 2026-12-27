@@ -980,10 +980,6 @@
       cursor: pointer;
     }
 
-    .session-capabilities-readonly {
-      gap: 4px;
-    }
-
     .capability-chip {
       display: inline-flex;
       align-items: center;
@@ -1366,6 +1362,28 @@
 
     .tag-row { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 
+    /* An admin chooses a teacher (ADR 0125). The row stays in view only for another teacher. */
+    .teacher-picker {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin: 0 0 12px;
+      font-size: 14px;
+    }
+    .teacher-picker select { margin: 0; max-width: min(24rem, 100%); }
+    .teacher-picker-viewing { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+    .teacher-picker-error { color: var(--error-fg); }
+    .teacher-picker.is-other-teacher {
+      position: sticky;
+      top: var(--nav-height);
+      z-index: 30;
+      padding: 8px 12px;
+      background: var(--surface-2);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius);
+    }
+
     .course-toolbar {
       display: flex;
       flex-wrap: wrap;
@@ -1583,6 +1601,17 @@
       padding: 0;
       grid-column: 2;
       grid-row: 1;
+    }
+    /* Below the sticky row of the chosen teacher. A long name gives that row more than one line,
+       so portal.html measures its height. The media query keeps this rule
+       from winning over the narrow layout below, where the rail does not stick. */
+    @media (width > 1100px) {
+      .teacher-picker.is-other-teacher ~ #classTab .upstream-kpi-board {
+        top: calc(var(--nav-height) + var(--teacher-picker-height, 56px) + 16px);
+        /* 16px above the rail and 48px below it. The page has 48px below the rail's column, so a tall
+           rail does not move up under the row at the end of the page. */
+        max-height: calc(100vh - var(--nav-height) - var(--teacher-picker-height, 56px) - 64px);
+      }
     }
     .upstream-kpi-head {
       display: flex;
@@ -2193,67 +2222,11 @@
     }
     .session-form-compact input { margin: 0; }
     .session-form-compact .session-name-input { width: 16rem; max-width: 100%; }
-    .course-detail-header .end-course-btn { margin-left: auto; }
-
-    .session-layout-split {
-      display: grid;
-      grid-template-columns: minmax(200px, 34%) minmax(0, 1fr);
-      gap: 12px;
-      align-items: start;
-    }
-
-    .session-layout-list { display: flex; flex-direction: column; gap: 4px; }
-
-    button.session-layout-row,
-    button.session-band-summary {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 8px;
-      width: 100%;
-      margin: 0;
-      padding: 8px 12px;
-      box-shadow: none;
-      font-weight: 500;
-      text-align: left;
-      background: var(--surface-1);
-      color: var(--text-primary);
-      border: 1px solid var(--border-strong);
-      border-radius: var(--radius);
-    }
-
-    button.session-layout-row:hover,
-    button.session-band-summary:hover { background: var(--surface-2); }
-
-    button.session-layout-row.is-current,
-    button.session-layout-row.is-current:hover {
-      border-color: var(--accent-border);
-      background: var(--accent-soft);
-    }
-
-    button.session-layout-row .sl-name,
-    button.session-band-summary .sl-name { flex: 1 1 140px; font-weight: 700; }
-
-    button.session-layout-row .session-name-sub,
-    button.session-band-summary .session-name-sub { display: inline; margin: 0; }
+    .course-detail-header .end-course-btn,
+    .course-detail-header .reopen-course-btn { margin-left: auto; }
 
     .sl-seats { color: var(--text-muted); font-size: 14px; }
 
-    .session-layout-inspector,
-    .session-band {
-      border: 1px solid var(--border-strong);
-      border-radius: var(--radius);
-      background: var(--surface-1);
-    }
-
-    .session-layout-inspector,
-    .session-band-body { padding: 12px 12px; }
-
-    .session-band + .session-band { margin-top: 8px; }
-
-    .session-band.is-open button.session-band-summary { border: 0; border-radius: var(--radius) var(--radius) 0 0; background: transparent; }
-
-    .session-layout-head,
     .session-models-head,
     .session-kicker {
       display: flex;

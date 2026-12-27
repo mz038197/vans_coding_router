@@ -457,7 +457,7 @@ def _teacher_of(repo) -> dict:
 
 def _usage_row(repo, klass, user_email: str) -> dict:
     user = repo.upsert_google_user(user_email, user_email.split("@")[0])
-    return next(r for r in repo.class_usage(_teacher_of(repo)["id"], klass["id"]) if r["user_id"] == user["id"])
+    return next(r for r in repo.class_usage(klass["id"]) if r["user_id"] == user["id"])
 
 
 def test_successful_decision_stores_a_summary_prompt_log_and_token_usage(tmp_path):
@@ -478,7 +478,7 @@ def test_successful_decision_stores_a_summary_prompt_log_and_token_usage(tmp_pat
     )
 
     assert response.status_code == 200
-    logs = repo.list_prompt_logs(_teacher_of(repo)["id"], klass["id"])
+    logs = repo.list_prompt_logs(klass["id"])
     assert len(logs) == 1
     assert logs[0]["model"] == "openrouter@typesafe/jev-1.13"
     assert "付款失敗三天了" in logs[0]["raw_prompt"]
@@ -507,7 +507,7 @@ def test_decision_with_prompt_logging_off_records_usage_and_no_prompt_log(tmp_pa
     )
 
     assert response.status_code == 200
-    assert repo.list_prompt_logs(_teacher_of(repo)["id"], klass["id"]) == []
+    assert repo.list_prompt_logs(klass["id"]) == []
     row = _usage_row(repo, klass, "student@school.edu")
     assert (row["total_tokens"], row["request_count"]) == (2, 1)
 
@@ -537,10 +537,10 @@ def test_decision_state_images_become_a_stand_in_and_objects_compact_json(tmp_pa
     )
     assert with_object.status_code == 200
 
-    logs = repo.list_prompt_logs(_teacher_of(repo)["id"], klass["id"])
+    logs = repo.list_prompt_logs(klass["id"])
     assert len(logs) == 2
     raw_prompts = "\n".join(log["raw_prompt"] for log in logs)
-    details = [repo.get_prompt_log(_teacher_of(repo)["id"], klass["id"], log["id"]) for log in logs]
+    details = [repo.get_prompt_log(klass["id"], log["id"]) for log in logs]
     stored = json.dumps([logs, details], ensure_ascii=False, default=str)
     assert "學生上傳的商品照片\n（圖片，未儲存）" in raw_prompts
     assert '{"訂單":42,"狀態":"失敗","照片":{"type":"text","text":"（圖片，未儲存）"}}' in raw_prompts
@@ -560,7 +560,7 @@ def test_vcr_auto_decision_records_the_model_id_that_produced_output(tmp_path):
     )
 
     assert response.status_code == 200
-    logs = repo.list_prompt_logs(_teacher_of(repo)["id"], klass["id"])
+    logs = repo.list_prompt_logs(klass["id"])
     assert [log["model"] for log in logs] == ["openrouter@typesafe/jev-1.13"]
 
 
@@ -586,7 +586,7 @@ def test_refused_decisions_record_nothing(tmp_path):
     provider_refusal = client.post("/v1/decisions", headers=headers, json=_DECISION_BODY)
     assert provider_refusal.status_code == 400
 
-    assert repo.list_prompt_logs(_teacher_of(repo)["id"], klass["id"]) == []
+    assert repo.list_prompt_logs(klass["id"]) == []
     row = _usage_row(repo, klass, "student@school.edu")
     assert (row["total_tokens"], row["request_count"]) == (0, 0)
 
@@ -631,9 +631,8 @@ def test_a_long_decision_summary_is_cut_short_on_both_sides(tmp_path):
     )
 
     assert response.status_code == 200
-    teacher_id = _teacher_of(repo)["id"]
-    [log] = repo.list_prompt_logs(teacher_id, klass["id"])
-    messages = repo.get_prompt_log(teacher_id, klass["id"], log["id"])["messages"]
+    [log] = repo.list_prompt_logs(klass["id"])
+    messages = repo.get_prompt_log(klass["id"], log["id"])["messages"]
     by_role = {message["role"]: message["content"] for message in messages}
     for side in ("user", "assistant"):
         assert len(by_role[side]) == RESPONSE_LOG_MAX_CHARS

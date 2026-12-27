@@ -698,7 +698,7 @@ def _usage_records(harness: _Harness) -> list[tuple]:
 
 def _student_usage(harness: _Harness) -> dict:
     student_id = harness.auth().user_id
-    return next(r for r in harness.repo.class_usage(harness.teacher["id"], harness.klass["id"]) if r["user_id"] == student_id)
+    return next(r for r in harness.repo.class_usage(harness.klass["id"]) if r["user_id"] == student_id)
 
 
 def _selector_records(harness: _Harness) -> list[tuple]:

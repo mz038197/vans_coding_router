@@ -153,7 +153,6 @@ class _Harness:
 
     def logs(self) -> list[dict]:
         return self.repo.list_prompt_logs(
-            self.teacher["id"],
             self.klass["id"],
             session_id=self.session["id"],
             limit=20,

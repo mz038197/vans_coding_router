@@ -176,7 +176,7 @@ def test_postgres_session_key_redeem_verify_and_prompt_log(postgres_repo):
     assert context.class_id == klass["id"]
 
     repo.log_prompt(context, "user: hello", "user: hello", "fake-model", "ok", "127.0.0.1")
-    logs = repo.list_prompt_logs(teacher["id"], klass["id"])
+    logs = repo.list_prompt_logs(klass["id"])
     assert logs[0]["raw_prompt"] == "user: hello"
 
 
@@ -217,7 +217,7 @@ def test_postgres_archive_moves_logs_to_archive_table(postgres_repo):
 
     result = repo.archive_prompt_logs(now=datetime(2026, 6, 18, tzinfo=UTC), archive_after_days=15)
     assert result["archived"] == 1
-    assert repo.list_prompt_logs(teacher["id"], ended["id"]) == []
+    assert repo.list_prompt_logs(ended["id"]) == []
 
     with repo._connect() as conn:
         archived = conn.execute(
@@ -249,7 +249,7 @@ def test_postgres_prompt_log_keeps_tier_name_and_confidence(postgres_repo):
     repo.log_prompt(context, "tiered", "tiered", "openrouter@vendor/strong", "ok", None, tier=TierSelection("t-strong", "進階", 0.92))
     repo.log_prompt(context, "untiered", "untiered", "openrouter@vendor/light", "ok", None)
 
-    logs = repo.list_prompt_logs(teacher["id"], klass["id"])
+    logs = repo.list_prompt_logs(klass["id"])
 
     assert sorted((log["raw_prompt"], log["tier_name"], log["tier_confidence"]) for log in logs) == [
         ("tiered", "進階", 0.92),
@@ -273,7 +273,7 @@ def test_postgres_prompt_log_stores_text_that_holds_nul_bytes(postgres_repo):
         response_preview="reply\x00tail",
     )
 
-    [log] = repo.list_prompt_logs(teacher["id"], klass["id"])
+    [log] = repo.list_prompt_logs(klass["id"])
     assert (log["raw_prompt"], log["message_preview"], log["response_preview"]) == (
         "user: before�after",
         "before�after",
@@ -387,11 +387,11 @@ def test_postgres_token_usage_is_recorded_queried_and_deleted_per_user(postgres_
     personal = context.__class__(user_id=student_id, email=None, name=None)
     repo.record_token_usage(personal, "m", "/v1/chat/completions", 100, 100, 200)
 
-    row = next(r for r in repo.class_usage(teacher["id"], klass["id"]) if r["user_id"] == student_id)
+    row = next(r for r in repo.class_usage(klass["id"]) if r["user_id"] == student_id)
     assert (row["prompt_tokens"], row["completion_tokens"], row["total_tokens"], row["request_count"]) == (11, 22, 33, 2)
 
     assert repo.delete_prompt_logs_for_users([student_id])["deleted_token_usage"] == 3
-    row = next(r for r in repo.class_usage(teacher["id"], klass["id"]) if r["user_id"] == student_id)
+    row = next(r for r in repo.class_usage(klass["id"]) if r["user_id"] == student_id)
     assert (row["total_tokens"], row["request_count"]) == (0, 0)
 
 
@@ -401,7 +401,7 @@ def test_postgres_selector_usage_adds_tokens_but_not_requests_per_student_and_pe
     repo.record_token_usage(context, "selector", SELECTOR_USAGE_ENDPOINT, 5, 1, 6)
     repo.record_token_usage(context, "m", "/v1/chat/completions", 1, 2, 3)
 
-    row = next(r for r in repo.class_usage(teacher["id"], klass["id"]) if r["user_id"] == student_id)
+    row = next(r for r in repo.class_usage(klass["id"]) if r["user_id"] == student_id)
     assert (row["prompt_tokens"], row["completion_tokens"], row["total_tokens"], row["request_count"]) == (6, 3, 9, 1)
     sitting = next(s for s in row["sessions"] if s["session_id"] == context.session_id)
     assert (sitting["total_tokens"], sitting["request_count"]) == (9, 1)
@@ -636,12 +636,12 @@ def test_postgres_prompt_logs_filter_by_api_endpoints(postgres_repo):
         repo.log_prompt(personal, endpoint, endpoint, "m", "ok", None, api_endpoint=endpoint)
     text = ["/v1/chat/completions", "/v1/responses"]
 
-    class_text = repo.list_prompt_logs(teacher["id"], klass["id"], api_endpoints=text)
+    class_text = repo.list_prompt_logs(klass["id"], api_endpoints=text)
     personal_text = repo.list_personal_prompt_logs(teacher["id"], api_endpoints=text)
 
     assert sorted(row["api_endpoint"] for row in class_text) == text
     assert sorted(row["api_endpoint"] for row in personal_text) == text
-    assert len(repo.list_prompt_logs(teacher["id"], klass["id"])) == 3
+    assert len(repo.list_prompt_logs(klass["id"])) == 3
     assert repo.list_personal_prompt_logs(teacher["id"], api_endpoints=[]) == []
 
 
@@ -772,7 +772,7 @@ def test_postgres_class_usage_has_the_cost_of_voice_conversations(postgres_repo)
     second = repo.create_class_session(klass["id"], teacher["id"], "第二堂")["id"]
 
     def usage() -> tuple[dict | None, dict[int, dict | None]]:
-        row = next(r for r in repo.class_usage(teacher["id"], klass["id"]) if r["user_id"] == student_id)
+        row = next(r for r in repo.class_usage(klass["id"]) if r["user_id"] == student_id)
         return row["voice_conversations"], {s["session_id"]: s["voice_conversations"] for s in row["sessions"]}
 
     assert usage() == (None, {context.session_id: None, second: None})
@@ -996,3 +996,23 @@ def test_postgres_a_document_with_shelves_is_read_and_a_start_does_not_change_it
 def test_postgres_an_allowlist_change_takes_a_model_off_the_text_shelf_only(postgres_repo):
     [session_id], _ = _store_document_texts(postgres_repo, [json.dumps(SHELVES_DOCUMENT)])
     check_allowlist_change_keeps_the_other_shelves(postgres_repo, session_id)
+
+
+def test_postgres_lists_users_with_a_teacher_role_or_a_class(postgres_repo):
+    repo = postgres_repo
+    users = {
+        name: repo.upsert_google_user(f"{name}@gmail.com", name)["id"]
+        for name in ("admin", "former", "student", "teacher")
+    }
+    repo.update_user(users["admin"], roles=["admin", "teacher"])
+    repo.update_user(users["teacher"], roles=["teacher"])
+    for name in ("第一門", "第二門"):
+        repo.create_class(users["former"], name, None)
+
+    listed = repo.list_teachers_and_class_owners()
+
+    assert listed == [
+        {"id": users["admin"], "name": "admin", "email": "admin@gmail.com", "owns_class": False},
+        {"id": users["former"], "name": "former", "email": "former@gmail.com", "owns_class": True},
+        {"id": users["teacher"], "name": "teacher", "email": "teacher@gmail.com", "owns_class": False},
+    ]

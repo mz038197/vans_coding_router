@@ -97,7 +97,7 @@ def check_class_usage_has_the_translations(repo: RouterRepositoryBase) -> None:
     repo.redeem_invite(sitting["invite_code"], student)
 
     def usage() -> tuple[dict | None, dict[int, dict | None]]:
-        [row] = repo.class_usage(teacher, klass)
+        [row] = repo.class_usage(klass)
         return row["realtime_translations"], {s["session_id"]: s["realtime_translations"] for s in row["sessions"]}
 
     assert usage() == (None, {first: None, second: None})

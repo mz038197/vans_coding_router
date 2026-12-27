@@ -613,7 +613,6 @@ def test_catalog_fetch_failure_does_not_clear_stored_rows(tmp_path):
 def test_portal_session_row_opens_the_model_settings_page(tmp_path):
     client, _, _ = _client(tmp_path)
     html = client.get("/portal").text
-    assert "session-layout" in html
     assert 'id="modelSettingsPage"' in html
     assert "openModelSettings('${classId}/${session.id}')" in html
     assert "session_chat_language_models" in html

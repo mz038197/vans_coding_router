@@ -45,10 +45,9 @@ def _sqlite_api_client(tmp_path) -> tuple[TestClient, SqliteRouterRepository, Fa
     return TestClient(app), repo, gateway
 
 
-def _prompt_log_count(repo: SqliteRouterRepository, teacher_id: int, class_id: int, session_id: int) -> int:
+def _prompt_log_count(repo: SqliteRouterRepository, class_id: int, session_id: int) -> int:
     return len(
         repo.list_prompt_logs(
-            teacher_id,
             class_id,
             session_id=session_id,
             limit=100,
@@ -80,8 +79,8 @@ def test_session_prompt_logging_skips_db_when_disabled(tmp_path):
 
     enabled = client.post("/v1/chat/completions", headers=headers, json=CHAT_BODY)
     assert enabled.status_code == 200
-    assert _prompt_log_count(repo, teacher["id"], klass["id"], session["id"]) == 1
-    logs = repo.list_prompt_logs(teacher["id"], klass["id"], session_id=session["id"], limit=1)
+    assert _prompt_log_count(repo, klass["id"], session["id"]) == 1
+    logs = repo.list_prompt_logs(klass["id"], session_id=session["id"], limit=1)
     assert logs[0]["total_tokens"] == 33
     assert "hello" in logs[0]["message_preview"]
 
@@ -90,9 +89,9 @@ def test_session_prompt_logging_skips_db_when_disabled(tmp_path):
 
     disabled = client.post("/v1/chat/completions", headers=headers, json=CHAT_BODY)
     assert disabled.status_code == 200
-    assert _prompt_log_count(repo, teacher["id"], klass["id"], session["id"]) == 1
+    assert _prompt_log_count(repo, klass["id"], session["id"]) == 1
 
-    usage = repo.class_usage(teacher["id"], klass["id"])
+    usage = repo.class_usage(klass["id"])
     student_usage = next(row for row in usage if row["user_id"] == student["id"])
     # Token Usage is recorded whether or not prompt logging is on.
     assert student_usage["total_tokens"] == 66
@@ -101,7 +100,7 @@ def test_session_prompt_logging_skips_db_when_disabled(tmp_path):
 
     reenabled = client.post("/v1/chat/completions", headers=headers, json=CHAT_BODY)
     assert reenabled.status_code == 200
-    assert _prompt_log_count(repo, teacher["id"], klass["id"], session["id"]) == 2
+    assert _prompt_log_count(repo, klass["id"], session["id"]) == 2
 
 
 def test_prompt_log_records_the_caller_ip_fly_reports(tmp_path):
@@ -117,7 +116,7 @@ def test_prompt_log_records_the_caller_ip_fly_reports(tmp_path):
 
     assert behind_fly.status_code == 200
     assert direct.status_code == 200
-    logs = repo.list_prompt_logs(teacher["id"], klass["id"], session_id=session["id"], limit=10)
+    logs = repo.list_prompt_logs(klass["id"], session_id=session["id"], limit=10)
     assert sorted(log["client_ip"] for log in logs) == ["203.0.113.7", "testclient"]
 
 
@@ -138,7 +137,7 @@ def test_stream_still_completes_when_the_prompt_log_cannot_be_written(tmp_path, 
         record.levelname == "ERROR" and "prompt log" in record.getMessage().lower() for record in caplog.records
     )
     # Token Usage is written before the Prompt Log, so the failure loses only the log.
-    student_usage = next(row for row in repo.class_usage(teacher["id"], klass["id"]) if row["user_id"] == student["id"])
+    student_usage = next(row for row in repo.class_usage(klass["id"]) if row["user_id"] == student["id"])
     assert student_usage["request_count"] == 1
 
 
