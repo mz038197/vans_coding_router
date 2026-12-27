@@ -141,7 +141,7 @@ def test_stream_still_completes_when_the_prompt_log_cannot_be_written(tmp_path, 
     assert student_usage["request_count"] == 1
 
 
-IMAGE_BYTES = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB"
+IMAGE_BYTES = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"
 IMAGE_URL = f"data:image/png;base64,{IMAGE_BYTES}"
 CHAT_IMAGE = {"type": "image_url", "image_url": {"url": IMAGE_URL}}
 RESPONSES_IMAGE = {"type": "input_image", "image_url": IMAGE_URL}
@@ -261,20 +261,46 @@ def test_prompt_log_replaces_an_image_written_inside_text(tmp_path):
     assert logged[3]["content"] == "![貓](（圖片，未儲存）) 畫好了"
 
 
-LONG_IMAGE_BYTES = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB" * 6
+LABEL = "（圖片，未儲存）"
+FULL_LINE = "QUJD" * 19
+WRAPPED = [IMAGE_BYTES + FULL_LINE[len(IMAGE_BYTES):], FULL_LINE, FULL_LINE]
+JPEG_BYTES = "/9j/4AAQSkZJRgABAQAAAQABAAD" + FULL_LINE
+GIF_BYTES = "R0lGODlhAQABAIAAAAAAAP" + FULL_LINE
+WEBP_BYTES = "UklGRiIAAABXRUJQVlA4" + FULL_LINE
 
 
 @pytest.mark.parametrize(
     ("tool_result", "expected"),
     [
-        (f'{{"url":"data:image\\/png;base64,{IMAGE_BYTES}"}}', '{"url":"（圖片，未儲存）"}'),
-        (f'[{{"type":"image","data":"{LONG_IMAGE_BYTES}"}}]', '[{"type":"image","data":"（圖片，未儲存）"}]'),
-        (f"/9j/{LONG_IMAGE_BYTES} 完成", "（圖片，未儲存） 完成"),
-        (f"data:image/png;base64,{LONG_IMAGE_BYTES}\n{LONG_IMAGE_BYTES}\n完成", "（圖片，未儲存）\n完成"),
-        ("寫法是 data:image/png;base64, 開頭", "寫法是 data:image/png;base64, 開頭"),
-        ("iVBORw0KGgo 是 PNG 的開頭", "iVBORw0KGgo 是 PNG 的開頭"),
+        pytest.param(f"看 {IMAGE_URL} 這張", f"看 {LABEL} 這張", id="data-url"),
+        pytest.param(f'{{"url":"data:image\\/png;base64,{JPEG_BYTES}"}}', f'{{"url":"{LABEL}"}}', id="escaped-slash"),
+        *(
+            pytest.param(
+                f"{start}{line_break.join([*WRAPPED, last_line])}{line_break}done",
+                f"{LABEL}{line_break}done",
+                id=f"wrapped-{start_id}-{break_id}-{last_id}",
+            )
+            for start_id, start in (("data-url", "data:image/png;base64,"), ("bare", ""))
+            for break_id, line_break in (("lf", "\n"), ("crlf", "\r\n"), ("json-lf", "\\n"), ("json-crlf", "\\r\\n"))
+            for last_id, last_line in (("full", FULL_LINE), ("short", "UvYprpvm7Q0aBcDeFgHiJk12Q=="), ("tiny", "Qg=="))
+        ),
+        pytest.param(f'[{{"type":"image","data":"{IMAGE_BYTES}"}}]', f'[{{"type":"image","data":"{LABEL}"}}]', id="bare-png"),
+        pytest.param(f"{JPEG_BYTES} 完成", f"{LABEL} 完成", id="bare-jpeg"),
+        pytest.param(f"{GIF_BYTES} 完成", f"{LABEL} 完成", id="bare-gif"),
+        pytest.param(f"{WEBP_BYTES} 完成", f"{LABEL} 完成", id="bare-webp"),
+        pytest.param(f'{{"d":"Result:\\n{IMAGE_BYTES}"}}', f'{{"d":"Result:\\n{LABEL}"}}', id="png-after-json-line-break"),
+        pytest.param(f'{{"d":"Result:\\n{JPEG_BYTES}"}}', f'{{"d":"Result:\\n{LABEL}"}}', id="jpeg-after-json-line-break"),
+        pytest.param(f"{IMAGE_URL}\ncalculateAverageScoreValue\nprint(1)", f"{LABEL}\ncalculateAverageScoreValue\nprint(1)", id="code-after"),
+        *(
+            pytest.param(text, text, id=text_id)
+            for text_id, text in (
+                ("only-the-url-start", "寫法是 data:image/png;base64, 開頭"),
+                ("placeholder", "src=data:image/png;base64,YOUR_BASE64_HERE"),
+                ("format-string", '"data:image/png;base64,%s" % b64'),
+                ("only-the-png-start", "iVBORw0KGgo 是 PNG 的開頭"),
+            )
+        ),
     ],
-    ids=["escaped-slash", "part-as-json-text", "bare-jpeg", "wrapped-lines", "only-the-url-start", "only-the-png-start"],
 )
 def test_prompt_log_of_a_tool_result_replaces_only_image_content(tmp_path, tool_result, expected):
     client, repo, _gateway = _sqlite_api_client(tmp_path)
@@ -318,7 +344,7 @@ def test_preview_of_a_long_question_still_shows_the_stand_in(tmp_path, call):
     assert len(preview) <= 500
 
 
-def test_a_long_run_of_backslashes_does_not_slow_the_log_down():
+def test_long_text_without_an_image_stays_the_same_and_is_quick():
     text = "\\" * 200_000
 
     started = time.perf_counter()

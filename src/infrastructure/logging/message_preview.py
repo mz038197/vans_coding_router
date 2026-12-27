@@ -17,14 +17,23 @@ _NOISE_TAG_PATTERNS = (
 )
 _ATTACHMENT_ID_PATTERN = re.compile(r"""id=["'](?:prompt:)?([^"']+)["']""", re.IGNORECASE)
 _ATTACHMENT_PATH_PATTERN = re.compile(r"""filePath=["']([^"']+)["']""", re.IGNORECASE)
-# Base64 inside text. JSON can escape a slash as "\/", and some encoders start a new line inside the data.
-_BASE64_DATA = r"(?:[A-Za-z0-9+/=_%-]+|\\{1,3}/|(?:\r?\n|\\{1,3}n)(?=[A-Za-z0-9+/]{60}))+"
-# An image inside text: a data URL, or long bare base64 that starts as a PNG, JPEG, GIF or WebP file does.
-_IMAGE_IN_TEXT_PATTERN = re.compile(
-    r"(?i:data:image\\{0,3}/[\w.+-]{1,50}(?:;[\w=.+-]{1,50}){0,5};base64,)" + _BASE64_DATA
-    + r"|(?<![A-Za-z0-9+/])(?:iVBORw0KGgo|\\{0,3}/9j\\{0,3}/|R0lGOD|UklGR[A-Za-z0-9+/]{7}RUJQ)"
-    + r"(?=[A-Za-z0-9+/\\]{100})" + _BASE64_DATA
+# Base64 inside text. JSON can escape a slash as "\/" and a new line as "\n".
+_BASE64_CHAR = r"(?:[A-Za-z0-9+/=_%-]|\\{1,3}/)"
+_LINE_BREAK = r"(?:\r?\n|(?:\\{1,3}r)?\\{1,3}n)"
+# Some encoders wrap the data: full lines, then a shorter last line. That line needs a digit, "+", "/" or "=",
+# so that a word on the line after the image stays.
+_BASE64_DATA = (
+    rf"{_BASE64_CHAR}{{40,}}+(?:{_LINE_BREAK}{_BASE64_CHAR}{{60,}}+)*+"
+    rf"(?:{_LINE_BREAK}(?=[A-Za-z+/\\]*[0-9=+/])(?:{_BASE64_CHAR}{{20,}}+|[A-Za-z0-9+/]{{1,19}}={{1,2}})(?=[\s\"'\\)]|$))?"
 )
+_IMAGE_DATA_URL = rf"(?i:data:image\\{{0,3}}/[\w.+-]{{1,50}}(?:;[\w=.+-]{{1,50}}){{0,5}};base64,){_LINE_BREAK}?{_BASE64_DATA}"
+# Without a data URL, the data must start as a PNG, JPEG, GIF or WebP file does.
+_BARE_IMAGE = (
+    r"(?:(?<![A-Za-z0-9+/])|(?<=\\[nrt]))"
+    rf"(?:iVBORw0KGgo|\\{{0,3}}/9j\\{{0,3}}/|R0lGOD|UklGR[A-Za-z0-9+/]{{7}}RUJQ){_BASE64_DATA}"
+)
+_IMAGE_IN_TEXT_PATTERN = re.compile(f"{_IMAGE_DATA_URL}|{_BARE_IMAGE}")
+_IMAGE_PART_TYPES = frozenset({"image", "image_url", "input_image"})
 IMAGE_LABEL = "（圖片，未儲存）"
 
 
@@ -36,7 +45,7 @@ def without_images(value: Any) -> Any:
         return [without_images(item) for item in value]
     if isinstance(value, dict):
         part_type = value.get("type")
-        if isinstance(part_type, str) and "image" in part_type:
+        if isinstance(part_type, str) and part_type in _IMAGE_PART_TYPES:
             return {"type": "text", "text": IMAGE_LABEL}
         return {key: without_images(item) for key, item in value.items()}
     return value

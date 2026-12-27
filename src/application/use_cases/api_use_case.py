@@ -1835,8 +1835,7 @@ def _decision_state_part_text(part: Any) -> str:
 
 
 def _decision_state_text(state: Any) -> str:
-    """Text is kept, each image part becomes a stand-in, any other shape is compact JSON."""
-    state = without_images(state)
+    """Text is kept, any other shape is compact JSON."""
     if isinstance(state, str):
         return state
     if isinstance(state, list):
@@ -1847,6 +1846,7 @@ def _decision_state_text(state: Any) -> str:
 
 
 def _decision_request_summary(body: dict[str, Any]) -> str:
+    body = without_images(body)
     lines = [_decision_state_text(body.get("state"))]
     questions = body.get("questions")
     if isinstance(questions, dict):

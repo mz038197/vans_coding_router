@@ -638,3 +638,38 @@ def test_a_long_decision_summary_is_cut_short_on_both_sides(tmp_path):
     for side in ("user", "assistant"):
         assert len(by_role[side]) == RESPONSE_LOG_MAX_CHARS
         assert by_role[side].endswith(LOG_TRUNCATED_SUFFIX)
+
+
+def test_decision_state_object_whose_type_only_mentions_an_image_is_kept(tmp_path):
+    client, repo, _openrouter, _ollama = _sqlite_routing_client(tmp_path)
+    klass, session, student_key = _student_key(repo)
+    _set_decision_model(repo, klass, session, "openrouter@typesafe/jev-1.13")
+
+    response = client.post(
+        "/v1/decisions",
+        headers={"Authorization": f"Bearer {student_key}"},
+        json={**_DECISION_BODY, "state": {"type": "image_review", "comment": "很模糊"}},
+    )
+
+    assert response.status_code == 200
+    logs = repo.list_prompt_logs(_teacher_of(repo)["id"], klass["id"])
+    assert '{"type":"image_review","comment":"很模糊"}' in logs[0]["raw_prompt"]
+
+
+def test_decision_question_image_becomes_a_stand_in(tmp_path):
+    client, repo, _openrouter, _ollama = _sqlite_routing_client(tmp_path)
+    klass, session, student_key = _student_key(repo)
+    _set_decision_model(repo, klass, session, "openrouter@typesafe/jev-1.13")
+    image = {"type": "image_url", "image_url": {"url": "https://example.com/cat.png"}}
+
+    response = client.post(
+        "/v1/decisions",
+        headers={"Authorization": f"Bearer {student_key}"},
+        json={**_DECISION_BODY, "questions": {"same": {"type": "noul", "instructions": ["一樣嗎？", image]}}},
+    )
+
+    assert response.status_code == 200
+    logs = repo.list_prompt_logs(_teacher_of(repo)["id"], klass["id"])
+    assert "一樣嗎？" in logs[0]["raw_prompt"]
+    assert "（圖片，未儲存）" in logs[0]["raw_prompt"]
+    assert "example.com" not in logs[0]["raw_prompt"]
