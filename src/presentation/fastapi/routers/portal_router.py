@@ -96,6 +96,7 @@ class ModelDocumentUploadRequest(BaseModel):
 class ClassRequest(BaseModel):
     name: str
     ends_at: str | None = None
+    teacher_id: int | None = None
 
 
 class RedeemRequest(BaseModel):
@@ -431,6 +432,7 @@ def create_portal_router(portal_use_case: PortalUseCase, settings: RouterSetting
                 current_user_id(session_user_id),
                 data.name.strip(),
                 data.ends_at,
+                data.teacher_id,
             )
         )
 

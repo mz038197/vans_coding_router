@@ -384,9 +384,13 @@ class PortalUseCase:
         except (TypeError, ValueError):
             return None
 
-    def create_class(self, teacher_id: int, name: str, ends_at: str | None) -> dict[str, Any]:
-        self._assert_teacher(teacher_id)
-        return self.repo.create_class(teacher_id, name, ends_at)
+    def create_class(
+        self, user_id: int, name: str, ends_at: str | None, teacher_id: int | None = None
+    ) -> dict[str, Any]:
+        owner_id = self._class_teacher(user_id, teacher_id)
+        if not self.standings.is_teacher_or_admin(owner_id):
+            raise ValueError("這個人現在不是老師，不能替他開課程")
+        return self.repo.create_class(owner_id, name, ends_at)
 
     def list_classes(self, user_id: int, teacher_id: int | None = None) -> list[dict[str, Any]]:
         return self.repo.list_classes(teacher_id=self._class_teacher(user_id, teacher_id))

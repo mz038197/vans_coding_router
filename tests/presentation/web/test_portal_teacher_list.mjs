@@ -141,7 +141,7 @@ test("a chosen teacher: only their Classes, with the settings, usage and newest 
   assert.equal(page.text("teacherPickerViewing"), "正在看：王小明（wang@example.com） 的課程");
   assert.match(page.text("courseDetail"), /王的 AI 課.*結束課程.*整門課用量 4\.3k.*課堂20.*學生甲.*問題20/);
   assert.equal(page.hasButton("新增課堂"), true);
-  assert.equal(page.hasButton("＋ 課程"), false);
+  assert.equal(page.hasButton("＋ 課程"), true);
   assert.equal(page.hasButton("預設模型設定"), false);
 
   await page.choose("teacherSelect", ADMIN);
