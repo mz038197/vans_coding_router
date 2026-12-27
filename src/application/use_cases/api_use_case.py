@@ -4,6 +4,7 @@ from contextlib import aclosing
 from dataclasses import asdict, dataclass, replace
 from typing import Any, AsyncGenerator, Awaitable, Callable
 
+from src.infrastructure.logging.log_images import without_images
 from src.infrastructure.logging.message_preview import (
     AUDIO_SPEECH_PATH,
     AUDIO_TRANSCRIPTIONS_PATH,
@@ -21,7 +22,6 @@ from src.infrastructure.logging.message_preview import (
     messages_for_log,
     truncate_assistant_messages,
     truncate_log_text,
-    without_images,
 )
 
 from src.application.audio_capability_list import AudioCapabilityList

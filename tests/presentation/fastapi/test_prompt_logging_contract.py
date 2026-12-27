@@ -1,3 +1,4 @@
+import base64
 import json
 import time
 
@@ -8,7 +9,7 @@ from fastapi.testclient import TestClient
 from src.application.use_cases.api_use_case import ApiUseCase
 from src.application.use_cases.auth_use_case import AuthUseCase
 from src.infrastructure.config import AuthSettings, DatabaseSettings, RouterSettings
-from src.infrastructure.logging.message_preview import without_images
+from src.infrastructure.logging.log_images import without_images
 from src.infrastructure.repositories.sqlite_router_repository import SqliteRouterRepository
 from src.presentation.fastapi.error_handlers import register_error_handlers
 from src.presentation.fastapi.middleware.api_key_middleware import ApiKeyMiddleware
@@ -282,7 +283,7 @@ WEBP_BYTES = "UklGRiIAAABXRUJQVlA4" + FULL_LINE
             )
             for start_id, start in (("data-url", "data:image/png;base64,"), ("bare", ""))
             for break_id, line_break in (("lf", "\n"), ("crlf", "\r\n"), ("json-lf", "\\n"), ("json-crlf", "\\r\\n"))
-            for last_id, last_line in (("full", FULL_LINE), ("short", "UvYprpvm7Q0aBcDeFgHiJk12Q=="), ("tiny", "Qg=="))
+            for last_id, last_line in (("full", FULL_LINE), ("short", "UvYprpvm7Q0aBcDeFgHiJk123Q=="), ("tiny", "Qg=="))
         ),
         pytest.param(f'[{{"type":"image","data":"{IMAGE_BYTES}"}}]', f'[{{"type":"image","data":"{LABEL}"}}]', id="bare-png"),
         pytest.param(f"{JPEG_BYTES} 完成", f"{LABEL} 完成", id="bare-jpeg"),
@@ -290,7 +291,6 @@ WEBP_BYTES = "UklGRiIAAABXRUJQVlA4" + FULL_LINE
         pytest.param(f"{WEBP_BYTES} 完成", f"{LABEL} 完成", id="bare-webp"),
         pytest.param(f'{{"d":"Result:\\n{IMAGE_BYTES}"}}', f'{{"d":"Result:\\n{LABEL}"}}', id="png-after-json-line-break"),
         pytest.param(f'{{"d":"Result:\\n{JPEG_BYTES}"}}', f'{{"d":"Result:\\n{LABEL}"}}', id="jpeg-after-json-line-break"),
-        pytest.param(f"{IMAGE_URL}\ncalculateAverageScoreValue\nprint(1)", f"{LABEL}\ncalculateAverageScoreValue\nprint(1)", id="code-after"),
         *(
             pytest.param(text, text, id=text_id)
             for text_id, text in (
@@ -351,3 +351,29 @@ def test_long_text_without_an_image_stays_the_same_and_is_quick():
 
     assert without_images(text) == text
     assert time.perf_counter() - started < 5
+
+
+def _image_files(size: int) -> list[bytes]:
+    """A PNG, a JPEG, a GIF and a WebP file: a real start and end around `size` bytes."""
+    body = bytes((index * 37 + size) % 251 for index in range(size))
+    return [
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + body + b"\x00\x00\x00\x00IEND\xaeB`\x82",
+        b"\xff\xd8\xff\xe0" + body + b"\xff\xd9",
+        b"GIF89a" + body + b"\x00;",
+        b"RIFF" + (size + 4).to_bytes(4, "little") + b"WEBP" + body,
+    ]
+
+
+@pytest.mark.parametrize("start", ["", "data:image/png;base64,"])
+@pytest.mark.parametrize("line_break", ["\n", "\r\n", "\\n", "\\r\\n"])
+@pytest.mark.parametrize("width", [64, 76, 100_000])
+def test_an_image_ends_where_its_file_ends(start, line_break, width):
+    """The last line of a wrapped image can look like a word, and a line of text can look like base64."""
+    next_lines = ["done", "calculateAverageScore2", "/home/student/project/images/output", "=" * 30, "-" * 70, "abc="]
+    for size in range(100, 260):
+        for file in _image_files(size):
+            data = base64.b64encode(file).decode()
+            image = line_break.join(data[at:at + width] for at in range(0, len(data), width))
+            for next_line in next_lines:
+                text = f"{start}{image}{line_break}{next_line}"
+                assert without_images(text) == f"{LABEL}{line_break}{next_line}", text
