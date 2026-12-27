@@ -42,6 +42,7 @@ export async function pressUsage(items, sessionId = null) {
     },
     getSelectedMonitorSessionId: () => sessionId,
     monitorSessions: [],
+    monitorResultVersion: 0,
     monitorSessionOptionLabel: () => "第一堂",
     showLogsError: (message) => assert.fail(message),
   };
