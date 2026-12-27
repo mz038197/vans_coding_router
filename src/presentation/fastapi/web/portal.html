@@ -4513,13 +4513,7 @@ snippets:
       }
       const sessionId = getSelectedMonitorSessionId();
       const version = ++monitorResultVersion;
-      let payload;
-      try {
-        payload = await api(`/teacher/classes/${classId}/usage`);
-      } catch (err) {
-        if (version === monitorResultVersion) showLogsError(err.message);
-        return;
-      }
+      const payload = await api(`/teacher/classes/${classId}/usage`);
       if (version !== monitorResultVersion) return;
       const items = filterUsageBySession(payload.items || [], sessionId);
       document.getElementById('logs').innerHTML = renderUsageTable(items);

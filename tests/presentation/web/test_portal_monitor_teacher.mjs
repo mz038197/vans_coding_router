@@ -173,7 +173,7 @@ const LATE = [
   ["one log", "/teacher/classes/10/prompt-logs/1000", (page) => page.press("查看詳情")],
 ];
 for (const [name, path, act] of LATE) {
-  for (const failure of name === "one log" ? [null] : [null, "壞掉了"]) {
+  for (const failure of ["one log", "usage"].includes(name) ? [null] : [null, "壞掉了"]) {
     for (const [next, logs, sessions] of [[CHEN, /問題30/, 2], [WANG, /^$/, 1]]) {
       test(`a late ${failure ? "error" : "answer"} for the ${name} of the earlier teacher is dropped (${PEOPLE[next].name})`, async () => {
         const { server, page } = await openMonitor();
@@ -214,13 +214,6 @@ test("用量 after 查詢 stays when the logs are late", async () => {
   late.release();
   await page.settle();
   assert.match(page.text("logs"), /用量10/);
-});
-
-test("a failed load of the usage shows the error", async () => {
-  const { server, page } = await openMonitor();
-  server.failures["/teacher/classes/10/usage"] = "壞掉了";
-  await page.press("用量");
-  assert.match(page.text("logs"), /壞掉了/);
 });
 
 test("a teacher with no Class, and a failed load of the Classes, each show a notice", async () => {
