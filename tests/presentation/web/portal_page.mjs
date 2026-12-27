@@ -170,6 +170,8 @@ export async function openPortal({ respond, confirm = () => true, search = "" })
   const requests = [];
   const alerts = [];
   const tools = new Map();
+  const sizeObservers = [];
+  root.style.setProperty = (name, value) => { root.style[name] = value; };
   const document = {
     documentElement: root,
     body: root.querySelector("body"),
@@ -194,7 +196,11 @@ export async function openPortal({ respond, confirm = () => true, search = "" })
     localStorage: memoryStorage(),
     sessionStorage: memoryStorage(),
     matchMedia: () => ({ matches: false, addEventListener() {} }),
-    ResizeObserver: class { observe() {} disconnect() {} },
+    ResizeObserver: class {
+      constructor(callback) { this.callback = callback; }
+      observe(node) { sizeObservers.push({ node, callback: this.callback }); }
+      disconnect() {}
+    },
     VansAvatarMenu: { mount: () => ({ show() {}, clear() {} }) },
     confirm,
     alert: (message) => alerts.push(message),
@@ -261,6 +267,12 @@ export async function openPortal({ respond, confirm = () => true, search = "" })
     options: (id) => element(id).options.map((option) => option.textContent.trim()),
     selected: (id) => element(id).options.find((option) => option.value === element(id).value)?.textContent.trim() ?? "",
     type: (id, value) => { element(id).value = value; },
+    // This DOM has no layout: the test gives the height, and the page hears about it.
+    resize(id, height) {
+      element(id).offsetHeight = height;
+      for (const { node, callback } of sizeObservers) if (node === element(id)) callback();
+    },
+    cssVariable: (name) => root.style[name] ?? "",
     // The page hears that the person typed in this field.
     input: (id) => fire(element(id), element(id).attrs.oninput),
     async press(text) {

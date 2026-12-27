@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { httpError, openPortal } from "./portal_page.mjs";
@@ -333,4 +334,92 @@ test("WebMCP lists the admin's own Classes, and a tool with no Class uses the on
   const sessions = await page.tools.get("list_class_sessions").execute({});
   assert.equal(sessions.class_id, 30);
   assert.equal(page.tools.get("get_portal_working_context").execute().working_context.class_name, "陳的課");
+});
+
+// ---- 上游狀態 and the row of the teacher: one test for each row of the table on VC-702 ----
+
+const portalCss = readFileSync(new URL("../../../src/presentation/fastapi/web/portal.css", import.meta.url), "utf8").replace(/\/\*[^]*?\*\//g, "");
+const NAV_HEIGHT = 64;
+
+// Where 上游狀態 sticks and how tall it can be, from the rules of portal.css in a window of this size.
+function railLayout(page, { width, height = 900 }) {
+  const isOther = page.element("teacherPicker").classList.contains("is-other-teacher");
+  const rule = (pattern) => {
+    const found = portalCss.match(pattern);
+    assert.ok(found, `portal.css has no rule like ${pattern}`);
+    return Object.fromEntries(found.at(-1).split(";").filter((line) => line.includes(":")).map((line) => line.split(/:([^]*)/).slice(0, 2).map((part) => part.trim())));
+  };
+  const base = rule(/\n {4}\.upstream-kpi-board \{([^}]*)\}/);
+  const narrow = rule(/@media \(max-width: 1100px\) \{[^@]*?\n {6}\.upstream-kpi-board \{([^}]*)\}/);
+  const other = rule(/@media \(width > 1100px\) \{\s*\.teacher-picker\.is-other-teacher ~ #classTab \.upstream-kpi-board \{([^}]*)\}/);
+  // The rule for another teacher has the higher specificity, so it comes last.
+  const style = { ...base, ...(width <= 1100 ? narrow : {}), ...(isOther && width > 1100 ? other : {}) };
+  const pixels = (value) => (value.startsWith("calc(") ? Function(`return ${value.slice(4)
+    .replace(/var\(--nav-height\)/g, NAV_HEIGHT)
+    .replace(/var\(--teacher-picker-height, 56px\)/g, page.cssVariable("--teacher-picker-height") || "56px")
+    .replace(/100vh/g, height).replace(/px/g, "")}`)() : value);
+  return { position: style.position, top: pixels(style.top), maxHeight: pixels(style["max-height"]), overflow: style["overflow-y"] };
+}
+
+async function openRow(teacher, rowHeight) {
+  const { page } = await openCourses();
+  await page.choose("teacherSelect", teacher);
+  page.resize("teacherPicker", rowHeight);
+  return page;
+}
+
+test("上游狀態 1: it stays 24px below the header for the admin's own Classes", async () => {
+  const page = await openRow(ADMIN, 40);
+  assert.deepEqual(railLayout(page, { width: 1300 }), { position: "sticky", top: NAV_HEIGHT + 24, maxHeight: 900 - NAV_HEIGHT - 48, overflow: "auto" });
+});
+
+test("上游狀態 2: it starts 16px below a row of one line", async () => {
+  const page = await openRow(CHEN, 56);
+  assert.equal(railLayout(page, { width: 1300 }).top, NAV_HEIGHT + 56 + 16);
+});
+
+test("上游狀態 3: it starts 16px below a row with a long name on more lines", async () => {
+  const page = await openRow(CHEN, 129);
+  assert.equal(railLayout(page, { width: 1300 }).top, NAV_HEIGHT + 129 + 16);
+});
+
+test("上游狀態 4: it follows the row when the height of the row changes", async () => {
+  const page = await openRow(CHEN, 129);
+  page.resize("teacherPicker", 56);
+  assert.equal(railLayout(page, { width: 1300 }).top, NAV_HEIGHT + 56 + 16);
+  page.resize("teacherPicker", 86);
+  assert.equal(railLayout(page, { width: 1300 }).top, NAV_HEIGHT + 86 + 16);
+});
+
+test("上游狀態 5: in a low window its height stops 48px above the bottom, and it scrolls inside", async () => {
+  const page = await openRow(CHEN, 129);
+  const { top, maxHeight, overflow } = railLayout(page, { width: 1300, height: 500 });
+  assert.equal(top + maxHeight, 500 - 48);
+  assert.equal(overflow, "auto");
+});
+
+test("上游狀態 6: on a narrow page it does not stick and has no height limit", async () => {
+  const page = await openRow(CHEN, 151);
+  for (const width of [1100, 600]) {
+    const { position, maxHeight } = railLayout(page, { width });
+    assert.deepEqual({ position, maxHeight }, { position: "static", maxHeight: "none" });
+  }
+});
+
+test("上游狀態 7: a width between 1100px and 1101px has the wide layout", async () => {
+  const page = await openRow(CHEN, 129);
+  assert.deepEqual(railLayout(page, { width: 1100.5 }), railLayout(page, { width: 1300 }));
+  assert.equal(railLayout(page, { width: 1100.5 }).top, NAV_HEIGHT + 129 + 16);
+});
+
+test("上游狀態 8: at the end of the page the space below its column does not push it under the row", async () => {
+  const page = await openRow(CHEN, 129);
+  const bottomPadding = (selector) => {
+    const [, value] = portalCss.match(new RegExp(`\\n {4}${selector} \\{[^}]*?padding: ([^;]*);`));
+    return Number(value.match(/(\d+)px$/)[1]);
+  };
+  const teacherContent = portalCss.match(/\n {4}\.teacher-content \{[^}]*?padding: ([^;]*);/)[1];
+  const spaceBelow = Number(teacherContent.match(/\d+/g).at(-1)) + bottomPadding("\\.page-main");
+  const { top, maxHeight } = railLayout(page, { width: 1300, height: 500 });
+  assert.ok(500 - spaceBelow - maxHeight >= top, `the column ends ${spaceBelow}px above the bottom`);
 });

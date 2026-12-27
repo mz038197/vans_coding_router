@@ -1602,10 +1602,16 @@
       grid-column: 2;
       grid-row: 1;
     }
-    /* Below the sticky row of the chosen teacher. */
-    .teacher-picker.is-other-teacher ~ #classTab .upstream-kpi-board {
-      top: calc(var(--nav-height) + 72px);
-      max-height: calc(100vh - var(--nav-height) - 96px);
+    /* Below the sticky row of the chosen teacher. A long name gives that row more than one line,
+       so portal.html measures its height. The media query keeps this rule
+       from winning over the narrow layout below, where the rail does not stick. */
+    @media (width > 1100px) {
+      .teacher-picker.is-other-teacher ~ #classTab .upstream-kpi-board {
+        top: calc(var(--nav-height) + var(--teacher-picker-height, 56px) + 16px);
+        /* 16px above the rail and 48px below it. The page has 48px below the rail's column, so a tall
+           rail does not move up under the row at the end of the page. */
+        max-height: calc(100vh - var(--nav-height) - var(--teacher-picker-height, 56px) - 64px);
+      }
     }
     .upstream-kpi-head {
       display: flex;

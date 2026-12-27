@@ -2090,6 +2090,14 @@
       document.getElementById('addCourse').classList.toggle('hidden', Boolean(other) && !other.can_create_class);
     }
 
+    // 上游狀態 sticks below this row (portal.css).
+    function watchTeacherPickerHeight() {
+      const picker = document.getElementById('teacherPicker');
+      new ResizeObserver(() => {
+        document.documentElement.style.setProperty('--teacher-picker-height', `${picker.offsetHeight}px`);
+      }).observe(picker);
+    }
+
     function noCoursesHtml() {
       if (teacherClassesLoading) return '<p class="hint">載入中…</p>';
       if (teacherClassesError) {
@@ -4865,6 +4873,7 @@ snippets:
       applyTheme: applyPortalTheme,
     });
     bindPortalThemeToggles();
+    watchTeacherPickerHeight();
     loginNetwork.init();
     renderVscodeInstallDownloads();
     initLogin()
