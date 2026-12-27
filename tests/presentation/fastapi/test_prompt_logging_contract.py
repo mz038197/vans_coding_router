@@ -1,3 +1,6 @@
+import json
+
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -134,3 +137,123 @@ def test_stream_still_completes_when_the_prompt_log_cannot_be_written(tmp_path, 
     # Token Usage is written before the Prompt Log, so the failure loses only the log.
     student_usage = next(row for row in repo.class_usage(teacher["id"], klass["id"]) if row["user_id"] == student["id"])
     assert student_usage["request_count"] == 1
+
+
+IMAGE_BYTES = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB"
+IMAGE_URL = f"data:image/png;base64,{IMAGE_BYTES}"
+CHAT_IMAGE = {"type": "image_url", "image_url": {"url": IMAGE_URL}}
+RESPONSES_IMAGE = {"type": "input_image", "image_url": IMAGE_URL}
+
+
+def _chat_call(*content):
+    parts = [{"type": "text", "text": part} if isinstance(part, str) else CHAT_IMAGE for part in content]
+    return "/v1/chat/completions", {"model": CHAT_BODY["model"], "messages": [{"role": "user", "content": parts}]}
+
+
+def _responses_call(*content):
+    parts = [{"type": "input_text", "text": part} if isinstance(part, str) else RESPONSES_IMAGE for part in content]
+    return "/v1/responses", {"model": CHAT_BODY["model"], "input": [{"role": "user", "content": parts}]}
+
+
+def _stored_log(repo: SqliteRouterRepository) -> dict:
+    """The one stored Prompt Log, with every column, so that no column can hide an image."""
+    with repo._connect() as conn:
+        rows = conn.execute("SELECT * FROM prompt_logs").fetchall()
+    assert len(rows) == 1
+    return dict(rows[0])
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("call", [_chat_call, _responses_call])
+def test_prompt_log_keeps_the_text_and_a_stand_in_for_each_image(tmp_path, call, stream):
+    client, repo, _gateway = _sqlite_api_client(tmp_path)
+    _teacher, _klass, _session, _student, headers = _student_in_session(repo)
+    path, body = call("這是", object(), "什麼動物？")
+
+    response = client.post(path, headers=headers, json={**body, "stream": stream})
+
+    assert response.status_code == 200
+    log = _stored_log(repo)
+    assert IMAGE_BYTES not in str(log)
+    for column in ("raw_prompt", "final_prompt", "message_preview", "messages_json"):
+        text = log[column]
+        assert text.index("這是") < text.index("（圖片，未儲存）") < text.index("什麼動物？"), column
+
+
+@pytest.mark.parametrize("call", [_chat_call, _responses_call])
+def test_prompt_log_of_a_message_with_only_an_image_shows_the_stand_in(tmp_path, call):
+    client, repo, _gateway = _sqlite_api_client(tmp_path)
+    _teacher, _klass, _session, _student, headers = _student_in_session(repo)
+    path, body = call(object())
+
+    assert client.post(path, headers=headers, json=body).status_code == 200
+
+    log = _stored_log(repo)
+    assert IMAGE_BYTES not in str(log)
+    assert log["message_preview"] == "（圖片，未儲存）"
+    assert json.loads(log["messages_json"])[0] == {"role": "user", "content": "（圖片，未儲存）"}
+
+
+@pytest.mark.parametrize("call", [_chat_call, _responses_call])
+def test_personal_prompt_log_does_not_store_an_image(tmp_path, call):
+    client, repo, _gateway = _sqlite_api_client(tmp_path)
+    teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")
+    repo.update_user(teacher["id"], roles=["teacher"])
+    key = repo.issue_long_lived_key(teacher["id"])
+    path, body = call("這是什麼？", object())
+
+    response = client.post(path, headers={"Authorization": f"Bearer {key}"}, json=body)
+
+    assert response.status_code == 200
+    log = _stored_log(repo)
+    assert log["session_id"] is None
+    assert IMAGE_BYTES not in str(log)
+    assert log["message_preview"].split() == ["這是什麼？", "（圖片，未儲存）"]
+
+
+def test_the_model_still_receives_the_image(tmp_path):
+    client, repo, gateway = _sqlite_api_client(tmp_path)
+    _teacher, _klass, _session, _student, headers = _student_in_session(repo)
+
+    for call in (_chat_call, _responses_call):
+        path, body = call("這是什麼？", object())
+        assert client.post(path, headers=headers, json=body).status_code == 200
+
+    assert gateway.last_nonstream_req.messages[0].content[1] == CHAT_IMAGE
+    assert gateway.last_responses_body["input"][0]["content"][1] == RESPONSES_IMAGE
+
+
+@pytest.mark.parametrize("call", [_chat_call, _responses_call])
+def test_preview_keeps_the_stand_in_beside_a_tagged_question(tmp_path, call):
+    client, repo, _gateway = _sqlite_api_client(tmp_path)
+    _teacher, _klass, _session, _student, headers = _student_in_session(repo)
+    path, body = call("<context>檔案</context><userRequest>這是什麼？</userRequest>", object())
+
+    assert client.post(path, headers=headers, json=body).status_code == 200
+
+    assert _stored_log(repo)["message_preview"] == "這是什麼？\n（圖片，未儲存）"
+
+
+def test_prompt_log_replaces_an_image_written_inside_text(tmp_path):
+    """A tool result, a tool call or a reply can carry an image as a data URL inside its text."""
+    client, repo, gateway = _sqlite_api_client(tmp_path)
+    _teacher, _klass, _session, _student, headers = _student_in_session(repo)
+    gateway.nonstream_response["choices"][0]["message"]["content"] = f"![貓]({IMAGE_URL}) 畫好了"
+    call = {"id": "c1", "type": "function", "function": {"name": "show", "arguments": json.dumps({"url": IMAGE_URL})}}
+    messages = [
+        {"role": "user", "content": "拍照"},
+        {"role": "assistant", "content": "", "tool_calls": [call]},
+        {"role": "tool", "tool_call_id": "c1", "content": json.dumps({"url": IMAGE_URL, "ok": True})},
+    ]
+
+    response = client.post(
+        "/v1/chat/completions", headers=headers, json={"model": CHAT_BODY["model"], "messages": messages}
+    )
+
+    assert response.status_code == 200
+    log = _stored_log(repo)
+    assert IMAGE_BYTES not in str(log)
+    logged = json.loads(log["messages_json"])
+    assert json.loads(logged[1]["tool_calls"][0]["function"]["arguments"]) == {"url": "（圖片，未儲存）"}
+    assert json.loads(logged[2]["content"]) == {"url": "（圖片，未儲存）", "ok": True}
+    assert logged[3]["content"] == "![貓](（圖片，未儲存）) 畫好了"

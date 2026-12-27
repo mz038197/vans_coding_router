@@ -17,9 +17,29 @@ _NOISE_TAG_PATTERNS = (
 )
 _ATTACHMENT_ID_PATTERN = re.compile(r"""id=["'](?:prompt:)?([^"']+)["']""", re.IGNORECASE)
 _ATTACHMENT_PATH_PATTERN = re.compile(r"""filePath=["']([^"']+)["']""", re.IGNORECASE)
+# An image written inside text. "\\/" is a slash that JSON escaped; a lone backslash ends the image.
+_IMAGE_DATA_URL_PATTERN = re.compile(
+    r"data:image/[\w.+-]{1,50}(?:;[\w=.+-]{1,50}){0,5};base64,(?:[A-Za-z0-9+/=_%-]+|\\/)*", re.IGNORECASE
+)
+IMAGE_LABEL = "（圖片，未儲存）"
+
+
+def without_images(value: Any) -> Any:
+    """The same value with IMAGE_LABEL where an image was: an image part, or a data URL inside text."""
+    if isinstance(value, str):
+        return _IMAGE_DATA_URL_PATTERN.sub(IMAGE_LABEL, value)
+    if isinstance(value, list):
+        return [without_images(item) for item in value]
+    if isinstance(value, dict):
+        part_type = value.get("type")
+        if isinstance(part_type, str) and "image" in part_type:
+            return {"type": "text", "text": IMAGE_LABEL}
+        return {key: without_images(item) for key, item in value.items()}
+    return value
 
 
 def flatten_content(content: Any) -> str:
+    content = without_images(content)
     if content is None:
         return ""
     if isinstance(content, str):
@@ -136,7 +156,7 @@ def messages_for_log(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         }
         for key in ("tool_calls", "tool_call_id", "tool_name"):
             if key in msg:
-                entry[key] = msg[key]
+                entry[key] = without_images(msg[key])
         logged.append(entry)
     return logged
 
@@ -169,6 +189,8 @@ def _is_user_like_message(msg: dict[str, Any]) -> bool:
 def _preview_from_content(content: str) -> str | None:
     extracted = _extract_tagged_user_text(content)
     if extracted:
+        if IMAGE_LABEL in content and IMAGE_LABEL not in extracted:
+            return f"{extracted}\n{IMAGE_LABEL}"
         return extracted
 
     cleaned = strip_copilot_noise(content)
@@ -217,7 +239,6 @@ REALTIME_TRANSLATION_PATH = "/v1/realtime/translations"
 RESPONSE_LOG_MAX_CHARS = 131_072
 LOG_TRUNCATED_SUFFIX = "...[log truncated]"
 TOOL_CALLS_ONLY_LABEL = "[僅 tool_calls]"
-IMAGE_ONLY_LABEL = "[圖片]"
 
 
 def truncate_log_text(text: str) -> tuple[str, bool]:

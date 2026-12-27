@@ -309,8 +309,8 @@ def test_chat_completion_logs_image_message_text_without_image_bytes(fake_repo, 
     )
     assert response.status_code == 200
     logged = fake_logger.entries[-1]["messages"]
-    assert [message["content"] for message in logged] == ["What's in this image?", "[圖片]"]
-    assert fake_logger.entries[-1]["message_preview"] == "[圖片]"
+    assert [message["content"] for message in logged] == ["What's in （圖片，未儲存） this image?", "（圖片，未儲存）"]
+    assert fake_logger.entries[-1]["message_preview"] == "（圖片，未儲存）"
     assert "/9j/4AAQSkZJRg==" not in repr(fake_logger.entries)
 
 
@@ -463,7 +463,7 @@ def test_chat_completion_accepts_a_user_message_that_has_only_older_images(fake_
         [{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,/9j/4AAQSkZJRg=="}}],
         [{"type": "image_url", "image_url": {"url": "https://example.com/cat.gif"}}],
     ]
-    assert fake_logger.entries[-1]["message_preview"] == "[圖片]"
+    assert fake_logger.entries[-1]["message_preview"] == "（圖片，未儲存）"
 
 
 def test_chat_completion_rejects_a_user_message_with_no_text_and_an_empty_images_array(

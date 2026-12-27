@@ -542,7 +542,7 @@ def test_decision_state_images_become_a_stand_in_and_objects_compact_json(tmp_pa
     raw_prompts = "\n".join(log["raw_prompt"] for log in logs)
     details = [repo.get_prompt_log(_teacher_of(repo)["id"], klass["id"], log["id"]) for log in logs]
     stored = json.dumps([logs, details], ensure_ascii=False, default=str)
-    assert "學生上傳的商品照片\n[圖片]" in raw_prompts
+    assert "學生上傳的商品照片\n（圖片，未儲存）" in raw_prompts
     assert '{"訂單":42,"狀態":"失敗"}' in raw_prompts
     assert "base64" not in stored
     assert "iVBORw0KGgo" not in stored

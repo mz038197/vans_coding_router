@@ -10,7 +10,7 @@ from src.infrastructure.logging.message_preview import (
     CHAT_COMPLETIONS_PATH,
     DECISIONS_PATH,
     EMBEDDINGS_PATH,
-    IMAGE_ONLY_LABEL,
+    IMAGE_LABEL,
     IMAGES_PATH,
     REALTIME_PATH,
     RESPONSES_PATH,
@@ -22,6 +22,7 @@ from src.infrastructure.logging.message_preview import (
     messages_for_log,
     truncate_assistant_messages,
     truncate_log_text,
+    without_images,
 )
 
 from src.application.audio_capability_list import AudioCapabilityList
@@ -1549,7 +1550,7 @@ class ApiUseCase:
         logged_request = messages_for_log(messages)
         logged_assistant = truncate_assistant_messages(messages_for_log(assistant_messages or []))
         logged_messages = logged_request + logged_assistant
-        raw_prompt = _messages_to_text(messages)
+        raw_prompt = _messages_to_text(logged_request)
         self.api_key_repo.log_prompt(
             auth=auth_context,
             raw_prompt=raw_prompt,
@@ -1750,16 +1751,17 @@ class ApiUseCase:
 
 
 def _logged_text(content: str | list[Any]) -> str:
-    """Log 只留文字區塊；圖片等其他區塊的位元組不進 log。"""
+    """Log 只留文字區塊，圖片的位置放一句說明；其他區塊不進 log。"""
     if isinstance(content, str):
         return content
-    parts = [part for part in content if isinstance(part, dict)]
-    text = " ".join(
-        part["text"] for part in parts if part.get("type") == "text" and isinstance(part.get("text"), str)
+    return " ".join(
+        part["text"]
+        for part in without_images(content)
+        if isinstance(part, dict)
+        and part.get("type") == "text"
+        and isinstance(part.get("text"), str)
+        and part["text"].strip()
     )
-    if not text.strip() and any(part.get("type") == "image_url" for part in parts):
-        return IMAGE_ONLY_LABEL
-    return text
 
 
 def _message_to_log_dict(m: ChatMessage) -> dict[str, Any]:
@@ -1832,7 +1834,7 @@ def _decision_state_part_text(part: Any) -> str:
         if part_type == "text" and isinstance(part.get("text"), str):
             return part["text"]
         if isinstance(part_type, str) and "image" in part_type:
-            return IMAGE_ONLY_LABEL
+            return IMAGE_LABEL
     return _compact_json(part)
 
 
