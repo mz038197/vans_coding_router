@@ -394,7 +394,7 @@ class PortalUseCase:
 
     def create_session(
         self,
-        teacher_id: int,
+        user_id: int,
         class_id: int,
         name: str,
         session_at: str | None = None,
@@ -402,12 +402,14 @@ class PortalUseCase:
         invocation_channel: str | None = None,
         invocation_arguments: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        self._assert_teacher(teacher_id)
+        self._assert_teacher(user_id)
         if not session_at or not expires_at:
             raise ValueError("請設定課堂開始與結束時間")
-        klass = self.repo.get_class(class_id)
-        if not klass or klass["teacher_id"] != teacher_id:
-            raise PermissionError("class not owned by teacher")
+        try:
+            self._assert_class_owner_or_admin(user_id, class_id)
+        except MissingTargetError:
+            # This endpoint answers 403, not 404, for a missing Class.
+            raise PermissionError("class not found") from None
         arguments = invocation_arguments or self._create_session_arguments(
             name=name,
             session_at=session_at,
@@ -415,12 +417,12 @@ class PortalUseCase:
         )
         session = self.repo.create_class_session(
             class_id,
-            teacher_id,
+            user_id,
             name,
             session_at=session_at,
             expires_at=expires_at,
             agent_action_audit=self._agent_action_audit(
-                actor_user_id=teacher_id,
+                actor_user_id=user_id,
                 action="create_class_session",
                 class_id=class_id,
                 session_id=None,
@@ -755,7 +757,7 @@ class PortalUseCase:
 
     def prompt_logs(
         self,
-        teacher_id: int,
+        user_id: int,
         class_id: int,
         session_id: int | None,
         keyword: str | None,
@@ -763,12 +765,11 @@ class PortalUseCase:
         end_at: str | None = None,
         resource_type: str | None = None,
     ) -> dict[str, Any]:
-        self._assert_class_owner(teacher_id, class_id)
+        self._assert_class_owner_or_admin(user_id, class_id)
         api_endpoints = endpoints_of_resource_type(resource_type) if resource_type else None
         has_filter = any([session_id, keyword, start_at, end_at, resource_type])
         limit = _FILTERED_PROMPT_LOG_LIMIT if has_filter else _DEFAULT_PROMPT_LOG_LIMIT
         items = self.repo.list_prompt_logs(
-            teacher_id,
             class_id,
             session_id,
             keyword,
@@ -803,13 +804,13 @@ class PortalUseCase:
     def personal_prompt_log_detail(self, user_id: int, log_id: int) -> dict[str, Any] | None:
         return self.repo.get_personal_prompt_log(user_id, log_id)
 
-    def prompt_log_detail(self, teacher_id: int, class_id: int, log_id: int) -> dict[str, Any] | None:
-        self._assert_class_owner(teacher_id, class_id)
-        return self.repo.get_prompt_log(teacher_id, class_id, log_id)
+    def prompt_log_detail(self, user_id: int, class_id: int, log_id: int) -> dict[str, Any] | None:
+        self._assert_class_owner_or_admin(user_id, class_id)
+        return self.repo.get_prompt_log(class_id, log_id)
 
-    def class_usage(self, teacher_id: int, class_id: int) -> list[dict[str, Any]]:
-        self._assert_class_owner(teacher_id, class_id)
-        return self.repo.class_usage(teacher_id, class_id)
+    def class_usage(self, user_id: int, class_id: int) -> list[dict[str, Any]]:
+        self._assert_class_owner_or_admin(user_id, class_id)
+        return self.repo.class_usage(class_id)
 
     def admin_users(self, user_id: int) -> list[dict[str, Any]]:
         self._assert_admin(user_id)

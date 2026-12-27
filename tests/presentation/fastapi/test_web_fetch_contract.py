@@ -325,10 +325,10 @@ def test_fetch_has_no_per_minute_limit_and_does_not_spend_the_search_limit(tmp_p
     assert client.post("/v1/search", headers=headers, json={"queries": ["台中"]}).status_code == 429
 
 
-def _student_usage(repo, teacher, klass) -> tuple[int, int]:
+def _student_usage(repo, klass) -> tuple[int, int]:
     """The student's Token Usage for the Class as (total tokens, request count)."""
     student = repo.upsert_google_user("student@gmail.com", "Student")
-    rows = [r for r in repo.class_usage(teacher["id"], klass["id"]) if r["user_id"] == student["id"]]
+    rows = [r for r in repo.class_usage(klass["id"]) if r["user_id"] == student["id"]]
     if not rows:
         return (0, 0)
     [row] = rows
@@ -344,7 +344,7 @@ def test_a_classroom_fetch_adds_one_token_usage_record_without_tokens(tmp_path, 
 
     assert client.post("/v1/fetch", headers=headers, json={"urls": [PAGE, OTHER]}).status_code == 200
 
-    assert _student_usage(repo, teacher, klass) == (0, 1)
+    assert _student_usage(repo, klass) == (0, 1)
 
 
 def test_a_classroom_fetch_stores_a_prompt_log_of_addresses_and_page_outcomes(tmp_path):
@@ -359,9 +359,9 @@ def test_a_classroom_fetch_stores_a_prompt_log_of_addresses_and_page_outcomes(tm
     response = client.post("/v1/fetch", headers=headers, json={"urls": [PAGE, OTHER, third]})
 
     assert response.status_code == 200
-    [log] = repo.list_prompt_logs(teacher["id"], klass["id"])
+    [log] = repo.list_prompt_logs(klass["id"])
     assert log["model"] == "web-fetch"
-    messages = repo.get_prompt_log(teacher["id"], klass["id"], log["id"])["messages"]
+    messages = repo.get_prompt_log(klass["id"], log["id"])["messages"]
     assert messages == [
         {"role": "user", "content": f"{PAGE}\n{OTHER}\n{third}"},
         {
@@ -386,7 +386,7 @@ def test_a_classroom_fetch_with_prompt_logging_off_stores_no_prompt_log(tmp_path
 
     assert client.post("/v1/fetch", headers=headers, json=BODY).status_code == 200
 
-    assert repo.list_prompt_logs(teacher["id"], klass["id"]) == []
+    assert repo.list_prompt_logs(klass["id"]) == []
 
 
 def test_refused_and_failed_fetches_record_nothing(tmp_path):
@@ -399,8 +399,8 @@ def test_refused_and_failed_fetches_record_nothing(tmp_path):
     fetch.error = ServiceUnavailableError("tavily unavailable: request timed out")
     assert client.post("/v1/fetch", headers=headers, json=BODY).status_code == 503
 
-    assert repo.list_prompt_logs(teacher["id"], klass["id"]) == []
-    assert _student_usage(repo, teacher, klass) == (0, 0)
+    assert repo.list_prompt_logs(klass["id"]) == []
+    assert _student_usage(repo, klass) == (0, 0)
 
 
 def test_a_personal_api_key_fetch_is_recorded_like_a_personal_search(tmp_path):

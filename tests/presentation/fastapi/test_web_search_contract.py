@@ -251,10 +251,10 @@ def test_search_backend_failure_uses_the_upstream_failure_shape(tmp_path):
     assert "bad key" not in refused.text
 
 
-def _student_usage(repo, teacher, klass) -> tuple[int, int]:
+def _student_usage(repo, klass) -> tuple[int, int]:
     """The student's Token Usage for the Class as (total tokens, request count)."""
     student = repo.upsert_google_user("student@gmail.com", "Student")
-    rows = [r for r in repo.class_usage(teacher["id"], klass["id"]) if r["user_id"] == student["id"]]
+    rows = [r for r in repo.class_usage(klass["id"]) if r["user_id"] == student["id"]]
     if not rows:
         return (0, 0)
     [row] = rows
@@ -270,7 +270,7 @@ def test_a_classroom_search_adds_one_token_usage_record_without_tokens(tmp_path,
 
     assert client.post("/v1/search", headers=headers, json=QUERY).status_code == 200
 
-    assert _student_usage(repo, teacher, klass) == (0, 1)
+    assert _student_usage(repo, klass) == (0, 1)
 
 
 def test_a_classroom_search_stores_a_prompt_log_of_queries_titles_and_links(tmp_path):
@@ -281,9 +281,9 @@ def test_a_classroom_search_stores_a_prompt_log_of_queries_titles_and_links(tmp_
     response = client.post("/v1/search", headers=headers, json={"queries": ["台中 活動", "今天 股市"]})
 
     assert response.status_code == 200
-    [log] = repo.list_prompt_logs(teacher["id"], klass["id"])
+    [log] = repo.list_prompt_logs(klass["id"])
     assert log["model"] == "web-search"
-    messages = repo.get_prompt_log(teacher["id"], klass["id"], log["id"])["messages"]
+    messages = repo.get_prompt_log(klass["id"], log["id"])["messages"]
     assert messages == [
         {"role": "user", "content": "台中 活動\n今天 股市"},
         {
@@ -303,7 +303,7 @@ def test_a_classroom_search_with_prompt_logging_off_stores_no_prompt_log(tmp_pat
 
     assert client.post("/v1/search", headers=headers, json=QUERY).status_code == 200
 
-    assert repo.list_prompt_logs(teacher["id"], klass["id"]) == []
+    assert repo.list_prompt_logs(klass["id"]) == []
 
 
 class _LongTitleSearch(FakeWebSearch):
@@ -321,8 +321,8 @@ def test_a_long_search_log_is_cut_like_other_prompt_logs(tmp_path):
 
     assert response.status_code == 200
     assert len(response.json()["results"][0]["title"]) == RESPONSE_LOG_MAX_CHARS + 50
-    [log] = repo.list_prompt_logs(teacher["id"], klass["id"])
-    messages = repo.get_prompt_log(teacher["id"], klass["id"], log["id"])["messages"]
+    [log] = repo.list_prompt_logs(klass["id"])
+    messages = repo.get_prompt_log(klass["id"], log["id"])["messages"]
     reply = next(message["content"] for message in messages if message["role"] == "assistant")
     assert len(reply) == RESPONSE_LOG_MAX_CHARS
     assert reply.endswith(LOG_TRUNCATED_SUFFIX)
@@ -333,15 +333,15 @@ def test_refused_searches_record_nothing(tmp_path):
     teacher, klass, session, cookies, headers = _sitting(client, repo)
 
     assert client.post("/v1/search", headers=headers, json=QUERY).status_code == 403
-    assert repo.list_prompt_logs(teacher["id"], klass["id"]) == []
-    assert _student_usage(repo, teacher, klass) == (0, 0)
+    assert repo.list_prompt_logs(klass["id"]) == []
+    assert _student_usage(repo, klass) == (0, 0)
 
     _set_web_search(client, klass, session, cookies, True)
     for _ in range(10):
         assert client.post("/v1/search", headers=headers, json=QUERY).status_code == 200
     assert client.post("/v1/search", headers=headers, json=QUERY).status_code == 429
-    assert len(repo.list_prompt_logs(teacher["id"], klass["id"])) == 10
-    assert _student_usage(repo, teacher, klass) == (0, 10)
+    assert len(repo.list_prompt_logs(klass["id"])) == 10
+    assert _student_usage(repo, klass) == (0, 10)
 
 
 def test_a_search_refused_for_want_of_a_search_key_records_nothing(tmp_path):
@@ -351,8 +351,8 @@ def test_a_search_refused_for_want_of_a_search_key_records_nothing(tmp_path):
 
     assert client.post("/v1/search", headers=headers, json=QUERY).status_code == 503
 
-    assert repo.list_prompt_logs(teacher["id"], klass["id"]) == []
-    assert _student_usage(repo, teacher, klass) == (0, 0)
+    assert repo.list_prompt_logs(klass["id"]) == []
+    assert _student_usage(repo, klass) == (0, 0)
 
 
 def test_a_failed_search_records_nothing(tmp_path):
@@ -364,8 +364,8 @@ def test_a_failed_search_records_nothing(tmp_path):
 
     assert client.post("/v1/search", headers=headers, json=QUERY).status_code == 503
 
-    assert repo.list_prompt_logs(teacher["id"], klass["id"]) == []
-    assert _student_usage(repo, teacher, klass) == (0, 0)
+    assert repo.list_prompt_logs(klass["id"]) == []
+    assert _student_usage(repo, klass) == (0, 0)
 
 
 def test_a_personal_api_key_search_is_recorded_like_a_personal_decision(tmp_path):

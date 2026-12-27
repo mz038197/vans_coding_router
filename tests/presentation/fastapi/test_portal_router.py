@@ -1052,7 +1052,7 @@ def test_admin_prompt_log_usage_and_delete_by_user(tmp_path):
     assert delete_response.status_code == 200
     assert delete_response.json() == {"deleted_live": 1, "deleted_archive": 0, "deleted_token_usage": 0}
 
-    remaining = repo.list_prompt_logs(teacher["id"], klass["id"])
+    remaining = repo.list_prompt_logs(klass["id"])
     assert [row["raw_prompt"] for row in remaining] == ["b log"]
 
 
@@ -1326,7 +1326,7 @@ def test_prompt_log_detail_endpoint(tmp_path):
         api_endpoint="/v1/chat/completions",
         messages_json='[{"role":"user","content":"detail me"},{"role":"assistant","content":"agent says hi"}]',
     )
-    log_id = repo.list_prompt_logs(teacher["id"], klass["id"], limit=1)[0]["id"]
+    log_id = repo.list_prompt_logs(klass["id"], limit=1)[0]["id"]
 
     response = client.get(
         f"/teacher/classes/{klass['id']}/prompt-logs/{log_id}",
@@ -3023,7 +3023,7 @@ def test_me_prompt_log_detail_returns_one_404_for_missing_other_and_classroom_lo
     _personal_log(repo, other, "theirs")
     other_id = _personal_log_id(repo, other)
     klass = _classroom_log(repo, teacher, student, "classroom")
-    classroom_id = repo.list_prompt_logs(teacher["id"], klass["id"], limit=1)[0]["id"]
+    classroom_id = repo.list_prompt_logs(klass["id"], limit=1)[0]["id"]
     cookies = _portal_cookie(repo, teacher)
 
     responses = [client.get(f"/me/prompt-logs/{log_id}", cookies=cookies) for log_id in (other_id, classroom_id, 99999)]

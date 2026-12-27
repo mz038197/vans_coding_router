@@ -290,7 +290,7 @@ def test_sqlite_session_key_redeem_verify_and_prompt_log(tmp_path):
     assert context.session_id == session["id"]
 
     repo.log_prompt(context, "user: hello", "user: hello", "fake-model", "ok", "127.0.0.1")
-    logs = repo.list_prompt_logs(teacher["id"], klass["id"])
+    logs = repo.list_prompt_logs(klass["id"])
     assert logs[0]["user_name"] == "Student"
     assert logs[0]["user_email"] == "student@gmail.com"
     assert logs[0]["raw_prompt"] == "user: hello"
@@ -316,7 +316,7 @@ def test_prompt_log_stores_text_that_holds_nul_bytes_as_postgres_would(tmp_path)
         response_preview="reply\x00tail",
     )
 
-    [log] = repo.list_prompt_logs(teacher["id"], klass["id"])
+    [log] = repo.list_prompt_logs(klass["id"])
     assert (log["raw_prompt"], log["message_preview"], log["response_preview"]) == (
         "user: before�after",
         "before�after",
@@ -343,7 +343,6 @@ def test_prompt_logs_can_be_filtered_by_time_range(tmp_path):
         conn.execute("UPDATE prompt_logs SET created_at = ? WHERE raw_prompt = ?", ("2026-02-01T00:00:00+00:00", "new prompt"))
 
     logs = repo.list_prompt_logs(
-        teacher_id=teacher["id"],
         class_id=klass["id"],
         start_at="2026-01-15T00:00:00+00:00",
         end_at="2026-02-15T00:00:00+00:00",
@@ -396,8 +395,8 @@ def test_archive_prompt_logs_moves_old_logs_and_keeps_young_logs_on_an_ended_cla
     result = repo.archive_prompt_logs(now=datetime(2026, 6, 18, tzinfo=UTC), archive_after_days=15)
 
     assert result["archived"] == 1
-    assert [log["raw_prompt"] for log in repo.list_prompt_logs(teacher["id"], active["id"])] == ["recent active"]
-    assert [log["raw_prompt"] for log in repo.list_prompt_logs(teacher["id"], ended["id"])] == ["recent ended"]
+    assert [log["raw_prompt"] for log in repo.list_prompt_logs(active["id"])] == ["recent active"]
+    assert [log["raw_prompt"] for log in repo.list_prompt_logs(ended["id"])] == ["recent ended"]
     with sqlite3.connect(tmp_path / "archive" / "archive_2025.db") as conn:
         archived_2025 = conn.execute("SELECT raw_prompt, archived_at FROM prompt_logs_archive").fetchall()
     assert [row[0] for row in archived_2025] == ["old active"]
@@ -521,7 +520,7 @@ def test_archive_prompt_logs_finishes_a_backlog_larger_than_one_batch(tmp_path):
     result = repo.archive_prompt_logs(now=datetime(2026, 6, 18, tzinfo=UTC), archive_after_days=15)
 
     assert result["archived"] == 21
-    assert repo.list_prompt_logs(teacher["id"], klass["id"]) == []
+    assert repo.list_prompt_logs(klass["id"]) == []
 
 
 def test_purge_archived_prompt_logs_deletes_by_created_at(tmp_path):
@@ -626,7 +625,7 @@ def test_delete_prompt_logs_for_users_keeps_other_users(tmp_path):
     result = repo.delete_prompt_logs_for_users([user_a["id"]])
     assert result == {"deleted_live": 1, "deleted_archive": 1, "deleted_token_usage": 0}
 
-    remaining = repo.list_prompt_logs(teacher["id"], live_class["id"])
+    remaining = repo.list_prompt_logs(live_class["id"])
     assert [row["raw_prompt"] for row in remaining] == ["b-again"]
     with sqlite3.connect(tmp_path / "archive" / "archive_2026.db") as conn:
         archived = [row[0] for row in conn.execute("SELECT raw_prompt FROM prompt_logs_archive").fetchall()]
@@ -1014,11 +1013,11 @@ def test_token_usage_is_recorded_queried_and_deleted_per_user(tmp_path):
     personal = context.__class__(user_id=student["id"], email=None, name=None)
     repo.record_token_usage(personal, "m", "/v1/chat/completions", 100, 100, 200)
 
-    row = next(r for r in repo.class_usage(teacher["id"], klass["id"]) if r["user_id"] == student["id"])
+    row = next(r for r in repo.class_usage(klass["id"]) if r["user_id"] == student["id"])
     assert (row["prompt_tokens"], row["completion_tokens"], row["total_tokens"], row["request_count"]) == (11, 22, 33, 2)
 
     assert repo.delete_prompt_logs_for_users([student["id"]])["deleted_token_usage"] == 3
-    row = next(r for r in repo.class_usage(teacher["id"], klass["id"]) if r["user_id"] == student["id"])
+    row = next(r for r in repo.class_usage(klass["id"]) if r["user_id"] == student["id"])
     assert (row["total_tokens"], row["request_count"]) == (0, 0)
 
 
@@ -1029,7 +1028,7 @@ def test_selector_usage_adds_tokens_but_not_requests_per_student_and_per_class_s
     repo.record_token_usage(context, "selector", SELECTOR_USAGE_ENDPOINT, 5, 1, 6)
     repo.record_token_usage(context, "m", "/v1/chat/completions", 1, 2, 3)
 
-    row = next(r for r in repo.class_usage(teacher["id"], klass["id"]) if r["user_id"] == student_id)
+    row = next(r for r in repo.class_usage(klass["id"]) if r["user_id"] == student_id)
     assert (row["prompt_tokens"], row["completion_tokens"], row["total_tokens"], row["request_count"]) == (6, 3, 9, 1)
     sitting = next(s for s in row["sessions"] if s["session_id"] == context.session_id)
     assert (sitting["total_tokens"], sitting["request_count"]) == (9, 1)
@@ -1129,12 +1128,12 @@ def test_prompt_logs_filter_by_api_endpoints(tmp_path):
         repo.log_prompt(personal, endpoint, endpoint, "m", "ok", None, api_endpoint=endpoint)
     text = ["/v1/chat/completions", "/v1/responses"]
 
-    class_text = repo.list_prompt_logs(teacher["id"], klass["id"], api_endpoints=text)
+    class_text = repo.list_prompt_logs(klass["id"], api_endpoints=text)
     personal_text = repo.list_personal_prompt_logs(teacher["id"], api_endpoints=text)
 
     assert sorted(row["api_endpoint"] for row in class_text) == text
     assert sorted(row["api_endpoint"] for row in personal_text) == text
-    assert len(repo.list_prompt_logs(teacher["id"], klass["id"])) == 3
+    assert len(repo.list_prompt_logs(klass["id"])) == 3
     assert repo.list_personal_prompt_logs(teacher["id"], api_endpoints=[]) == []
 
 

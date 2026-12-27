@@ -320,7 +320,7 @@ class RouterRepositoryPort(Protocol):
         """
         ...
 
-    def class_usage(self, teacher_id: int, class_id: int) -> list[dict[str, Any]]:
+    def class_usage(self, class_id: int) -> list[dict[str, Any]]:
         """Token Usage per class member: tokens, request_count, and a per-session breakdown.
 
         `voice_conversations` is the cost of the Voice Conversations, for the Class and for each session.
@@ -331,7 +331,6 @@ class RouterRepositoryPort(Protocol):
 
     def list_prompt_logs(
         self,
-        teacher_id: int,
         class_id: int,
         session_id: int | None = None,
         keyword: str | None = None,
@@ -357,7 +356,7 @@ class RouterRepositoryPort(Protocol):
     def get_personal_prompt_log(self, user_id: int, log_id: int) -> dict[str, Any] | None:
         ...
 
-    def get_prompt_log(self, teacher_id: int, class_id: int, log_id: int) -> dict[str, Any] | None:
+    def get_prompt_log(self, class_id: int, log_id: int) -> dict[str, Any] | None:
         ...
 
     def get_runtime_settings(self) -> dict[str, str]:

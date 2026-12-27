@@ -82,7 +82,7 @@ def test_prompt_log_detail_returns_messages(tmp_path):
         message_preview="學生問題",
         messages_json=json.dumps([{"role": "user", "content": "學生問題"}]),
     )
-    log_id = repo.list_prompt_logs(teacher["id"], klass["id"], limit=1)[0]["id"]
+    log_id = repo.list_prompt_logs(klass["id"], limit=1)[0]["id"]
 
     detail = use_case.prompt_log_detail(teacher["id"], klass["id"], log_id)
 

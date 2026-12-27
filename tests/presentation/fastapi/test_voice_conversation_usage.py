@@ -234,7 +234,7 @@ def test_a_conversation_is_one_request_with_all_its_tokens(world):
     )
     assert (record["model"], record["api_endpoint"]) == (REALTIME, "/v1/realtime/conversation")
     assert (record["prompt_tokens"], record["completion_tokens"], record["total_tokens"]) == (264, 242, 506)
-    (student,) = world.repo.class_usage(world.teacher["id"], world.klass["id"])
+    (student,) = world.repo.class_usage(world.klass["id"])
     assert (student["request_count"], student["total_tokens"]) == (1, 506)
 
 

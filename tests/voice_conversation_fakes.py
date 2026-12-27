@@ -391,13 +391,13 @@ class VoiceWorld:
     def prompt_logs(self, resource_type: str) -> list[dict]:
         """The Prompt Logs of this type that the teacher sees for the class."""
         return self.repo.list_prompt_logs(
-            self.teacher["id"], self.klass["id"], api_endpoints=endpoints_of_resource_type(resource_type)
+            self.klass["id"], api_endpoints=endpoints_of_resource_type(resource_type)
         )
 
     def logged_turns(self, resource_type: str) -> list[tuple[str, str]]:
         """Who said what in the only Prompt Log of this type, in its order."""
         [log] = self.prompt_logs(resource_type)
-        detail = self.repo.get_prompt_log(self.teacher["id"], self.klass["id"], log["id"])
+        detail = self.repo.get_prompt_log(self.klass["id"], log["id"])
         return [(turn["role"], turn["content"]) for turn in detail["messages"]]
 
     def usage(self, key: str | None = None):
