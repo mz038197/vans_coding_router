@@ -132,6 +132,7 @@ function loadReopenCourse({ courses, selected, filter, confirmAnswer = true, fai
     teacherClasses: courses,
     selectedCourseId: String(selected),
     courseToOpen: null,
+    chosenTeacherId: null,
     window: {
       confirm(message) {
         seen.confirm.push(message);
@@ -163,6 +164,8 @@ function loadReopenCourse({ courses, selected, filter, confirmAnswer = true, fai
   for (const name of [
     "filterCourses",
     "syncCourseSelect",
+    "hiddenCoursesHtml",
+    "otherChosenTeacher",
     "getSelectedCourse",
     "renderCourseDetailPanel",
     "endCourseButtonHtml",

@@ -237,6 +237,23 @@ test("a teacher with no Class, and a failed load of the Classes, each show a not
   assert.match(page.text("logs"), /問題30/);
 });
 
+test("a status filter that hides every Class of another teacher: the notice has the name", async () => {
+  const { page } = await openMonitor();
+  await page.choose("monitorStatusFilter", "ended");
+  assert.equal(page.text("monitorCoursesNotice"), "");
+  await page.choose("teacherSelect", CHEN);
+  assert.equal(page.text("monitorCoursesNotice"), "陳老師 沒有符合篩選條件的課程。");
+  await page.choose("monitorStatusFilter", "active");
+  assert.equal(page.text("monitorCoursesNotice"), "");
+  assert.match(page.text("logs"), /問題30/);
+});
+
+test("a teacher whose Classes the status filter hides sees no notice", async () => {
+  const { page } = await openMonitor(WANG);
+  await page.choose("monitorStatusFilter", "ended");
+  assert.equal(page.text("monitorCoursesNotice"), "");
+});
+
 test("WebMCP with no Class named uses the Class and the Class Session of this page", async () => {
   const { server, page } = await openMonitor();
   const context = () => ({ ...page.tools.get("get_portal_working_context").execute().working_context });

@@ -405,6 +405,7 @@
     let teachersError = '';
     let teacherOptionsHtml = '';
     let chosenTeacherId = null;   // null: the signed-in person
+    let teacherChoiceVersion = 0;  // grows with each choice, also of the same teacher
     let teacherClasses = [];
     let teacherClassesLoading = false;
     let teacherClassesError = '';
@@ -423,6 +424,12 @@
     const PORTAL_THEME_KEY = 'portal-theme';
 
     function getPortalWorkingContext() {
+      // The model settings page hides 我的課程, where a different Class can be selected.
+      const target = adminStanding && modelSettingsPage && window.VansModelSettings.page.targetFromUrl(location.search);
+      if (target && target.classId) {
+        const course = teacherClasses.find((item) => item.id === target.classId);
+        return { class_id: target.classId, class_name: course ? course.name : null };
+      }
       return window.VansPortalWebMcp.readWorkingContext({
         document,
         classes: teacherClasses,
@@ -1966,8 +1973,12 @@
     async function chooseTeacher(teacherId) {
       const id = Number(teacherId);
       const chosen = id === currentUserId ? null : id;
-      if (chosen !== chosenTeacherId) courseToOpen = null;
+      if (chosen !== chosenTeacherId) {
+        courseToOpen = null;
+        document.getElementById('courseSearch').value = '';
+      }
       chosenTeacherId = chosen;
+      teacherChoiceVersion += 1;
       const loaded = loadTeacherClasses();
       teacherClasses = [];
       teacherClassesLoading = true;
@@ -2090,6 +2101,12 @@
       return `<p class="hint">${other ? `${escapeHtml(teacherLabel(other))} 還沒有課程。` : '尚無課程，請先建立。'}</p>`;
     }
 
+    // The hint when the filters hide every Class of another teacher, else ''.
+    function hiddenCoursesHtml(filtered) {
+      const other = teacherClasses.length && !filtered.length && otherChosenTeacher();
+      return other ? `<p class="hint">${escapeHtml(teacherLabel(other))} 沒有符合篩選條件的課程。</p>` : '';
+    }
+
     // The model settings page (ADR 0122) takes the place of the tabs while the URL names a Class
     // Session or the Router Model Template: /portal?model_settings=<class id>/<session id>,
     // template/course or template/key. The buttons of the Portal call this with that value.
@@ -2104,11 +2121,13 @@
     async function chooseTeacherFromUrl() {
       const target = window.VansModelSettings.page.targetFromUrl(location.search);
       if (!adminStanding || !target || target.template || teacherClasses.some((item) => item.id === target.classId)) return;
+      const version = teacherChoiceVersion;
       try {
         // The names of the teachers tell if two of them have the same name.
         const [classes] = await Promise.all([api('/admin/classes'), loadTeachers()]);
         const course = (classes.items || []).find((item) => item.id === target.classId);
-        if (course) await chooseTeacher(course.teacher_id);
+        // A teacher that the admin chose in the meantime stays.
+        if (course && version === teacherChoiceVersion) await chooseTeacher(course.teacher_id);
       } catch (_) { /* The page opens without the name of the teacher. */ }
     }
 
@@ -2200,6 +2219,8 @@
       }
       selectedCourseId = select.value;
       renderCourseDetailPanel();
+      const hiddenHint = hiddenCoursesHtml(filtered);
+      if (hiddenHint) document.getElementById('courseDetail').innerHTML = hiddenHint;
     }
 
     function onCourseFilterChange() {
@@ -2308,10 +2329,10 @@
       // A teacher's own page with no Class stays empty, as for a person who is not an admin.
       const needsNotice = !teacherClasses.length
         && (teacherClassesLoading || teacherClassesError || otherChosenTeacher());
-      document.getElementById('monitorCoursesNotice').innerHTML = needsNotice ? noCoursesHtml() : '';
       const statusEl = document.getElementById('monitorStatusFilter');
       const status = statusEl ? statusEl.value : 'active';
       const filtered = filterCourses(teacherClasses, status, '');
+      document.getElementById('monitorCoursesNotice').innerHTML = needsNotice ? noCoursesHtml() : hiddenCoursesHtml(filtered);
       const select = document.getElementById('monitorClassId');
       const previous = select.value;
       // The results of a Class that these Classes do not have belong to another teacher.

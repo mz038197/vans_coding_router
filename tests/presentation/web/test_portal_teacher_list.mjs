@@ -245,6 +245,49 @@ test("a teacher with no Class: the hint has the name", async () => {
   assert.equal(page.text("courseDetail"), "王小明（new@example.com） 還沒有課程。");
 });
 
+// What the admin does in the search field.
+async function search(page, text) {
+  page.type("courseSearch", text);
+  await page.input("courseSearch");
+}
+
+test("the search text goes away when the chosen teacher changes, and stays after a reload", async () => {
+  const { page } = await openCourses();
+  await search(page, "管理員");
+  await page.choose("teacherSelect", WANG);
+  assert.equal(page.element("courseSearch").value, "");
+  assert.match(page.text("courseDetail"), /王的 AI 課/);
+
+  await search(page, "Python");
+  await page.refresh();
+  assert.equal(page.element("courseSearch").value, "Python");
+  await page.choose("teacherSelect", ADMIN);
+  assert.equal(page.element("courseSearch").value, "");
+  assert.match(page.text("courseDetail"), /管理員的課/);
+});
+
+test("a filter that hides every Class of another teacher: the hint has the name", async () => {
+  const { server, page } = await openCourses();
+  server.courses.find((item) => item.id === 30).status = "ended";
+  await page.choose("teacherSelect", CHEN);
+  assert.equal(page.text("courseDetail"), "陳老師 沒有符合篩選條件的課程。");
+  await page.choose("courseStatusFilter", "all");
+  assert.match(page.text("courseDetail"), /陳的課/);
+  await search(page, "沒有這門課");
+  assert.equal(page.text("courseDetail"), "陳老師 沒有符合篩選條件的課程。");
+  await search(page, "");
+  await page.choose("courseSelect", "");
+  assert.equal(page.text("courseDetail"), "請選擇課程");
+});
+
+test("a filter that hides every own Class shows no name, for an admin and for a teacher", async () => {
+  for (const me of [ADMIN, WANG]) {
+    const { page } = await openCourses({ me });
+    await search(page, "沒有這門課");
+    assert.equal(page.text("courseDetail"), "請選擇課程");
+  }
+});
+
 test("a failed load of the Classes shows the error, and 再試一次 loads them", async () => {
   const { server, page } = await openCourses();
   const path = `/teacher/classes?teacher_id=${CHEN}`;

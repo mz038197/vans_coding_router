@@ -195,3 +195,81 @@ test("預設模型設定 is the admin's own, and goes back to the tab that opene
   assert.equal(page.isShown("keyTab"), true);
   assert.deepEqual(page.requests.filter(({ path }) => /router-model-template\?/.test(path)), []);
 });
+
+/* ---------- The default Class of WebMCP on the model settings page ---------- */
+
+const workingContext = (page) => ({ ...page.tools.get("get_portal_working_context").execute().working_context });
+
+// The Class that gets a new Class Session when the call names no Class.
+async function classOfNewSession(page) {
+  await page.tools.get("create_class_session").execute({ name: "新的一堂", session_at: "2026-01-01T01:00:00Z", expires_at: "2026-01-01T02:00:00Z" });
+  const { path } = page.requests.filter(({ method }) => method === "POST").at(-1);
+  return Number(path.match(/^\/teacher\/classes\/(\d+)\/sessions$/)[1]);
+}
+
+for (const [name, classId, className] of [
+  ["another teacher's Class", 21, "王的 Python 課"],
+  ["another teacher's ended Class", 22, "王的舊課"],
+  ["the admin's own Class", 10, "管理員的課"],
+  ["the admin's own ended Class", 11, "管理員的舊課"],
+]) {
+  test(`WebMCP uses the Class of the model settings page that the address opens, and after the return: ${name}`, async () => {
+    const { page } = await open({ search: `?model_settings=${classId}/${classId * 10}` });
+    assert.deepEqual(workingContext(page), { class_id: classId, class_name: className });
+    assert.equal(await classOfNewSession(page), classId);
+    await leaveModelSettings(page);
+    assert.deepEqual(workingContext(page), { class_id: classId, class_name: className });
+    assert.equal(await classOfNewSession(page), classId);
+  });
+}
+
+test("WebMCP uses the Class of the model settings page that a button opens, and after the return the Class on the page", async () => {
+  const { page } = await openAdminTable();
+  await pressSessions(page, "王的 Python 課");
+  await page.press("模型設定");
+  assert.equal(workingContext(page).class_id, 21);
+  assert.equal(await classOfNewSession(page), 21);
+  await leaveModelSettings(page);
+  assert.equal(workingContext(page).class_id, 21);
+  await page.choose("courseSelect", 20);
+  assert.equal(workingContext(page).class_id, 20);
+});
+
+test("WebMCP uses the Class of the model settings page also when its owner cannot be read", async () => {
+  const server = makeServer();
+  server.failures["/admin/classes"] = "伺服器錯誤";
+  const page = await openPortal({ respond: server.respond, search: "?model_settings=21/210" });
+  assert.deepEqual(workingContext(page), { class_id: 21, class_name: null });
+});
+
+test("預設模型設定 has no Class: WebMCP keeps the Class of 我的課程", async () => {
+  const { page } = await openAdminTable();
+  await pressSessions(page, "管理員的舊課");
+  await page.press("預設模型設定");
+  assert.equal(workingContext(page).class_id, 11);
+});
+
+/* ---------- A late answer for the owner of the Class in the address ---------- */
+
+for (const [name, chosen] of [["陳老師", [CHEN]], ["我自己", [CHEN, ADMIN]]]) {
+  test(`the teacher that the admin chose stays when the owner of the Class in the address comes late: ${name}`, async () => {
+    const server = makeServer();
+    let release;
+    const late = new Promise((done) => { release = done; });
+    const page = await openPortal({
+      search: "?model_settings=21/210",
+      async respond(method, path) {
+        if (path === "/admin/classes") await late;
+        return server.respond(method, path);
+      },
+    });
+    await page.press("我的課程");
+    for (const id of chosen) await page.choose("teacherSelect", id);
+    release();
+    await page.settle();
+    assert.equal(page.selected("teacherSelect"), name);
+    assert.match(page.text("modelSettingsPage"), /課堂21/);
+    await leaveModelSettings(page);
+    assert.equal(page.selected("teacherSelect"), name);
+  });
+}

@@ -253,6 +253,8 @@ export async function openPortal({ respond, confirm = () => true, search = "" })
     options: (id) => element(id).options.map((option) => option.textContent.trim()),
     selected: (id) => element(id).options.find((option) => option.value === element(id).value)?.textContent.trim() ?? "",
     type: (id, value) => { element(id).value = value; },
+    // The page hears that the person typed in this field.
+    input: (id) => fire(element(id), element(id).attrs.oninput),
     async press(text) {
       const [button] = buttons(text);
       if (!button) throw new Error(`no button ${text} on the page`);

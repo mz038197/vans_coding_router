@@ -72,6 +72,7 @@ function loadTeacherTabFns() {
     "syncTeacherClassViews",
     "otherChosenTeacher",
     "noCoursesHtml",
+    "hiddenCoursesHtml",
     "portalStanding",
     "refresh",
     "reloadSessionViews",
