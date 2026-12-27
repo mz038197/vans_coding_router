@@ -17,17 +17,21 @@ _NOISE_TAG_PATTERNS = (
 )
 _ATTACHMENT_ID_PATTERN = re.compile(r"""id=["'](?:prompt:)?([^"']+)["']""", re.IGNORECASE)
 _ATTACHMENT_PATH_PATTERN = re.compile(r"""filePath=["']([^"']+)["']""", re.IGNORECASE)
-# An image written inside text. "\\/" is a slash that JSON escaped; a lone backslash ends the image.
-_IMAGE_DATA_URL_PATTERN = re.compile(
-    r"data:image/[\w.+-]{1,50}(?:;[\w=.+-]{1,50}){0,5};base64,(?:[A-Za-z0-9+/=_%-]+|\\/)*", re.IGNORECASE
+# Base64 inside text. JSON can escape a slash as "\/", and some encoders start a new line inside the data.
+_BASE64_DATA = r"(?:[A-Za-z0-9+/=_%-]+|\\{1,3}/|(?:\r?\n|\\{1,3}n)(?=[A-Za-z0-9+/]{60}))+"
+# An image inside text: a data URL, or long bare base64 that starts as a PNG, JPEG, GIF or WebP file does.
+_IMAGE_IN_TEXT_PATTERN = re.compile(
+    r"(?i:data:image\\{0,3}/[\w.+-]{1,50}(?:;[\w=.+-]{1,50}){0,5};base64,)" + _BASE64_DATA
+    + r"|(?<![A-Za-z0-9+/])(?:iVBORw0KGgo|\\{0,3}/9j\\{0,3}/|R0lGOD|UklGR[A-Za-z0-9+/]{7}RUJQ)"
+    + r"(?=[A-Za-z0-9+/\\]{100})" + _BASE64_DATA
 )
 IMAGE_LABEL = "（圖片，未儲存）"
 
 
 def without_images(value: Any) -> Any:
-    """The same value with IMAGE_LABEL where an image was: an image part, or a data URL inside text."""
+    """The same value with IMAGE_LABEL where an image was: an image part, or base64 inside text."""
     if isinstance(value, str):
-        return _IMAGE_DATA_URL_PATTERN.sub(IMAGE_LABEL, value)
+        return _IMAGE_IN_TEXT_PATTERN.sub(IMAGE_LABEL, value)
     if isinstance(value, list):
         return [without_images(item) for item in value]
     if isinstance(value, dict):
@@ -172,11 +176,20 @@ def _extract_tagged_user_text(content: str) -> str | None:
     return None
 
 
-def _truncate_preview(text: str) -> str:
-    if len(text) <= PREVIEW_MAX_LEN:
+def _truncate_preview(text: str, max_len: int = PREVIEW_MAX_LEN) -> str:
+    if len(text) <= max_len:
         return text
-    keep = PREVIEW_MAX_LEN - len(PREVIEW_TRUNCATED_SUFFIX)
+    keep = max_len - len(PREVIEW_TRUNCATED_SUFFIX)
     return text[:keep] + PREVIEW_TRUNCATED_SUFFIX
+
+
+def _preview_with_image_label(preview: str, content: str) -> str:
+    """The cut preview; it still ends with IMAGE_LABEL when the message has an image that the cut left out."""
+    truncated = _truncate_preview(preview)
+    if IMAGE_LABEL not in content or IMAGE_LABEL in truncated:
+        return truncated
+    ending = f"\n{IMAGE_LABEL}"
+    return _truncate_preview(preview, PREVIEW_MAX_LEN - len(ending)) + ending
 
 
 def _is_user_like_message(msg: dict[str, Any]) -> bool:
@@ -189,8 +202,6 @@ def _is_user_like_message(msg: dict[str, Any]) -> bool:
 def _preview_from_content(content: str) -> str | None:
     extracted = _extract_tagged_user_text(content)
     if extracted:
-        if IMAGE_LABEL in content and IMAGE_LABEL not in extracted:
-            return f"{extracted}\n{IMAGE_LABEL}"
         return extracted
 
     cleaned = strip_copilot_noise(content)
@@ -213,7 +224,7 @@ def build_message_preview(messages: list[dict[str, Any]]) -> str:
         content = content_to_str(msg.get("content"))
         preview = _preview_from_content(content)
         if preview:
-            return _truncate_preview(preview)
+            return _preview_with_image_label(preview, content)
 
     for msg in reversed(messages):
         content = content_to_str(msg.get("content")).strip()
@@ -242,6 +253,8 @@ TOOL_CALLS_ONLY_LABEL = "[僅 tool_calls]"
 
 
 def truncate_log_text(text: str) -> tuple[str, bool]:
+    """Images go first, so that a large one does not push the text after it over the limit."""
+    text = without_images(text)
     if len(text) <= RESPONSE_LOG_MAX_CHARS:
         return text, False
     keep = RESPONSE_LOG_MAX_CHARS - len(LOG_TRUNCATED_SUFFIX)

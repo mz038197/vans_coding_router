@@ -10,7 +10,6 @@ from src.infrastructure.logging.message_preview import (
     CHAT_COMPLETIONS_PATH,
     DECISIONS_PATH,
     EMBEDDINGS_PATH,
-    IMAGE_LABEL,
     IMAGES_PATH,
     REALTIME_PATH,
     RESPONSES_PATH,
@@ -1830,16 +1829,14 @@ def _decision_state_part_text(part: Any) -> str:
     if isinstance(part, str):
         return part
     if isinstance(part, dict):
-        part_type = part.get("type")
-        if part_type == "text" and isinstance(part.get("text"), str):
+        if part.get("type") == "text" and isinstance(part.get("text"), str):
             return part["text"]
-        if isinstance(part_type, str) and "image" in part_type:
-            return IMAGE_LABEL
     return _compact_json(part)
 
 
 def _decision_state_text(state: Any) -> str:
     """Text is kept, each image part becomes a stand-in, any other shape is compact JSON."""
+    state = without_images(state)
     if isinstance(state, str):
         return state
     if isinstance(state, list):

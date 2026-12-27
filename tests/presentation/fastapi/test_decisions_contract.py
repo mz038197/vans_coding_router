@@ -533,7 +533,7 @@ def test_decision_state_images_become_a_stand_in_and_objects_compact_json(tmp_pa
     with_object = client.post(
         "/v1/decisions",
         headers=headers,
-        json={**_DECISION_BODY, "state": {"訂單": 42, "狀態": "失敗"}},
+        json={**_DECISION_BODY, "state": {"訂單": 42, "狀態": "失敗", "照片": {"type": "image", "data": "iVBORw0KGgoAAAA"}}},
     )
     assert with_object.status_code == 200
 
@@ -543,7 +543,7 @@ def test_decision_state_images_become_a_stand_in_and_objects_compact_json(tmp_pa
     details = [repo.get_prompt_log(_teacher_of(repo)["id"], klass["id"], log["id"]) for log in logs]
     stored = json.dumps([logs, details], ensure_ascii=False, default=str)
     assert "學生上傳的商品照片\n（圖片，未儲存）" in raw_prompts
-    assert '{"訂單":42,"狀態":"失敗"}' in raw_prompts
+    assert '{"訂單":42,"狀態":"失敗","照片":{"type":"text","text":"（圖片，未儲存）"}}' in raw_prompts
     assert "base64" not in stored
     assert "iVBORw0KGgo" not in stored
 

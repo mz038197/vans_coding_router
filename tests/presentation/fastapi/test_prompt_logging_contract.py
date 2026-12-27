@@ -1,4 +1,5 @@
 import json
+import time
 
 import pytest
 from fastapi import FastAPI
@@ -7,6 +8,7 @@ from fastapi.testclient import TestClient
 from src.application.use_cases.api_use_case import ApiUseCase
 from src.application.use_cases.auth_use_case import AuthUseCase
 from src.infrastructure.config import AuthSettings, DatabaseSettings, RouterSettings
+from src.infrastructure.logging.message_preview import without_images
 from src.infrastructure.repositories.sqlite_router_repository import SqliteRouterRepository
 from src.presentation.fastapi.error_handlers import register_error_handlers
 from src.presentation.fastapi.middleware.api_key_middleware import ApiKeyMiddleware
@@ -257,3 +259,69 @@ def test_prompt_log_replaces_an_image_written_inside_text(tmp_path):
     assert json.loads(logged[1]["tool_calls"][0]["function"]["arguments"]) == {"url": "（圖片，未儲存）"}
     assert json.loads(logged[2]["content"]) == {"url": "（圖片，未儲存）", "ok": True}
     assert logged[3]["content"] == "![貓](（圖片，未儲存）) 畫好了"
+
+
+LONG_IMAGE_BYTES = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB" * 6
+
+
+@pytest.mark.parametrize(
+    ("tool_result", "expected"),
+    [
+        (f'{{"url":"data:image\\/png;base64,{IMAGE_BYTES}"}}', '{"url":"（圖片，未儲存）"}'),
+        (f'[{{"type":"image","data":"{LONG_IMAGE_BYTES}"}}]', '[{"type":"image","data":"（圖片，未儲存）"}]'),
+        (f"/9j/{LONG_IMAGE_BYTES} 完成", "（圖片，未儲存） 完成"),
+        (f"data:image/png;base64,{LONG_IMAGE_BYTES}\n{LONG_IMAGE_BYTES}\n完成", "（圖片，未儲存）\n完成"),
+        ("寫法是 data:image/png;base64, 開頭", "寫法是 data:image/png;base64, 開頭"),
+        ("iVBORw0KGgo 是 PNG 的開頭", "iVBORw0KGgo 是 PNG 的開頭"),
+    ],
+    ids=["escaped-slash", "part-as-json-text", "bare-jpeg", "wrapped-lines", "only-the-url-start", "only-the-png-start"],
+)
+def test_prompt_log_of_a_tool_result_replaces_only_image_content(tmp_path, tool_result, expected):
+    client, repo, _gateway = _sqlite_api_client(tmp_path)
+    _teacher, _klass, _session, _student, headers = _student_in_session(repo)
+    messages = [{"role": "user", "content": "拍照"}, {"role": "tool", "tool_call_id": "c1", "content": tool_result}]
+
+    response = client.post(
+        "/v1/chat/completions", headers=headers, json={"model": CHAT_BODY["model"], "messages": messages}
+    )
+
+    assert response.status_code == 200
+    assert json.loads(_stored_log(repo)["messages_json"])[1]["content"] == expected
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_prompt_log_keeps_the_reply_text_after_a_large_image(tmp_path, stream):
+    client, repo, gateway = _sqlite_api_client(tmp_path)
+    _teacher, _klass, _session, _student, headers = _student_in_session(repo)
+    reply = f"前文 data:image/png;base64,{'A' * 200_000} 後文"
+    gateway.nonstream_response["choices"][0]["message"]["content"] = reply
+    chunk = {"choices": [{"index": 0, "delta": {"content": reply}}]}
+    gateway.stream_chunks = [f"data: {json.dumps(chunk)}\n\n".encode(), b"data: [DONE]\n\n"]
+
+    response = client.post("/v1/chat/completions", headers=headers, json={**CHAT_BODY, "stream": stream})
+
+    assert response.status_code == 200
+    assert _stored_log(repo)["response_preview"] == "前文 （圖片，未儲存） 後文"
+
+
+@pytest.mark.parametrize("call", [_chat_call, _responses_call])
+def test_preview_of_a_long_question_still_shows_the_stand_in(tmp_path, call):
+    client, repo, _gateway = _sqlite_api_client(tmp_path)
+    _teacher, _klass, _session, _student, headers = _student_in_session(repo)
+    path, body = call("長" * 600, object())
+
+    assert client.post(path, headers=headers, json=body).status_code == 200
+
+    preview = _stored_log(repo)["message_preview"]
+    assert preview.startswith("長長長")
+    assert preview.endswith("\n（圖片，未儲存）")
+    assert len(preview) <= 500
+
+
+def test_a_long_run_of_backslashes_does_not_slow_the_log_down():
+    text = "\\" * 200_000
+
+    started = time.perf_counter()
+
+    assert without_images(text) == text
+    assert time.perf_counter() - started < 5
