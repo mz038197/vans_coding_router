@@ -385,6 +385,7 @@ function loadDetailPanel(course) {
     document: { getElementById: (id) => (id === "courseDetail" ? detail : null) },
     renderStatusTag: () => "",
     endCourseButtonHtml: () => "",
+    reopenCourseButtonHtml: () => "",
     defaultDatetimeLocalValue: () => "2026-12-15T18:00",
     defaultSessionEndValue: () => "2026-12-15T20:00",
     loadClassSessions: async () => {},
