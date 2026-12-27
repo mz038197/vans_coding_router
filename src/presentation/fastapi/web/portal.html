@@ -405,7 +405,6 @@
     let teachersError = '';
     let teacherOptionsHtml = '';
     let chosenTeacherId = null;   // null: the signed-in person
-    let waitingAddress = null;    // the Class Session in the address, while its teacher loads
     let teacherClasses = [];
     let teacherClassesLoading = false;
     let teacherClassesError = '';
@@ -425,7 +424,8 @@
 
     function getPortalWorkingContext() {
       // The model settings page hides 我的課程, where a different Class can be selected.
-      const target = adminStanding && modelSettingsPage && window.VansModelSettings.page.targetFromUrl(location.search);
+      const isOpen = !document.getElementById('modelSettingsPage').hidden;
+      const target = adminStanding && isOpen && window.VansModelSettings.page.targetFromUrl(location.search);
       if (target && target.classId) {
         const course = teacherClasses.find((item) => item.id === target.classId);
         return { class_id: target.classId, class_name: course ? course.name : null };
@@ -1973,11 +1973,6 @@
     async function chooseTeacher(teacherId) {
       const id = Number(teacherId);
       const chosen = id === currentUserId ? null : id;
-      if (waitingAddress) {
-        // A later choice wins: the page in the address does not open any more.
-        waitingAddress = null;
-        history.replaceState(null, '', location.pathname);
-      }
       if (chosen !== chosenTeacherId) {
         courseToOpen = null;
         document.getElementById('courseSearch').value = '';
@@ -2115,7 +2110,6 @@
     // Session or the Router Model Template: /portal?model_settings=<class id>/<session id>,
     // template/course or template/key. The buttons of the Portal call this with that value.
     function openModelSettings(target) {
-      waitingAddress = null;
       history.replaceState(null, '', `${location.pathname}?model_settings=${target}`);
       openModelSettingsFromUrl();
       scrollTo(0, 0);
@@ -2123,25 +2117,27 @@
     }
 
     // At the start of the page. The address can name a Class Session of another teacher: then the
-    // admin works with that teacher. If the admin chooses a teacher or opens a different model
-    // settings page during the wait, `waitingAddress` changes, and the address does nothing.
+    // admin works with that teacher. The model settings page covers the tabs during the wait, so the
+    // admin cannot do something else that this would undo.
     async function openModelSettingsAtStart() {
       const target = window.VansModelSettings.page.targetFromUrl(location.search);
       if (adminStanding && target && !target.template && !teacherClasses.some((item) => item.id === target.classId)) {
-        waitingAddress = target;
+        showModelSettingsHost().innerHTML = '<p class="ms-hint">載入中…</p>';
         const ownerId = await readClassOwner(target.classId);
-        if (waitingAddress !== target) return;
-        if (ownerId) {
-          // This choice is not a later one, so the address stays.
-          waitingAddress = null;
-          const chosen = chooseTeacher(ownerId);
-          waitingAddress = target;
-          await chosen;
-          if (waitingAddress !== target) return;
+        if (ownerId && !(await chooseTeacher(ownerId))) {
+          // A refresh() can take the place of the load. The page needs the Classes for the names.
+          while (teacherClassesLoading) await loadTeacherClasses();
         }
-        waitingAddress = null;
       }
       openModelSettingsFromUrl();
+    }
+
+    // Shows the place of the model settings page. The CSS then hides the tabs and the menu.
+    function showModelSettingsHost() {
+      const host = document.getElementById('modelSettingsPage');
+      host.hidden = false;
+      document.body.classList.add('has-model-settings');
+      return host;
     }
 
     // Null when the owner is not known. The page then opens without the name of the teacher.
@@ -2158,10 +2154,8 @@
     function openModelSettingsFromUrl() {
       const { page } = window.VansModelSettings;
       const target = page.targetFromUrl(location.search);
-      const host = document.getElementById('modelSettingsPage');
       if (!target || document.getElementById('teacher').classList.contains('hidden')) return;
-      host.hidden = false;
-      document.body.classList.add('has-model-settings');
+      const host = showModelSettingsHost();
       modelSettingsPage = page.mount({
         host,
         source: target.template

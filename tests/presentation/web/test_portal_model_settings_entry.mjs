@@ -20,7 +20,7 @@ function functionOf(name) {
   return found[0];
 }
 
-const ENTRY_FUNCTIONS = ["openModelSettings", "openModelSettingsFromUrl", "modelSettingsPlace", "leaveModelSettings"];
+const ENTRY_FUNCTIONS = ["openModelSettings", "openModelSettingsFromUrl", "showModelSettingsHost", "modelSettingsPlace", "leaveModelSettings"];
 
 // The functions of the Portal, with only the elements that they use. `tab` is the tab on the screen.
 // `rows` are the settings buttons on the screen, as `<tab> <session id>`.

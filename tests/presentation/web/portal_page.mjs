@@ -128,7 +128,8 @@ class Node {
     });
   }
   matchesOne(selector) {
-    return [...selector.matchAll(/^[\w-]+|#[\w-]+|\.[\w-]+|\[([\w-]+)(?:="([^"]*)")?\]/g)].every(([part, name, value]) => {
+    return [...selector.matchAll(/^\*|^[\w-]+|#[\w-]+|\.[\w-]+|\[([\w-]+)(?:="([^"]*)")?\]/g)].every(([part, name, value]) => {
+      if (part === "*") return true;
       if (part[0] === "#") return this.id === part.slice(1);
       if (part[0] === ".") return this.classList.contains(part.slice(1));
       if (part[0] === "[") return name in this.attrs && (value === undefined || this.attrs[name] === value);
@@ -139,12 +140,19 @@ class Node {
   querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
   closest(selector) { return this.matches(selector) ? this : this.parentNode?.closest?.(selector) ?? null; }
 
+  // The rule at the top of model_settings/page.css: the model settings page takes the place of the rest.
+  get isCovered() {
+    if (!this.matches(".has-model-settings .teacher-menu-button, .has-model-settings .page-main *")) return false;
+    if (this.classList.contains("teacher-menu-button")) return true;
+    return this.parentNode.classList.contains("page-main") && !this.matches(".model-settings, .portal-session-notice");
+  }
+  get isHidden() { return Boolean(this.hidden) || this.classList.contains("hidden") || this.isCovered; }
   get shown() {
-    for (let at = this; at; at = at.parentNode) if (at.hidden || at.classList.contains("hidden")) return false;
+    for (let at = this; at; at = at.parentNode) if (at.isHidden) return false;
     return true;
   }
   shownText() {
-    if (this.hidden || this.classList.contains("hidden")) return "";
+    if (this.isHidden) return "";
     return this.childNodes.map((child) => (typeof child === "string" ? child : child.shownText())).join(" ");
   }
 }
