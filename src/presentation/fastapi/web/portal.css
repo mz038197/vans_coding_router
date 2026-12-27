@@ -2193,7 +2193,8 @@
     }
     .session-form-compact input { margin: 0; }
     .session-form-compact .session-name-input { width: 16rem; max-width: 100%; }
-    .course-detail-header .end-course-btn { margin-left: auto; }
+    .course-detail-header .end-course-btn,
+    .course-detail-header .reopen-course-btn { margin-left: auto; }
 
     .session-layout-split {
       display: grid;

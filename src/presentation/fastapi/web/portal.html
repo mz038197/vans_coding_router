@@ -2067,6 +2067,7 @@
           ${renderStatusTag('course', course.status)}
           <span class="hint hint-inline">${course.member_count ?? 0} 位成員</span>
           ${endCourseButtonHtml(course)}
+          ${reopenCourseButtonHtml(course)}
         </div>
         <div id="courseTotals" class="course-totals" aria-live="polite"></div>
         ${ended ? '<p class="hint">此課程已結束，無法新增課堂。</p>' : `
@@ -4282,6 +4283,27 @@ snippets:
       const path = course?.teacher_id === currentUserId ? `/teacher/classes/${id}` : `/admin/classes/${id}`;
       await api(path, {method:'PATCH', body: JSON.stringify({status:'ended'})});
       await refresh();
+    }
+
+    // 重新開啟: only for an admin, on every ended course, also one of another teacher.
+    function reopenCourseButtonHtml(course) {
+      if (course?.status !== 'ended' || !currentRoles.includes('admin')) return '';
+      return `<button type="button" class="btn-secondary reopen-course-btn" onclick="reopenCourse(${course.id})">重新開啟</button>`;
+    }
+
+    async function reopenCourse(id) {
+      const course = teacherClasses.find(c => c.id === id);
+      const courseName = course?.name || `#${id}`;
+      if (!window.confirm(`確定要重新開啟課程「${courseName}」嗎？\n\n課程會變回進行中，結束日期不變。`)) return;
+      try {
+        await api(`/admin/classes/${id}`, {method:'PATCH', body: JSON.stringify({status:'active'})});
+        // The 已結束 filter would hide the course now, and the page would go to a different course.
+        const filter = document.getElementById('courseStatusFilter');
+        if (filter.value === 'ended' && selectedCourseId === String(id)) filter.value = 'active';
+        await refresh();
+      } catch (err) {
+        alert(err.message || String(err));
+      }
     }
 
     function filterUsageBySession(items, sessionId) {
