@@ -395,3 +395,35 @@ def test_an_image_with_indented_lines_or_url_safe_data_is_replaced_whole(encode,
             for next_line in next_lines:
                 text = f"看{line_break}{start}{image}{line_break}{next_line}"
                 assert without_images(text) == f"看{line_break}{LABEL}{line_break}{next_line}", text
+
+
+@pytest.mark.parametrize("line_break", ["\n", "\r\n", "\n    ", "\\n"])
+@pytest.mark.parametrize("first", [0, 1, 11, 20, 39])
+def test_an_image_with_little_data_on_its_first_line_is_replaced_whole(first, line_break):
+    for size in (*range(100, 130), *range(1000, 1010)):
+        for file in _image_files(size):
+            data = base64.b64encode(file).decode()
+            lines = [data[:first], *(data[at:at + 76] for at in range(first, len(data), 76))]
+            text = f'<img src="data:image/png;base64,{line_break.join(lines)}{line_break}done'
+            assert without_images(text) == f'<img src="{LABEL}{line_break}done', text
+
+
+@pytest.mark.parametrize("start", ["", "data:image\\u002Fpng;base64,"])
+@pytest.mark.parametrize("line_break", ["", "\\n"])
+def test_an_image_with_json_escapes_in_its_data_is_replaced_whole(start, line_break):
+    for size in (*range(100, 130), *range(1000, 1010)):
+        for file in _image_files(size):
+            data = base64.b64encode(file).decode()
+            lines = [data[at:at + 76] for at in range(0, len(data), 76)]
+            image = line_break.join(lines)
+            for character in "/+=":
+                image = image.replace(character, f"\\u{ord(character):04X}")
+            text = f'{{"d":"{start}{image}\\ndone"}}'
+            assert without_images(text) == f'{{"d":"{LABEL}\\ndone"}}', text
+
+
+@pytest.mark.parametrize("space", [" ", "\t", "  "])
+def test_an_image_after_a_space_in_its_data_url_is_replaced(space):
+    data = base64.b64encode(b"<svg>" + b"a" * 90 + b"</svg>").decode()
+
+    assert without_images(f"看 data:image/svg+xml;base64,{space}{data} 這張") == f"看 {LABEL} 這張"

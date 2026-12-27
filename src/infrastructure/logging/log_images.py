@@ -8,20 +8,31 @@ from typing import Any
 IMAGE_LABEL = "（圖片，未儲存）"
 _IMAGE_PART_TYPES = frozenset({"image", "image_url", "input_image"})
 
-# JSON can escape a slash as "\/" and a new line as "\n".
-_FIRST_LINE = r"(?P<data>(?:[A-Za-z0-9+/=_%-]|\\{1,3}/){40,}+)"
+# JSON can escape a slash as "\/" or "\u002F", "+" and "=" in the same way, and a new line as "\n".
+_SLASH = r"(?:\\{0,3}/|\\{1,3}u002[Ff])"
+_ESCAPED = r"\\{1,3}(?:/|u002[BbFf])"
+_ESCAPED_EQUALS = r"\\{1,3}u003[Dd]"
+_FIRST_LINE_CHARACTER = rf"(?:[A-Za-z0-9+/=_%-]|{_ESCAPED}|{_ESCAPED_EQUALS})"
 # A line can be indented or quoted ("> "), and can have spaces at its end.
 _LINE_BREAK = r"(?:[ \t]{0,100}(?:\r?\n|(?:\\{1,3}r)?\\{1,3}n)(?:[ \t>]|\\{1,3}t){0,100})"
 _DATA_URL_START = (
-    rf"(?i:data:image\\{{0,3}}/[\w.+-]{{1,50}}(?:;[\w=.+-]{{1,50}}){{0,5}};base64,){_LINE_BREAK}?"
+    rf"(?i:data:image{_SLASH}[\w.+-]{{1,50}}(?:;[\w=.+-]{{1,50}}){{0,5}};base64,)(?:{_LINE_BREAK}|[ \t]{{1,100}})?"
 )
+# When the text around a data URL is wrapped too, its first line has only a little data.
+_SHORT_FIRST_LINE = rf"{_FIRST_LINE_CHARACTER}{{1,39}}+(?={_LINE_BREAK}{_FIRST_LINE_CHARACTER}{{40}})"
 # Without a data URL, the data must start as a PNG, JPEG, GIF or WebP file does.
 _BARE_START = (
     r"(?:(?<![A-Za-z0-9+/])|(?<=\\[nrt]))"
-    r"(?=iVBORw0KGgo|\\{0,3}/9j\\{0,3}/|_9j_|R0lGOD|UklGR[A-Za-z0-9+/_-]{7}RUJQ)"
+    rf"(?=iVBORw0KGgo|{_SLASH}9j{_SLASH}|_9j_|R0lGOD|UklGR[A-Za-z0-9+/_-]{{7}}RUJQ)"
 )
-_IMAGE_IN_TEXT = re.compile(rf"(?:{_DATA_URL_START}|{_BARE_START}){_FIRST_LINE}")
-_NEXT_LINE = re.compile(rf"{_LINE_BREAK}(?P<data>(?:[A-Za-z0-9+/_-]|\\{{1,3}}/)*+={{0,2}})(?=[\s\"'\\)]|$)")
+_IMAGE_IN_TEXT = re.compile(
+    rf"(?:{_DATA_URL_START}(?={_FIRST_LINE_CHARACTER}{{40}}|{_SHORT_FIRST_LINE})|{_BARE_START}(?={_FIRST_LINE_CHARACTER}{{40}}))"
+    rf"(?P<data>{_FIRST_LINE_CHARACTER}++)"
+)
+_NEXT_LINE = re.compile(
+    rf"{_LINE_BREAK}(?P<data>(?:[A-Za-z0-9+/_-]|{_ESCAPED})*+(?:=|{_ESCAPED_EQUALS}){{0,2}})(?=[\s\"'\\)]|$)"
+)
+_UNICODE_ESCAPE = re.compile(r"\\+u00(2[BbFf]|3[Dd])")
 _FILE_ENDS = ((b"\x89PNG", b"IEND\xaeB`\x82"), (b"\xff\xd8", b"\xff\xd9"), (b"GIF8", b"\x00;"))
 _URL_SAFE_TO_STANDARD = str.maketrans("-_", "+/", "\\")
 
@@ -49,24 +60,31 @@ def _text_without_images(text: str) -> str:
     return "".join([*kept, text[position:]])
 
 
+def _plain_base64(data: str) -> str:
+    """The data in the standard alphabet, without JSON escapes."""
+    unescaped = _UNICODE_ESCAPE.sub(lambda escape: chr(int(escape[1], 16)), data)
+    return unescaped.translate(_URL_SAFE_TO_STANDARD)
+
+
 def _image_end(text: str, first_line: re.Match[str]) -> int:
     """Where the image ends. Some encoders wrap the data: full lines of one width, then a shorter last line.
 
     A short line of text can look like that last line, so it counts only when it completes the image.
     """
-    data = first_line["data"].translate(_URL_SAFE_TO_STANDARD)
+    data = _plain_base64(first_line["data"])
     start, tail, length, width = data[:16], data[-20:], len(data), len(data)
     end = first_line.end()
     wrapped = False
     while match := _NEXT_LINE.match(text, end):
         complete = _is_complete(start, tail, length)
-        only_padding = not match["data"].strip("=")
+        line = _plain_base64(match["data"])
+        only_padding = not line.strip("=")
         separator = not match["data"].strip("-_" if complete else "-")
         if separator or (complete and not wrapped and not only_padding):
             break
-        line = match["data"].translate(_URL_SAFE_TO_STANDARD)
         next_tail, next_length = (tail + line)[-20:], length + len(line)
         if len(line) >= 40 and (len(line) == width or (not wrapped and len(line) > width)):
+            start = (start + line)[:16]
             tail, length, width, end, wrapped = next_tail, next_length, len(line), match.end(), True
             continue
         if (only_padding or not complete) and len(line) < width and _is_complete(start, next_tail, next_length):
