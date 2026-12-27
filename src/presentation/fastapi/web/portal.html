@@ -405,7 +405,7 @@
     let teachersError = '';
     let teacherOptionsHtml = '';
     let chosenTeacherId = null;   // null: the signed-in person
-    let teacherChoiceVersion = 0;  // grows with each choice, also of the same teacher
+    let waitingAddress = null;    // the Class Session in the address, while its teacher loads
     let teacherClasses = [];
     let teacherClassesLoading = false;
     let teacherClassesError = '';
@@ -1973,12 +1973,16 @@
     async function chooseTeacher(teacherId) {
       const id = Number(teacherId);
       const chosen = id === currentUserId ? null : id;
+      if (waitingAddress) {
+        // A later choice wins: the page in the address does not open any more.
+        waitingAddress = null;
+        history.replaceState(null, '', location.pathname);
+      }
       if (chosen !== chosenTeacherId) {
         courseToOpen = null;
         document.getElementById('courseSearch').value = '';
       }
       chosenTeacherId = chosen;
-      teacherChoiceVersion += 1;
       const loaded = loadTeacherClasses();
       teacherClasses = [];
       teacherClassesLoading = true;
@@ -2111,24 +2115,44 @@
     // Session or the Router Model Template: /portal?model_settings=<class id>/<session id>,
     // template/course or template/key. The buttons of the Portal call this with that value.
     function openModelSettings(target) {
+      waitingAddress = null;
       history.replaceState(null, '', `${location.pathname}?model_settings=${target}`);
       openModelSettingsFromUrl();
       scrollTo(0, 0);
       document.getElementById('modelSettingsPage').focus();
     }
 
-    // The address can name a Class Session of another teacher. Then the admin works with that teacher.
-    async function chooseTeacherFromUrl() {
+    // At the start of the page. The address can name a Class Session of another teacher: then the
+    // admin works with that teacher. If the admin chooses a teacher or opens a different model
+    // settings page during the wait, `waitingAddress` changes, and the address does nothing.
+    async function openModelSettingsAtStart() {
       const target = window.VansModelSettings.page.targetFromUrl(location.search);
-      if (!adminStanding || !target || target.template || teacherClasses.some((item) => item.id === target.classId)) return;
-      const version = teacherChoiceVersion;
+      if (adminStanding && target && !target.template && !teacherClasses.some((item) => item.id === target.classId)) {
+        waitingAddress = target;
+        const ownerId = await readClassOwner(target.classId);
+        if (waitingAddress !== target) return;
+        if (ownerId) {
+          // This choice is not a later one, so the address stays.
+          waitingAddress = null;
+          const chosen = chooseTeacher(ownerId);
+          waitingAddress = target;
+          await chosen;
+          if (waitingAddress !== target) return;
+        }
+        waitingAddress = null;
+      }
+      openModelSettingsFromUrl();
+    }
+
+    // Null when the owner is not known. The page then opens without the name of the teacher.
+    async function readClassOwner(classId) {
       try {
         // The names of the teachers tell if two of them have the same name.
         const [classes] = await Promise.all([api('/admin/classes'), loadTeachers()]);
-        const course = (classes.items || []).find((item) => item.id === target.classId);
-        // A teacher that the admin chose in the meantime stays.
-        if (course && version === teacherChoiceVersion) await chooseTeacher(course.teacher_id);
-      } catch (_) { /* The page opens without the name of the teacher. */ }
+        return (classes.items || []).find((item) => item.id === classId)?.teacher_id ?? null;
+      } catch (_) {
+        return null;
+      }
     }
 
     function openModelSettingsFromUrl() {
@@ -4852,8 +4876,7 @@ snippets:
     initLogin()
       .catch(() => showLoginShell());
     refresh()
-      .then(chooseTeacherFromUrl)
-      .then(openModelSettingsFromUrl)
+      .then(openModelSettingsAtStart)
       .catch(() => showLoginShell());
     portalSessionCheckTimer = setInterval(() => { checkPortalSession(); }, 15000);
   </script>

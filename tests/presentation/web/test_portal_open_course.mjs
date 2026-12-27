@@ -167,24 +167,6 @@ test("the address of the admin's own Class Session has no teacher name, and goes
   assert.deepEqual(shownCourse(page), ["我自己", "管理員的舊課"]);
 });
 
-test("the model settings page still opens when the owner cannot be read", async () => {
-  const server = makeServer();
-  server.failures["/admin/classes"] = "伺服器錯誤";
-  const page = await openPortal({ respond: server.respond, search: "?model_settings=21/210" });
-  assert.match(page.text("modelSettingsPage"), /課堂21/);
-  assert.equal(page.isShown("loginShell"), false);
-});
-
-test("a teacher sees no change: no teacher name, no admin request, and the same way back", async () => {
-  const { page } = await open({ me: WANG, search: "?model_settings=21/210" });
-  assert.match(page.text("modelSettingsPage"), /王的 Python 課｜課堂21/);
-  assert.doesNotMatch(page.text("modelSettingsPage"), /老師：/);
-  await leaveModelSettings(page);
-  assert.equal(page.isShown("teacherPicker"), false);
-  assert.equal(page.selected("courseSelect"), "王的 Python 課 · 1 位");
-  assert.deepEqual(page.requests.filter(({ path }) => path.startsWith("/admin/") || path.includes("teacher_id")), []);
-});
-
 test("預設模型設定 is the admin's own, and goes back to the tab that opened it", async () => {
   const { page } = await openAdminTable();
   await pressSessions(page, "陳的課");
@@ -235,13 +217,6 @@ test("WebMCP uses the Class of the model settings page that a button opens, and 
   assert.equal(workingContext(page).class_id, 20);
 });
 
-test("WebMCP uses the Class of the model settings page also when its owner cannot be read", async () => {
-  const server = makeServer();
-  server.failures["/admin/classes"] = "伺服器錯誤";
-  const page = await openPortal({ respond: server.respond, search: "?model_settings=21/210" });
-  assert.deepEqual(workingContext(page), { class_id: 21, class_name: null });
-});
-
 test("預設模型設定 has no Class: WebMCP keeps the Class of 我的課程", async () => {
   const { page } = await openAdminTable();
   await pressSessions(page, "管理員的舊課");
@@ -249,27 +224,175 @@ test("預設模型設定 has no Class: WebMCP keeps the Class of 我的課程", 
   assert.equal(workingContext(page).class_id, 11);
 });
 
-/* ---------- A late answer for the owner of the Class in the address ---------- */
+/* ---------- An admin opens the model settings page by its address: the case table of VC-707 ---------- */
 
-for (const [name, chosen] of [["陳老師", [CHEN]], ["我自己", [CHEN, ADMIN]]]) {
-  test(`the teacher that the admin chose stays when the owner of the Class in the address comes late: ${name}`, async () => {
-    const server = makeServer();
-    let release;
-    const late = new Promise((done) => { release = done; });
-    const page = await openPortal({
-      search: "?model_settings=21/210",
-      async respond(method, path) {
-        if (path === "/admin/classes") await late;
-        return server.respond(method, path);
-      },
+const OWNERS = "/admin/classes";
+const WANG_CLASSES = `/teacher/classes?teacher_id=${WANG}`;
+
+// Opens the address while the first answer for `path` waits. release() lets it come.
+async function openWaiting({ search = "?model_settings=21/210", path: held = OWNERS } = {}) {
+  const server = makeServer();
+  let release;
+  let late = new Promise((done) => { release = done; });
+  const page = await openPortal({
+    search,
+    async respond(method, path) {
+      if (path === held && late) {
+        const until = late;
+        late = null;
+        await until;
+      }
+      return server.respond(method, path);
+    },
+  });
+  assert.equal(page.isShown("modelSettingsPage"), false);
+  return { page, release: async () => { release(); await page.settle(); } };
+}
+
+const requestsFor = (page, path) => page.requests.filter((request) => request.path === path).length;
+
+function assertAddressIsDropped(page) {
+  assert.equal(page.isShown("modelSettingsPage"), false);
+  assert.equal(page.search(), "");
+  assert.equal(requestsFor(page, "/teacher/classes/21/sessions/210"), 0);
+}
+
+test("row 1: the admin's own Class opens without a wait, and the teacher stays the admin", async () => {
+  const { page } = await open({ search: "?model_settings=10/100" });
+  assert.match(page.text("modelSettingsPage"), /管理員的課｜課堂10/);
+  assert.equal(requestsFor(page, OWNERS), 0);
+  await leaveModelSettings(page);
+  assert.deepEqual(shownCourse(page), ["我自己", "管理員的課"]);
+});
+
+test("row 2: another teacher's Class opens after the wait, with the names of the Class and the teacher", async () => {
+  const { page, release } = await openWaiting();
+  await release();
+  assert.match(page.text("modelSettingsPage"), /王的 Python 課｜老師：王小明｜課堂21/);
+  assert.equal(page.search(), "?model_settings=21/210");
+  await leaveModelSettings(page);
+  assert.deepEqual(shownCourse(page), ["王小明", "王的 Python 課"]);
+});
+
+for (const [wait, path] of [["the owner", OWNERS], ["the Classes of the owner", WANG_CLASSES]]) {
+  for (const [id, name, course] of [[CHEN, "陳老師", "陳的課"], [ADMIN, "我自己", "管理員的課"]]) {
+    test(`row 3: the admin chooses ${name} during the wait for ${wait}, and the address is dropped`, async () => {
+      const { page, release } = await openWaiting({ path });
+      await page.press("我的課程");
+      await page.choose("teacherSelect", id);
+      assert.equal(page.search(), "");
+      await release();
+      assertAddressIsDropped(page);
+      assert.deepEqual(shownCourse(page), [name, course]);
     });
-    await page.press("我的課程");
-    for (const id of chosen) await page.choose("teacherSelect", id);
-    release();
-    await page.settle();
-    assert.equal(page.selected("teacherSelect"), name);
-    assert.match(page.text("modelSettingsPage"), /課堂21/);
-    await leaveModelSettings(page);
-    assert.equal(page.selected("teacherSelect"), name);
+  }
+
+  test(`row 4: 課堂 in 系統管理 during the wait for ${wait} stays on that Class, and the address is dropped`, async () => {
+    const { page, release } = await openWaiting({ path });
+    await page.press("系統管理");
+    await page.press("載入系統管理資料");
+    await pressSessions(page, "王的舊課");
+    await release();
+    assertAddressIsDropped(page);
+    assert.deepEqual(shownCourse(page), ["王小明", "王的舊課"]);
   });
 }
+
+test("row 5: 模型設定 of a Class Session during the wait stays open, with the changes that are not saved", async () => {
+  const { page, release } = await openWaiting();
+  await page.press("我的課程");
+  await page.press("模型設定");
+  const host = page.element("modelSettingsPage");
+  // The admin chooses 自動選.
+  for (const listener of host.listeners.input) listener({ target: { name: "msChoice", value: "automatic", dataset: {} } });
+  assert.match(page.text("modelSettingsPage"), /尚未儲存/);
+  await release();
+  assert.match(page.text("modelSettingsPage"), /管理員的課｜課堂10.*尚未儲存/);
+  assert.equal(page.search(), "?model_settings=10/100");
+  assert.equal(requestsFor(page, "/teacher/classes/10/sessions/100"), 1);
+  await leaveModelSettings(page);
+  assert.equal(page.selected("teacherSelect"), "我自己");
+});
+
+test("row 5: 預設模型設定 during the wait stays open and does not load again", async () => {
+  const { page, release } = await openWaiting();
+  await page.press("個人 API Key");
+  await page.press("預設模型設定");
+  const [drawn] = page.element("modelSettingsPage").childNodes;
+  // The usage list of 個人 API Key reads the template too.
+  const loads = requestsFor(page, "/teacher/router-model-template");
+  await release();
+  assert.equal(page.element("modelSettingsPage").childNodes[0], drawn);
+  assert.equal(page.search(), "?model_settings=template/key");
+  assert.equal(requestsFor(page, "/teacher/router-model-template"), loads);
+  await leaveModelSettings(page);
+  assert.equal(page.isShown("keyTab"), true);
+  await page.press("我的課程");
+  assert.equal(page.selected("teacherSelect"), "我自己");
+});
+
+test("row 5: a model settings page that the admin already left does not come back", async () => {
+  const { page, release } = await openWaiting();
+  await page.press("我的課程");
+  await page.press("模型設定");
+  await leaveModelSettings(page);
+  await release();
+  assertAddressIsDropped(page);
+  assert.deepEqual(shownCourse(page), ["我自己", "管理員的課"]);
+});
+
+for (const failed of [OWNERS, WANG_CLASSES]) {
+  test(`row 6: the page opens without names when ${failed} fails, and WebMCP uses the Class of the address`, async () => {
+    const server = makeServer();
+    server.failures[failed] = "伺服器錯誤";
+    const page = await openPortal({ respond: server.respond, search: "?model_settings=21/210" });
+    assert.match(page.text("modelSettingsPage"), /課堂21/);
+    assert.doesNotMatch(page.text("modelSettingsPage"), /王的 Python 課|老師：/);
+    assert.equal(page.isShown("loginShell"), false);
+    assert.deepEqual(workingContext(page), { class_id: 21, class_name: null });
+  });
+}
+
+test("row 7: a Class that is not in the list opens the page with its own error, and the teacher stays the admin", async () => {
+  const server = makeServer();
+  server.failures["/teacher/classes/99/sessions/990"] = "找不到課堂";
+  const page = await openPortal({ respond: server.respond, search: "?model_settings=99/990" });
+  assert.match(page.text("modelSettingsPage"), /找不到課堂/);
+  await page.press("我的課程");
+  assert.equal(page.selected("teacherSelect"), "我自己");
+});
+
+test("row 8: the address of 預設模型設定 opens without a question for the owner, and the teacher stays the admin", async () => {
+  for (const target of ["template/course", "template/key"]) {
+    const { page } = await open({ search: `?model_settings=${target}` });
+    assert.match(page.text("modelSettingsPage"), /模型範本/);
+    assert.equal(requestsFor(page, OWNERS), 0);
+    await page.press("我的課程");
+    assert.equal(page.selected("teacherSelect"), "我自己");
+  }
+});
+
+test("row 9: a teacher sees no change: no teacher name, no admin request, and the same way back", async () => {
+  for (const [target, shown] of [["21/210", /王的 Python 課｜課堂21/], ["30/300", /課堂30/], ["template/course", /模型範本/]]) {
+    const { page } = await open({ me: WANG, search: `?model_settings=${target}` });
+    assert.match(page.text("modelSettingsPage"), shown);
+    assert.doesNotMatch(page.text("modelSettingsPage"), /老師：/);
+    if (target === "21/210") {
+      await leaveModelSettings(page);
+      assert.equal(page.isShown("teacherPicker"), false);
+      assert.equal(page.selected("courseSelect"), "王的 Python 課 · 1 位");
+    }
+    assert.deepEqual(page.requests.filter(({ path }) => path.startsWith("/admin/") || path.includes("teacher_id")), []);
+  }
+});
+
+test("row 10: a different tab during the wait does not stop the address", async () => {
+  for (const tab of ["我的課程", "Prompt 監控", "個人 API Key"]) {
+    const { page, release } = await openWaiting();
+    await page.press(tab);
+    await release();
+    assert.match(page.text("modelSettingsPage"), /王的 Python 課｜老師：王小明｜課堂21/);
+    await leaveModelSettings(page);
+    assert.deepEqual(shownCourse(page), ["王小明", "王的 Python 課"]);
+  }
+});
