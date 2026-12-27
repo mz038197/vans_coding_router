@@ -2070,9 +2070,10 @@
       document.getElementById('teacherPickerViewing').textContent = other ? `正在看：${teacherLabel(other)} 的課程` : '';
       document.getElementById('teacherListError').classList.toggle('hidden', !teachersError);
       document.getElementById('teacherListErrorText').textContent = teachersError ? `老師名單載入失敗：${teachersError}` : '';
-      // The template is the admin's own, and a new Class would be the admin's own.
+      // The template is the admin's own.
       document.getElementById('courseTemplateBtn').classList.toggle('hidden', Boolean(other));
-      document.getElementById('addCourse').classList.toggle('hidden', Boolean(other));
+      // A new Class belongs to the chosen teacher. Not every Class owner can get one.
+      document.getElementById('addCourse').classList.toggle('hidden', Boolean(other) && !other.can_create_class);
     }
 
     function noCoursesHtml() {
@@ -2631,8 +2632,18 @@
         input.focus();
         return;
       }
-      await api('/teacher/classes', {method:'POST', body: JSON.stringify({name})});
-      closeAddCourse();
+      // The teacher at the press. The admin can choose another one before the answer comes.
+      const other = otherChosenTeacher();
+      const body = other ? {name, teacher_id: other.id} : {name};
+      try {
+        await api('/teacher/classes', {method:'POST', body: JSON.stringify(body)});
+      } catch (err) {
+        if (!other) throw err;
+        alert(`沒有替 ${teacherLabel(other)} 建立「${name}」：${err.message || err}`);
+        return;
+      }
+      // A different name in the form is the next Class, maybe for another teacher.
+      if (input.value.trim() === name) closeAddCourse();
       await refresh();
     }
 
