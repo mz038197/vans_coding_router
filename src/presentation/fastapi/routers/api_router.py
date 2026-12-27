@@ -49,7 +49,7 @@ from src.presentation.fastapi.openai_errors import (
     openai_stream_responses_error_bytes,
     openai_stream_responses_error_event,
 )
-from src.infrastructure.gateways.copilot_compat import is_copilot
+from src.infrastructure.gateways.copilot_compat import errors_as_replies, is_copilot
 from src.infrastructure.gateways.program_farewell import close_socket, say_goodbye
 from src.infrastructure.gateways.realtime_proxy import (
     CaptionSender,
@@ -289,6 +289,7 @@ def create_api_router(
         reads_errors_as_replies = is_copilot(request.headers.get("user-agent"))
 
         async def body() -> AsyncGenerator[bytes, None]:
+            errors_as_replies.set(reads_errors_as_replies)
             started = False
             try:
                 async with aclosing(stream) as chunks:

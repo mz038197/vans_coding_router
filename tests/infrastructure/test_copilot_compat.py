@@ -2,7 +2,6 @@ import json
 
 import pytest
 
-from src.domain.errors import UpstreamServiceError
 from src.infrastructure.gateways.copilot_compat import (
     derive_ollama_native_base,
     normalize_chat_completions_response,
@@ -448,22 +447,29 @@ async def test_project_responses_sse_handles_split_events():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("error", "status", "message"),
-    [
-        ({"message": "Upstream provider error", "type": "server_error"}, 502, "Upstream provider error"),
-        ({"message": "bad image", "code": 400}, 400, "bad image"),
-        ("your extra usage balance is empty", 502, "your extra usage balance is empty"),
-    ],
-)
-async def test_normalize_sse_raises_an_inline_error(error, status, message):
-    chunk = f"data: {json.dumps({'error': error})}\n\ndata: [DONE]\n\n".encode()
+async def test_normalize_sse_converts_inline_error_to_choices():
+    error_chunk = (
+        b'data: {"error":{"message":"Upstream provider error","type":"server_error"}}\n\n'
+        b"data: [DONE]\n\n"
+    )
+    body = await _collect_sse([error_chunk])
+    text = body.decode("utf-8")
+    assert "choices" in text
+    assert "Upstream provider error" in text
+    assert '"error":' not in text.replace(" ", "")
 
-    with pytest.raises(UpstreamServiceError) as raised:
-        await _collect_sse([chunk])
 
-    assert raised.value.status_code == status
-    assert raised.value.user_facing_message() == message
+@pytest.mark.asyncio
+async def test_normalize_sse_converts_string_error_to_choices():
+    error_chunk = (
+        b'data: {"error":"this model uses extra usage only and your extra usage balance is empty"}\n\n'
+        b"data: [DONE]\n\n"
+    )
+    body = await _collect_sse([error_chunk])
+    text = body.decode("utf-8")
+    assert "choices" in text
+    assert "extra usage balance is empty" in text
+    assert '"error":' not in text.replace(" ", "")
 
 
 def test_encode_responses_stream_error_is_completed_output_text():

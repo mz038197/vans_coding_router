@@ -454,7 +454,7 @@ class OpenAICompatibleGateway:
         payload["stream"] = True
         payload.setdefault("stream_options", {"include_usage": True})
         upstream = self._stream("POST", "/responses", json=payload)
-        async with aclosing(project_responses_reasoning_sse(upstream)) as stream:
+        async with aclosing(project_responses_reasoning_sse(upstream, backend=self.provider.name)) as stream:
             async for chunk in stream:
                 yield chunk
 
