@@ -439,7 +439,7 @@ class OpenAICompatibleGateway:
     async def chat_completions_stream(self, req: ChatCompletionRequest) -> AsyncGenerator[bytes, None]:
         payload = await self._prepare_chat_payload(req, stream=True)
         upstream = self._stream("POST", "/chat/completions", json=payload)
-        async with aclosing(normalize_chat_completions_sse(upstream)) as stream:
+        async with aclosing(normalize_chat_completions_sse(upstream, backend=self.provider.name)) as stream:
             async for chunk in stream:
                 yield chunk
 
@@ -454,7 +454,7 @@ class OpenAICompatibleGateway:
         payload["stream"] = True
         payload.setdefault("stream_options", {"include_usage": True})
         upstream = self._stream("POST", "/responses", json=payload)
-        async with aclosing(project_responses_reasoning_sse(upstream)) as stream:
+        async with aclosing(project_responses_reasoning_sse(upstream, backend=self.provider.name)) as stream:
             async for chunk in stream:
                 yield chunk
 

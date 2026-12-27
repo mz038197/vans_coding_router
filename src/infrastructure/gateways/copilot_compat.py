@@ -3,11 +3,14 @@ from __future__ import annotations
 import json
 import time
 from contextlib import aclosing
+from contextvars import ContextVar
 from copy import deepcopy
 from typing import Any, AsyncGenerator
 from urllib.parse import urlparse
 
 import httpx
+
+from src.domain.errors import UpstreamServiceError
 
 VALID_REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh"})
 _THINKING_CACHE_TTL_SECONDS = 900.0
@@ -231,8 +234,13 @@ def _project_payload_items(payload: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-async def project_responses_reasoning_sse(chunks: AsyncGenerator[bytes, None]) -> AsyncGenerator[bytes, None]:
-    """Rewrite Responses reasoning_text events into OpenAI reasoning_summary events."""
+async def project_responses_reasoning_sse(
+    chunks: AsyncGenerator[bytes, None], *, backend: str = ""
+) -> AsyncGenerator[bytes, None]:
+    """Rewrite Responses reasoning_text events into OpenAI reasoning_summary events.
+
+    A failure event raises when the program gets errors: some client libraries do not see that event.
+    """
     buffer = b""
     skip_ids: set[str] = set()
     async with aclosing(chunks) as source:
@@ -260,6 +268,8 @@ async def project_responses_reasoning_sse(chunks: AsyncGenerator[bytes, None]) -
                 if not isinstance(payload, dict):
                     yield event + b"\n\n"
                     continue
+                if not errors_as_replies.get() and (error := _responses_error(payload)) is not None:
+                    raise _inline_error(error, backend)
                 skip = _should_skip_reasoning_projection(skip_ids, payload)
                 if skip and _is_raw_reasoning_text_event(payload):
                     continue
@@ -438,6 +448,61 @@ def _error_message_from_payload(payload: dict[str, Any]) -> str | None:
     return None
 
 
+# Whether a failed stream ends as a reply that gives the reason. The route sets it for each call.
+errors_as_replies: ContextVar[bool] = ContextVar("errors_as_replies", default=True)
+
+
+# The codes of the Responses API for a problem in the request. The others are problems of the provider.
+_REQUEST_ERROR_CODES = frozenset({
+    "invalid_prompt",
+    "invalid_image",
+    "invalid_image_format",
+    "invalid_base64_image",
+    "invalid_image_url",
+    "invalid_image_mode",
+    "image_too_large",
+    "image_too_small",
+    "image_parse_error",
+    "image_content_policy_violation",
+    "image_file_too_large",
+    "unsupported_image_media_type",
+    "empty_image_file",
+    "failed_to_download_image",
+    "image_file_not_found",
+})
+
+
+def _inline_error(error: Any, backend: str) -> UpstreamServiceError:
+    """The error that a provider sends inside a stream, after an HTTP 200 answer."""
+    details = error if isinstance(error, dict) else {}
+    code = details.get("code")
+    if isinstance(code, int) and 400 <= code <= 599:
+        status_code = code
+    elif details.get("type") == "invalid_request_error" or str(code) in _REQUEST_ERROR_CODES:
+        status_code = 400
+    else:
+        status_code = 502
+    return UpstreamServiceError(status_code=status_code, backend=backend, body={"error": error})
+
+
+def _responses_error(payload: dict[str, Any]) -> Any:
+    """The error in a Responses stream event, or None when the event is not a failure."""
+    kind = payload.get("type")
+    if kind == "response.failed":
+        response = payload.get("response")
+        error = response.get("error") if isinstance(response, dict) else None
+        return error or {"message": "Upstream provider error"}
+    if kind == "error":
+        # The Responses API has the fields in the event itself. Its `type` is not the type of the error.
+        return payload.get("error") or {key: value for key, value in payload.items() if key != "type"}
+    return payload.get("error") if kind is None else None
+
+
+def is_copilot(user_agent: str | None) -> bool:
+    """Whether VS Code Copilot Chat sent the call. It shows no text for some streams that end in an error."""
+    return (user_agent or "").startswith("GitHubCopilotChat/")
+
+
 def encode_responses_stream_error(message: str, *, model: str = "") -> bytes:
     """Emit a completed Responses SSE so Copilot surfaces the text instead of 'no choices'.
 
@@ -530,7 +595,9 @@ def encode_responses_stream_error(message: str, *, model: str = "") -> bytes:
     return "".join(parts).encode("utf-8")
 
 
-async def normalize_chat_completions_sse(chunks: AsyncGenerator[bytes, None]) -> AsyncGenerator[bytes, None]:
+async def normalize_chat_completions_sse(
+    chunks: AsyncGenerator[bytes, None], *, backend: str = ""
+) -> AsyncGenerator[bytes, None]:
     buffer = b""
     saw_meaningful_choice = False
     emitted_choice_chunk = False
@@ -580,6 +647,8 @@ async def normalize_chat_completions_sse(chunks: AsyncGenerator[bytes, None]) ->
                     continue
 
                 if payload.get("error") is not None:
+                    if not errors_as_replies.get():
+                        raise _inline_error(payload["error"], backend)
                     error_message = _error_message_from_payload(payload) or "Upstream provider error"
                     model = str(payload.get("model") or (first_payload or {}).get("model") or "")
                     yield encode_chat_stream_error(error_message, model=model)

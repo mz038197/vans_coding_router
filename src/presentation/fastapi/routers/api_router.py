@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -47,7 +47,9 @@ from src.presentation.fastapi.openai_errors import (
     openai_stream_chat_error_bytes,
     openai_stream_error_bytes,
     openai_stream_responses_error_bytes,
+    openai_stream_responses_error_event,
 )
+from src.infrastructure.gateways.copilot_compat import errors_as_replies, is_copilot
 from src.infrastructure.gateways.program_farewell import close_socket, say_goodbye
 from src.infrastructure.gateways.realtime_proxy import (
     CaptionSender,
@@ -64,7 +66,11 @@ from src.presentation.fastapi.schemas.api import (
     WebFetchRequestSchema,
     WebSearchRequestSchema,
 )
-from src.presentation.fastapi.streaming import AclosingStreamingResponse, FirstChunkStreamingResponse
+from src.presentation.fastapi.streaming import (
+    AclosingStreamingResponse,
+    FirstChunkStreamingResponse,
+    hold_until_output,
+)
 
 
 def _client_ip(request: Request | WebSocket) -> str | None:
@@ -150,6 +156,15 @@ def _transcription_fields(form: FormData) -> dict[str, Any]:
 
 def _upstream_error_message(exc: UpstreamServiceError) -> str:
     return exc.user_facing_message()
+
+
+def _stream_failure_message(request: Request, failure: Exception) -> str:
+    """The sentence for the user. The operator sees the failures that a teacher or a student cannot solve."""
+    if not isinstance(failure, AppError) or isinstance(failure, (UpstreamServiceError, ServiceUnavailableError)):
+        log_operational_failure(request.method, request.url.path, failure)
+    if isinstance(failure, UpstreamServiceError):
+        return _upstream_error_message(failure)
+    return failure.message if isinstance(failure, AppError) else UNEXPECTED_STUDENT_MESSAGE
 
 
 async def _default_realtime_connect(url: str, headers: dict[str, str]):
@@ -264,53 +279,35 @@ def create_api_router(
             }
         return openai_auth_error_response(api_key, api_use_case.api_key_repo)
 
-    async def _stream_with_error_handling(
-        domain_req, api_key, client_ip, auth_context, http_method: str, http_path: str
-    ):
-        """包含錯誤處理的流式生成器"""
-        try:
-            async with aclosing(
-                api_use_case.chat_stream(domain_req, api_key, client_ip, auth_context)
-            ) as stream:
-                async for chunk in stream:
-                    yield chunk
-        except UpstreamServiceError as e:
-            log_operational_failure(http_method, http_path, e)
-            yield openai_stream_chat_error_bytes(_upstream_error_message(e), model=domain_req.model)
-        except UpstreamBusyError as e:
-            yield openai_stream_chat_error_bytes(e.message, model=domain_req.model)
-        except ServiceUnavailableError as e:
-            log_operational_failure(http_method, http_path, e)
-            yield openai_stream_chat_error_bytes(e.message, model=domain_req.model)
-        except AppError as e:
-            yield openai_stream_chat_error_bytes(e.message, model=domain_req.model)
-        except Exception as e:
-            log_operational_failure(http_method, http_path, e)
-            yield openai_stream_chat_error_bytes(UNEXPECTED_STUDENT_MESSAGE, model=domain_req.model)
+    def _text_stream_response(
+        request: Request,
+        stream: AsyncGenerator[bytes, None],
+        *,
+        encode_reply: Callable[[str], bytes],
+        encode_error: Callable[[str], bytes],
+    ) -> AclosingStreamingResponse:
+        """A chat or Responses stream. A failure is a real error, but Copilot gets it as a readable reply.
 
-    async def _responses_stream_with_error_handling(
-        body: dict[str, Any], api_key, client_ip, auth_context, http_method: str, http_path: str
-    ):
-        model = str(body.get("model") or "")
-        try:
-            async with aclosing(
-                api_use_case.responses_create_stream(body, api_key, client_ip, auth_context)
-            ) as stream:
-                async for chunk in stream:
-                    yield chunk
-        except UpstreamServiceError as e:
-            log_operational_failure(http_method, http_path, e)
-            yield openai_stream_responses_error_bytes(_upstream_error_message(e), model=model)
-        except UpstreamBusyError as e:
-            yield openai_stream_responses_error_bytes(e.message, model=model)
-        except ServiceUnavailableError as e:
-            log_operational_failure(http_method, http_path, e)
-            yield openai_stream_responses_error_bytes(e.message, model=model)
-        except AppError as e:
-            yield openai_stream_responses_error_bytes(e.message, model=model)
-        except Exception as e:
-            log_operational_failure(http_method, http_path, e)
-            yield openai_stream_responses_error_bytes(UNEXPECTED_STUDENT_MESSAGE, model=model)
+        Before the first output, the failure leaves the generator and an error handler answers it with a status code.
+        """
+        reads_errors_as_replies = is_copilot(request.headers.get("user-agent"))
+
+        async def body() -> AsyncGenerator[bytes, None]:
+            errors_as_replies.set(reads_errors_as_replies)
+            started = False
+            try:
+                async with aclosing(stream if reads_errors_as_replies else hold_until_output(stream)) as chunks:
+                    async for chunk in chunks:
+                        started = started or bool(chunk)
+                        yield chunk
+            except Exception as e:
+                if not started and not reads_errors_as_replies:
+                    raise
+                message = _stream_failure_message(request, e)
+                yield encode_reply(message) if reads_errors_as_replies else encode_error(message)
+
+        response_class = AclosingStreamingResponse if reads_errors_as_replies else FirstChunkStreamingResponse
+        return response_class(body(), media_type="text/event-stream")
 
     @router.post("/v1/chat/completions")
     async def chat_completions(req: ChatCompletionsRequestSchema, request: Request):
@@ -332,10 +329,12 @@ def create_api_router(
         api_use_case.validate_model_allowed(domain_req.model, auth_context)
 
         if domain_req.stream:
-            generator = _stream_with_error_handling(
-                domain_req, api_key, client_ip, auth_context, request.method, request.url.path
+            return _text_stream_response(
+                request,
+                api_use_case.chat_stream(domain_req, api_key, client_ip, auth_context),
+                encode_reply=partial(openai_stream_chat_error_bytes, model=domain_req.model),
+                encode_error=openai_stream_error_bytes,
             )
-            return AclosingStreamingResponse(generator, media_type="text/event-stream")
 
         data = await api_use_case.chat_nonstream(domain_req, api_key, client_ip, auth_context)
         return JSONResponse(content=data)
@@ -355,10 +354,12 @@ def create_api_router(
         api_use_case.validate_model_allowed(str(body.get("model") or ""), auth_context)
 
         if body.get("stream"):
-            generator = _responses_stream_with_error_handling(
-                body, api_key, client_ip, auth_context, request.method, request.url.path
+            return _text_stream_response(
+                request,
+                api_use_case.responses_create_stream(body, api_key, client_ip, auth_context),
+                encode_reply=partial(openai_stream_responses_error_bytes, model=str(body.get("model") or "")),
+                encode_error=openai_stream_responses_error_event,
             )
-            return AclosingStreamingResponse(generator, media_type="text/event-stream")
 
         data = await api_use_case.responses_create(body, api_key, client_ip, auth_context)
         return JSONResponse(content=data)

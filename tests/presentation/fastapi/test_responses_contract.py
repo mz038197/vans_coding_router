@@ -67,7 +67,7 @@ def test_responses_stream_contract(fake_repo, fake_gateway, fake_logger):
         assert fake_gateway.last_responses_body["stream"] is True
 
 
-def test_responses_stream_upstream_error_surfaces_readable_text(fake_repo, fake_gateway, fake_logger):
+def test_responses_stream_upstream_error_is_readable_text_for_copilot(fake_repo, fake_gateway, fake_logger):
     from src.domain.errors import UpstreamServiceError
 
     async def failing_stream(_body):
@@ -83,7 +83,7 @@ def test_responses_stream_upstream_error_surfaces_readable_text(fake_repo, fake_
     with client.stream(
         "POST",
         "/v1/responses",
-        headers={"Authorization": "Bearer valid-key"},
+        headers={"Authorization": "Bearer valid-key", "User-Agent": "GitHubCopilotChat/0.62.0"},
         json={"model": "ollama_cloud@kimi-k3:cloud", "input": "hi", "stream": True},
     ) as response:
         body = b"".join(response.iter_bytes()).decode("utf-8")

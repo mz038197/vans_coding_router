@@ -685,7 +685,7 @@ async def test_busy_chat_stream_keeps_vcr_auto(tmp_path):
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
             response = await http.post(
                 "/v1/chat/completions",
-                headers=harness.headers,
+                headers={**harness.headers, "User-Agent": "GitHubCopilotChat/0.62.0"},
                 json={
                     "model": VCR_AUTO_MODEL_ID,
                     "messages": [{"role": "user", "content": "hi"}],
@@ -751,7 +751,10 @@ async def test_realtime_vcr_auto_takes_one_slot_of_the_first_model_that_gives_ca
     assert openai._pool.in_flight_snapshot() == [0]
 
 
-def test_chat_stream_unexpected_exception_hides_the_exception_text(tmp_path, caplog):
+@pytest.mark.parametrize(
+    ("user_agent", "status"), [("GitHubCopilotChat/0.62.0", 200), ("OpenAI/Python 2.44.0", 500)], ids=["copilot", "other"]
+)
+def test_chat_stream_unexpected_exception_hides_the_exception_text(tmp_path, caplog, user_agent, status):
     harness = _Harness(tmp_path)
     harness.set_models(_text_shelf())
 
@@ -762,15 +765,15 @@ def test_chat_stream_unexpected_exception_hides_the_exception_text(tmp_path, cap
     harness.api.chat_stream = explode
     from fastapi.testclient import TestClient
 
-    client = TestClient(harness.app)
+    client = TestClient(harness.app, raise_server_exceptions=False)
     with caplog.at_level(logging.ERROR, logger="src"):
         response = client.post(
             "/v1/chat/completions",
-            headers=harness.headers,
+            headers={**harness.headers, "User-Agent": user_agent},
             json={"model": VCR_AUTO_MODEL_ID, "messages": [{"role": "user", "content": "hi"}], "stream": True},
         )
 
-    assert response.status_code == 200
+    assert response.status_code == status
     assert "Internal server error" in response.text
     assert "secret boom" not in response.text
     records = [record for record in caplog.records if record.levelno >= logging.ERROR]

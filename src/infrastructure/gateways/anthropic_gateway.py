@@ -50,6 +50,7 @@ from src.infrastructure.gateways.anthropic_request_translation import (
     messages_request_from_chat,
     messages_request_from_responses,
 )
+from src.infrastructure.gateways.copilot_compat import errors_as_replies
 from src.infrastructure.gateways.credit_exhaustion_error import (
     credit_exhaustion_error,
     default_credit_exhaustion_message,
@@ -262,15 +263,15 @@ class AnthropicGateway:
         """Feed one Messages stream through ``stream`` and yield what it emits, ending with ``finish``.
 
         An error before ``stream`` has emitted anything raises, so the router's error handling and
-        vcr-auto still apply. Mid-stream (a refusal stop, or an in-stream error event) the same reply
-        ends with a Readable Upstream Error, as the router's own stream error handling would.
+        vcr-auto still apply. Mid-stream (a refusal stop, or an in-stream error event) it also raises when
+        the program gets errors. For Copilot, the same reply ends with a Readable Upstream Error.
         """
         try:
             async for event in self._message_events(payload):
                 for out in stream.feed(event):
                     yield out
         except (UpstreamServiceError, ServiceUnavailableError) as exc:
-            if not stream.started:
+            if not stream.started or not errors_as_replies.get():
                 raise
             message = exc.user_facing_message() if isinstance(exc, UpstreamServiceError) else exc.message
             logger.warning(

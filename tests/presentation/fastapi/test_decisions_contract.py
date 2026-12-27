@@ -533,7 +533,7 @@ def test_decision_state_images_become_a_stand_in_and_objects_compact_json(tmp_pa
     with_object = client.post(
         "/v1/decisions",
         headers=headers,
-        json={**_DECISION_BODY, "state": {"訂單": 42, "狀態": "失敗"}},
+        json={**_DECISION_BODY, "state": {"訂單": 42, "狀態": "失敗", "照片": {"type": "image", "data": "iVBORw0KGgoAAAA"}}},
     )
     assert with_object.status_code == 200
 
@@ -542,8 +542,8 @@ def test_decision_state_images_become_a_stand_in_and_objects_compact_json(tmp_pa
     raw_prompts = "\n".join(log["raw_prompt"] for log in logs)
     details = [repo.get_prompt_log(_teacher_of(repo)["id"], klass["id"], log["id"]) for log in logs]
     stored = json.dumps([logs, details], ensure_ascii=False, default=str)
-    assert "學生上傳的商品照片\n[圖片]" in raw_prompts
-    assert '{"訂單":42,"狀態":"失敗"}' in raw_prompts
+    assert "學生上傳的商品照片\n（圖片，未儲存）" in raw_prompts
+    assert '{"訂單":42,"狀態":"失敗","照片":{"type":"text","text":"（圖片，未儲存）"}}' in raw_prompts
     assert "base64" not in stored
     assert "iVBORw0KGgo" not in stored
 
@@ -638,3 +638,38 @@ def test_a_long_decision_summary_is_cut_short_on_both_sides(tmp_path):
     for side in ("user", "assistant"):
         assert len(by_role[side]) == RESPONSE_LOG_MAX_CHARS
         assert by_role[side].endswith(LOG_TRUNCATED_SUFFIX)
+
+
+def test_decision_state_object_whose_type_only_mentions_an_image_is_kept(tmp_path):
+    client, repo, _openrouter, _ollama = _sqlite_routing_client(tmp_path)
+    klass, session, student_key = _student_key(repo)
+    _set_decision_model(repo, klass, session, "openrouter@typesafe/jev-1.13")
+
+    response = client.post(
+        "/v1/decisions",
+        headers={"Authorization": f"Bearer {student_key}"},
+        json={**_DECISION_BODY, "state": {"type": "image_review", "comment": "很模糊"}},
+    )
+
+    assert response.status_code == 200
+    logs = repo.list_prompt_logs(_teacher_of(repo)["id"], klass["id"])
+    assert '{"type":"image_review","comment":"很模糊"}' in logs[0]["raw_prompt"]
+
+
+def test_decision_question_image_becomes_a_stand_in(tmp_path):
+    client, repo, _openrouter, _ollama = _sqlite_routing_client(tmp_path)
+    klass, session, student_key = _student_key(repo)
+    _set_decision_model(repo, klass, session, "openrouter@typesafe/jev-1.13")
+    image = {"type": "image_url", "image_url": {"url": "https://example.com/cat.png"}}
+
+    response = client.post(
+        "/v1/decisions",
+        headers={"Authorization": f"Bearer {student_key}"},
+        json={**_DECISION_BODY, "questions": {"same": {"type": "noul", "instructions": ["一樣嗎？", image]}}},
+    )
+
+    assert response.status_code == 200
+    logs = repo.list_prompt_logs(_teacher_of(repo)["id"], klass["id"])
+    assert "一樣嗎？" in logs[0]["raw_prompt"]
+    assert "（圖片，未儲存）" in logs[0]["raw_prompt"]
+    assert "example.com" not in logs[0]["raw_prompt"]

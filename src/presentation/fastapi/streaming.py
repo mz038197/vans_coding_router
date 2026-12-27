@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import time
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing
 
@@ -37,6 +39,65 @@ class AclosingStreamingResponse(StreamingResponse):
             aclose = getattr(iterator, "aclose", None)
             if aclose is not None:
                 await aclose()
+
+
+_EVENTS_BEFORE_OUTPUT = frozenset({
+    "response.created",
+    "response.queued",
+    "response.in_progress",
+    # These open an item or a part that has nothing in it yet.
+    "response.output_item.added",
+    "response.content_part.added",
+    "response.reasoning_summary_part.added",
+})
+# A provider can send comments for a long time to keep a slow call open. The client needs them too.
+_MAX_HOLD_SECONDS = 20.0
+
+
+async def hold_until_output(events: AsyncGenerator[bytes, None]) -> AsyncGenerator[bytes, None]:
+    """The same chat or Responses events, but the ones before any output wait for the first output.
+
+    A failure in that time leaves with no bytes sent, so the call can still get an error status.
+    """
+    held: list[bytes] | None = []
+    started_at = time.monotonic()
+    async with aclosing(events) as source:
+        async for event in source:
+            if held is not None:
+                held.append(event)
+                if _is_before_output(event) and time.monotonic() - started_at < _MAX_HOLD_SECONDS:
+                    continue
+                for waiting in held:
+                    yield waiting
+                held = None
+                continue
+            yield event
+    for waiting in held or []:
+        yield waiting
+
+
+def _is_before_output(event: bytes) -> bool:
+    """Whether the event is a comment, or only says that a reply starts."""
+    data = [line[5:].strip() for line in event.split(b"\n") if line.startswith(b"data:")]
+    if not data:
+        return True
+    try:
+        payload = json.loads(b"\n".join(data))
+    except ValueError:
+        return False
+    if not isinstance(payload, dict):
+        return False
+    if payload.get("type") in _EVENTS_BEFORE_OUTPUT:
+        return True
+    choices = payload.get("choices")
+    return isinstance(choices, list) and bool(choices) and all(_has_only_a_role(choice) for choice in choices)
+
+
+def _has_only_a_role(choice: object) -> bool:
+    if not isinstance(choice, dict) or choice.get("finish_reason"):
+        return False
+    delta = choice.get("delta")
+    return isinstance(delta, dict) and not any(value for key, value in delta.items() if key != "role")
 
 
 class FirstChunkStreamingResponse(AclosingStreamingResponse):
