@@ -439,7 +439,7 @@ class OpenAICompatibleGateway:
     async def chat_completions_stream(self, req: ChatCompletionRequest) -> AsyncGenerator[bytes, None]:
         payload = await self._prepare_chat_payload(req, stream=True)
         upstream = self._stream("POST", "/chat/completions", json=payload)
-        async with aclosing(normalize_chat_completions_sse(upstream)) as stream:
+        async with aclosing(normalize_chat_completions_sse(upstream, backend=self.provider.name)) as stream:
             async for chunk in stream:
                 yield chunk
 

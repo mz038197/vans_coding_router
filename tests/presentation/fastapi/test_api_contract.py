@@ -143,7 +143,7 @@ def test_chat_completion_upstream_error_nonstream_openai_format(fake_repo, fake_
     assert "detail" not in payload
 
 
-def test_chat_completion_upstream_error_stream_openai_sse(fake_repo, fake_gateway, fake_logger):
+def test_chat_completion_upstream_error_stream_is_a_reply_for_copilot(fake_repo, fake_gateway, fake_logger):
     async def failing_stream(_req):
         raise UpstreamServiceError(
             status_code=502,
@@ -157,7 +157,7 @@ def test_chat_completion_upstream_error_stream_openai_sse(fake_repo, fake_gatewa
     with client.stream(
         "POST",
         "/v1/chat/completions",
-        headers={"Authorization": "Bearer valid-key"},
+        headers={"Authorization": "Bearer valid-key", "User-Agent": "GitHubCopilotChat/0.62.0"},
         json={"model": "fake-model", "messages": [{"role": "user", "content": "hello"}], "stream": True},
     ) as response:
         body = b"".join(response.iter_bytes()).decode("utf-8")

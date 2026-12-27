@@ -9,6 +9,8 @@ from urllib.parse import urlparse
 
 import httpx
 
+from src.domain.errors import UpstreamServiceError
+
 VALID_REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh"})
 _THINKING_CACHE_TTL_SECONDS = 900.0
 
@@ -427,15 +429,17 @@ def encode_chat_stream_error(message: str, *, model: str = "") -> bytes:
     return "".join(parts).encode("utf-8")
 
 
-def _error_message_from_payload(payload: dict[str, Any]) -> str | None:
-    error_obj = payload.get("error")
-    if isinstance(error_obj, str) and error_obj.strip():
-        return error_obj.strip()
-    if isinstance(error_obj, dict):
-        message = error_obj.get("message")
-        if isinstance(message, str) and message.strip():
-            return message.strip()
-    return None
+def _inline_error(payload: dict[str, Any], backend: str) -> UpstreamServiceError:
+    """The error that a provider sent inside a stream, after it had answered HTTP 200."""
+    error = payload["error"]
+    code = error.get("code") if isinstance(error, dict) else None
+    status_code = code if isinstance(code, int) and 400 <= code <= 599 else 502
+    return UpstreamServiceError(status_code=status_code, backend=backend, body=payload)
+
+
+def is_copilot(user_agent: str | None) -> bool:
+    """Whether VS Code Copilot Chat sent the call. It shows no text for a stream that ends in an error."""
+    return (user_agent or "").startswith("GitHubCopilotChat/")
 
 
 def encode_responses_stream_error(message: str, *, model: str = "") -> bytes:
@@ -530,7 +534,9 @@ def encode_responses_stream_error(message: str, *, model: str = "") -> bytes:
     return "".join(parts).encode("utf-8")
 
 
-async def normalize_chat_completions_sse(chunks: AsyncGenerator[bytes, None]) -> AsyncGenerator[bytes, None]:
+async def normalize_chat_completions_sse(
+    chunks: AsyncGenerator[bytes, None], *, backend: str = ""
+) -> AsyncGenerator[bytes, None]:
     buffer = b""
     saw_meaningful_choice = False
     emitted_choice_chunk = False
@@ -580,10 +586,7 @@ async def normalize_chat_completions_sse(chunks: AsyncGenerator[bytes, None]) ->
                     continue
 
                 if payload.get("error") is not None:
-                    error_message = _error_message_from_payload(payload) or "Upstream provider error"
-                    model = str(payload.get("model") or (first_payload or {}).get("model") or "")
-                    yield encode_chat_stream_error(error_message, model=model)
-                    return
+                    raise _inline_error(payload, backend)
 
                 if _is_empty_choices_chunk(payload):
                     usage_chunk = _usage_only_chunk_to_finish(payload, first_payload)
