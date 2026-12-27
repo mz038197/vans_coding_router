@@ -377,3 +377,21 @@ def test_an_image_ends_where_its_file_ends(start, line_break, width):
             for next_line in next_lines:
                 text = f"{start}{image}{line_break}{next_line}"
                 assert without_images(text) == f"{LABEL}{line_break}{next_line}", text
+
+
+@pytest.mark.parametrize("encode", [base64.b64encode, base64.urlsafe_b64encode], ids=["standard", "url-safe"])
+@pytest.mark.parametrize("start", ["", "data:image/png;base64,"], ids=["bare", "data-url"])
+@pytest.mark.parametrize("width", [64, 70, 100_000])
+@pytest.mark.parametrize(
+    "line_break",
+    ["\n", "\n    ", "\n\t", "\n> ", "\n> > ", " \n", " \r\n  ", "\\n", "\\n    ", "\\n\\t", "\\r\\n> "],
+)
+def test_an_image_with_indented_lines_or_url_safe_data_is_replaced_whole(encode, start, width, line_break):
+    next_lines = ["done", "calculate_average_score", "return total", "-" * 70, "_" * 70, "abc=", "- item"]
+    for size in (*range(100, 130), *range(1000, 1010)):
+        for file in _image_files(size):
+            data = encode(file).decode()
+            image = line_break.join(data[at:at + width] for at in range(0, len(data), width))
+            for next_line in next_lines:
+                text = f"看{line_break}{start}{image}{line_break}{next_line}"
+                assert without_images(text) == f"看{line_break}{LABEL}{line_break}{next_line}", text

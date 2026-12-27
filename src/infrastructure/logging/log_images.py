@@ -10,17 +10,18 @@ _IMAGE_PART_TYPES = frozenset({"image", "image_url", "input_image"})
 
 # JSON can escape a slash as "\/" and a new line as "\n".
 _FIRST_LINE = r"(?P<data>(?:[A-Za-z0-9+/=_%-]|\\{1,3}/){40,}+)"
-_LINE_BREAK = r"(?:\r?\n|(?:\\{1,3}r)?\\{1,3}n)"
+# A line can be indented or quoted ("> "), and can have spaces at its end.
+_LINE_BREAK = r"(?:[ \t]{0,100}(?:\r?\n|(?:\\{1,3}r)?\\{1,3}n)(?:[ \t>]|\\{1,3}t){0,100})"
 _DATA_URL_START = (
     rf"(?i:data:image\\{{0,3}}/[\w.+-]{{1,50}}(?:;[\w=.+-]{{1,50}}){{0,5}};base64,){_LINE_BREAK}?"
 )
 # Without a data URL, the data must start as a PNG, JPEG, GIF or WebP file does.
 _BARE_START = (
     r"(?:(?<![A-Za-z0-9+/])|(?<=\\[nrt]))"
-    r"(?=iVBORw0KGgo|\\{0,3}/9j\\{0,3}/|R0lGOD|UklGR[A-Za-z0-9+/]{7}RUJQ)"
+    r"(?=iVBORw0KGgo|\\{0,3}/9j\\{0,3}/|_9j_|R0lGOD|UklGR[A-Za-z0-9+/_-]{7}RUJQ)"
 )
 _IMAGE_IN_TEXT = re.compile(rf"(?:{_DATA_URL_START}|{_BARE_START}){_FIRST_LINE}")
-_NEXT_LINE = re.compile(rf"{_LINE_BREAK}(?P<data>(?:[A-Za-z0-9+/]|\\{{1,3}}/)++={{0,2}})(?=[\s\"'\\)]|$)")
+_NEXT_LINE = re.compile(rf"{_LINE_BREAK}(?P<data>(?:[A-Za-z0-9+/_-]|\\{{1,3}}/)*+={{0,2}})(?=[\s\"'\\)]|$)")
 _FILE_ENDS = ((b"\x89PNG", b"IEND\xaeB`\x82"), (b"\xff\xd8", b"\xff\xd9"), (b"GIF8", b"\x00;"))
 _URL_SAFE_TO_STANDARD = str.maketrans("-_", "+/", "\\")
 
@@ -57,16 +58,18 @@ def _image_end(text: str, first_line: re.Match[str]) -> int:
     start, tail, length, width = data[:16], data[-20:], len(data), len(data)
     end = first_line.end()
     wrapped = False
-    while not (complete := _is_complete(start, tail, length)) or wrapped:
-        match = _NEXT_LINE.match(text, end)
-        if match is None:
+    while match := _NEXT_LINE.match(text, end):
+        complete = _is_complete(start, tail, length)
+        only_padding = not match["data"].strip("=")
+        separator = not match["data"].strip("-_" if complete else "-")
+        if separator or (complete and not wrapped and not only_padding):
             break
-        line = match["data"].replace("\\", "")
+        line = match["data"].translate(_URL_SAFE_TO_STANDARD)
         next_tail, next_length = (tail + line)[-20:], length + len(line)
         if len(line) >= 40 and (len(line) == width or (not wrapped and len(line) > width)):
             tail, length, width, end, wrapped = next_tail, next_length, len(line), match.end(), True
             continue
-        if not complete and len(line) < width and _is_complete(start, next_tail, next_length):
+        if (only_padding or not complete) and len(line) < width and _is_complete(start, next_tail, next_length):
             end = match.end()
         break
     return end
