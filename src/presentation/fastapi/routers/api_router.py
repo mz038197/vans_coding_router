@@ -66,7 +66,11 @@ from src.presentation.fastapi.schemas.api import (
     WebFetchRequestSchema,
     WebSearchRequestSchema,
 )
-from src.presentation.fastapi.streaming import AclosingStreamingResponse, FirstChunkStreamingResponse
+from src.presentation.fastapi.streaming import (
+    AclosingStreamingResponse,
+    FirstChunkStreamingResponse,
+    hold_until_output,
+)
 
 
 def _client_ip(request: Request | WebSocket) -> str | None:
@@ -284,7 +288,7 @@ def create_api_router(
     ) -> AclosingStreamingResponse:
         """A chat or Responses stream. A failure is a real error, but Copilot gets it as a readable reply.
 
-        Before the first chunk, the failure leaves the generator and an error handler answers it with a status code.
+        Before the first output, the failure leaves the generator and an error handler answers it with a status code.
         """
         reads_errors_as_replies = is_copilot(request.headers.get("user-agent"))
 
@@ -292,7 +296,7 @@ def create_api_router(
             errors_as_replies.set(reads_errors_as_replies)
             started = False
             try:
-                async with aclosing(stream) as chunks:
+                async with aclosing(stream if reads_errors_as_replies else hold_until_output(stream)) as chunks:
                     async for chunk in chunks:
                         started = started or bool(chunk)
                         yield chunk

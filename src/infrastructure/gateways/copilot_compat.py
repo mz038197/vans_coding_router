@@ -452,13 +452,33 @@ def _error_message_from_payload(payload: dict[str, Any]) -> str | None:
 errors_as_replies: ContextVar[bool] = ContextVar("errors_as_replies", default=True)
 
 
+# The codes of the Responses API for a problem in the request. The others are problems of the provider.
+_REQUEST_ERROR_CODES = frozenset({
+    "invalid_prompt",
+    "invalid_image",
+    "invalid_image_format",
+    "invalid_base64_image",
+    "invalid_image_url",
+    "invalid_image_mode",
+    "image_too_large",
+    "image_too_small",
+    "image_parse_error",
+    "image_content_policy_violation",
+    "image_file_too_large",
+    "unsupported_image_media_type",
+    "empty_image_file",
+    "failed_to_download_image",
+    "image_file_not_found",
+})
+
+
 def _inline_error(error: Any, backend: str) -> UpstreamServiceError:
     """The error that a provider sends inside a stream, after an HTTP 200 answer."""
     details = error if isinstance(error, dict) else {}
     code = details.get("code")
     if isinstance(code, int) and 400 <= code <= 599:
         status_code = code
-    elif details.get("type") == "invalid_request_error" or "image" in str(code):
+    elif details.get("type") == "invalid_request_error" or code in _REQUEST_ERROR_CODES:
         status_code = 400
     else:
         status_code = 502

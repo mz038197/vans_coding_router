@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from presentation.fastapi.test_vcr_auto_walk import _BytesStream, _chat_chunk, _Harness, _model, _text_shelf
+from src.domain.errors import UpstreamBusyError
 from src.domain.vcr_auto import VCR_AUTO_MODEL_ID
 from src.infrastructure.config import ProviderSettings
 from src.infrastructure.gateways.anthropic_gateway import AnthropicGateway
@@ -94,7 +95,7 @@ def test_copilot_reads_a_failure_after_some_text_as_a_reply(harness, call):
     assert all(event.get("error") is None and event.get("type") != "error" for event in _events(response))
 
 
-@pytest.mark.parametrize(("code", "status"), [(400, 400), (None, 502), ("invalid_image", 400), ("busy", 502)])
+@pytest.mark.parametrize(("code", "status"), [(400, 400), (None, 502), ("invalid_image", 400), ("image_service_down", 502)])
 def test_a_chat_error_inside_a_started_upstream_stream_is_an_error_too(harness, code, status):
     """Some providers send HTTP 200 first, and the refusal as the first event of the stream."""
     inline = f"data: {json.dumps({'error': {'message': REASON, 'code': code}})}\n\n".encode()
@@ -175,10 +176,79 @@ def test_a_claude_reply_that_fails_midway_is_a_reply_only_for_copilot(harness, c
 
     response = _send(harness, call, _BytesStream([]), program)
 
-    assert response.status_code == (200 if program is COPILOT or _events(response) else 529)
+    assert response.status_code == (200 if program is COPILOT else 529)
     assert "Overloaded" in response.text
     ends_as_a_reply = "response.completed" in response.text or '"finish_reason": "stop"' in response.text
     assert ends_as_a_reply == (program is COPILOT)
-    if program is OTHER_PROGRAM:
-        assert response.json()["error"] if response.status_code == 529 else _events(response)[-1]["error"]
     assert claude._pool.in_flight_snapshot() == [0]
+
+
+ROLE = {"choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": None}]}
+INLINE_CHAT = {"error": {"code": "invalid_image", "message": REASON}}
+INLINE_RESPONSES = {"type": "response.failed", "response": {"error": {"code": "invalid_image", "message": REASON}}}
+COMMENT = b": PROCESSING\n\n"
+
+
+def _event(payload: dict) -> bytes:
+    return f"data: {json.dumps(payload)}\n\n".encode()
+
+
+@pytest.mark.parametrize(
+    ("call", "chunks"),
+    [
+        pytest.param(CHAT, [COMMENT, COMMENT, _event(INLINE_CHAT)], id="chat-comments"),
+        pytest.param(CHAT, [_event(ROLE), _event(INLINE_CHAT)], id="chat-role"),
+        pytest.param(RESPONSES, [COMMENT, _event(INLINE_RESPONSES)], id="responses-comment"),
+        pytest.param(
+            RESPONSES,
+            [_event({"type": "response.created"}), _event({"type": "response.in_progress"}), _event(INLINE_RESPONSES)],
+            id="responses-created",
+        ),
+    ],
+)
+def test_a_refusal_after_events_without_output_has_a_real_error_status(harness, call, chunks):
+    response = _send(harness, call, _BytesStream(chunks), OTHER_PROGRAM)
+
+    assert response.status_code == 400
+    assert response.json()["error"]["message"] == REASON
+
+
+def test_events_without_output_do_not_wait_too_long(harness, monkeypatch):
+    monkeypatch.setattr("src.presentation.fastapi.streaming._MAX_HOLD_SECONDS", 0)
+
+    response = _send(harness, CHAT, _BytesStream([COMMENT, _event(INLINE_CHAT)]), OTHER_PROGRAM)
+
+    assert response.status_code == 200
+    assert response.text.startswith(COMMENT.decode())
+    assert _events(response)[-1]["error"]["message"] == REASON
+
+
+@pytest.mark.parametrize(
+    ("call", "chunks"),
+    [
+        (CHAT, [COMMENT, _event(ROLE), CHAT[2], b"data: [DONE]\n\n"]),
+        (RESPONSES, [COMMENT, _event({"type": "response.created"}), RESPONSES[2], _event({"type": "response.completed"})]),
+        (RESPONSES, [_event({"type": "response.created"})]),
+    ],
+    ids=["chat", "responses", "no-output"],
+)
+def test_every_program_gets_the_same_events_in_the_same_order(harness, call, chunks):
+    copilot, other = (_send(harness, call, _BytesStream(chunks), program) for program in (COPILOT, OTHER_PROGRAM))
+
+    assert other.status_code == 200
+    assert other.content == copilot.content
+    assert COMMENT not in chunks or COMMENT in other.content
+
+
+@both_calls
+@pytest.mark.parametrize(
+    ("failure", "status"),
+    [(httpx.ConnectError("no route"), 503), (RuntimeError("boom"), 500), (UpstreamBusyError(), 503)],
+    ids=["transport", "unexpected", "busy"],
+)
+def test_a_failure_with_no_upstream_answer_has_the_status_of_a_call_without_a_stream(harness, call, failure, status):
+    response = _send(harness, call, _BytesStream([], error=failure), OTHER_PROGRAM)
+
+    assert response.status_code == status
+    assert response.json()["error"]["message"]
+    assert "boom" not in response.text
