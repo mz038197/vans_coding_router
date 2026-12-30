@@ -72,9 +72,8 @@ async def test_chat_nonstream_skips_prompt_log_when_session_logging_disabled(sam
 
 
 @pytest.mark.asyncio
-async def test_health_and_models_delegate_to_gateway(fake_repo, fake_logger, fake_gateway):
+async def test_models_delegate_to_gateway(fake_repo, fake_logger, fake_gateway):
     use_case = ApiUseCase(gateway=fake_gateway, api_key_repo=fake_repo, logger=fake_logger)
-    assert await use_case.health() == fake_gateway.health_response
     assert await use_case.models() == fake_gateway.models_response
 
 

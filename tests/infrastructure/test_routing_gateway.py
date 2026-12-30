@@ -29,9 +29,6 @@ class FakeGateway:
     async def shutdown(self) -> None:
         return None
 
-    async def health(self) -> dict[str, Any]:
-        return {"ok": True}
-
     async def models(self, *, output_modalities: str | None = None) -> dict[str, Any]:
         self.last_output_modalities = output_modalities
         if self.name == "openrouter" and output_modalities == "image":

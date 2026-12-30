@@ -14,6 +14,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Awaitable, Callable
 
+from src.application.database_threads import in_database_thread, store_in_database_thread
 from src.application.per_minute_rate_limit import PerMinuteRateLimiter
 from src.application.use_cases.api_use_case import ApiUseCase
 from src.application.vcr_auto_walk import VcrAutoWalk
@@ -120,10 +121,9 @@ class LiveUseCase:
 
     async def start(self, auth: AuthContext | None, offer: LiveOffer) -> dict[str, Any]:
         user_id = self._user_id(auth)
-        self._api.assert_live_allowed(auth, offer.model)
+        first = await in_database_thread(self._first_model, auth, offer.model)
         gateway = self._ready_gateway()
         # Checked here, so that a refusal does not end the call that the person has now.
-        first = self._api.live_shelf_model_ids(auth)[0] if offer.model == VCR_AUTO_MODEL_ID else offer.model
         _upstream_model(first)
         if not offer_has(offer.sdp, "audio"):
             raise InvalidLiveRequestError("sdp 必須有聲音", param="sdp")
@@ -132,6 +132,11 @@ class LiveUseCase:
         # Shielded: a caller that hangs up here must not leave a session that nobody recorded.
         return await asyncio.shield(asyncio.create_task(self._start(auth, user_id, offer, gateway)))
 
+    def _first_model(self, auth: AuthContext, model_id: str) -> str:
+        """Check the model of a start, and give the model that the router tries first."""
+        self._api.assert_live_allowed(auth, model_id)
+        return self._api.live_shelf_model_ids(auth)[0] if model_id == VCR_AUTO_MODEL_ID else model_id
+
     async def _start(
         self, auth: AuthContext, user_id: int, offer: LiveOffer, gateway: LiveGatewayPort
     ) -> dict[str, Any]:
@@ -139,7 +144,7 @@ class LiveUseCase:
             offers_video = offer_has(offer.sdp, "video")
             needed = MINIMUM_CALL_SECONDS * (self._settings.video_minute_rate if offers_video else 1)
             await self._assert_time_left(user_id, needed)
-            for call in await asyncio.to_thread(self._repo.list_open_live_calls):
+            for call in await in_database_thread(self._repo.list_open_live_calls):
                 if call.user_id == user_id:
                     await self._end_and_wait(call, REASON_REPLACED)
             await self._assert_time_left(user_id, needed)
@@ -182,11 +187,11 @@ class LiveUseCase:
             last_heartbeat_at=now,
         )
         try:
-            await asyncio.to_thread(self._repo.add_live_call, call)
+            await store_in_database_thread(self._repo.add_live_call, call)
             # After the row is there: a check before that clears the flag again.
             self._open_calls_may_exist = True
             if session.sdp:
-                await asyncio.to_thread(self._repo.record_token_usage, auth, model, LIVE_SESSIONS_PATH)
+                await store_in_database_thread(self._repo.record_token_usage, auth, model, LIVE_SESSIONS_PATH)
         except Exception:
             await self._end_and_wait(call, REASON_NOT_RECORDED)
             raise
@@ -200,7 +205,8 @@ class LiveUseCase:
 
         if offer.model != VCR_AUTO_MODEL_ID:
             return offer.model, await open_session(offer.model)
-        hit = await VcrAutoWalk().run(self._api.live_shelf_model_ids(auth), open_session)
+        model_ids = await in_database_thread(self._api.live_shelf_model_ids, auth)
+        hit = await VcrAutoWalk().run(model_ids, open_session)
         return hit.model_id, hit.value
 
     async def heartbeat(self, auth: AuthContext | None, call_id: str) -> dict[str, Any]:
@@ -210,12 +216,12 @@ class LiveUseCase:
             raise LiveCallNotFoundError()
         if call.ended or call.closing:
             raise LiveCallEndedError()
-        if call.model not in self._api.live_shelf_model_ids(auth):
+        if call.model not in await in_database_thread(self._api.live_shelf_model_ids, auth):
             await self._end(call, REASON_SHELF)
             raise LiveDisabledError()
         now = self._clock()
         self._open_calls_may_exist = True
-        if not await asyncio.to_thread(self._repo.record_live_heartbeat, call_id, now):
+        if not await in_database_thread(self._repo.record_live_heartbeat, call_id, now):
             raise LiveCallEndedError()
         call = replace(call, last_heartbeat_at=now)
         month = await self._month_seconds(call.started_at)
@@ -256,7 +262,7 @@ class LiveUseCase:
         # Cleared before the query, so a call that starts during the query sets it again.
         self._open_calls_may_exist = False
         try:
-            calls = await asyncio.to_thread(self._repo.list_open_live_calls)
+            calls = await in_database_thread(self._repo.list_open_live_calls)
         except Exception:
             self._open_calls_may_exist = True
             raise
@@ -304,14 +310,14 @@ class LiveUseCase:
 
     async def _own_call(self, auth: AuthContext | None, call_id: str) -> LiveCall:
         user_id = self._user_id(auth)
-        call = await asyncio.to_thread(self._repo.get_live_call, call_id)
+        call = await in_database_thread(self._repo.get_live_call, call_id)
         if call is None or call.user_id != user_id:
             raise LiveCallNotFoundError()
         return call
 
     async def _month_seconds(self, moment: datetime) -> _MonthSeconds:
         start, end = month_range(moment)
-        return _MonthSeconds(await asyncio.to_thread(self._repo.live_seconds, start, end, self._clock()))
+        return _MonthSeconds(await in_database_thread(self._repo.live_seconds, start, end, self._clock()))
 
     def _left(self, user_id: int | None, month: _MonthSeconds) -> tuple[float, float]:
         """Converted seconds left this month: for this user, and for the whole site."""
@@ -354,7 +360,7 @@ class LiveUseCase:
         """The one way that the router ends a call: mark the row, then tell OpenAI until it confirms."""
         self._open_calls_may_exist = True
         try:
-            await asyncio.to_thread(self._repo.request_live_call_close, call.call_id, reason, self._clock())
+            await store_in_database_thread(self._repo.request_live_call_close, call.call_id, reason, self._clock())
         finally:
             # Without the mark, the running session still has to end.
             task = self._keep_ending(call)
@@ -414,9 +420,9 @@ class LiveUseCase:
 
     async def _record_end(self, call: LiveCall, closing: LiveClosing) -> None:
         # Read again: the last Heartbeat can be newer than the row that started this end.
-        latest = await asyncio.to_thread(self._repo.get_live_call, call.call_id) or call
+        latest = await in_database_thread(self._repo.get_live_call, call.call_id) or call
         estimated = closing.seconds is None
-        await asyncio.to_thread(
+        await store_in_database_thread(
             self._repo.finish_live_call,
             call.call_id,
             latest.estimated_seconds() if estimated else closing.seconds,

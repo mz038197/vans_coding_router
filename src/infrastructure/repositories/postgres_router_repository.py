@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import time
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Any, Iterator
 
 import psycopg
 from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
 
 from src.infrastructure.config import RouterSettings
 from src.infrastructure.repositories.router_repository_base import RouterRepositoryBase
@@ -18,11 +20,41 @@ def _normalize_database_url(url: str) -> str:
     return url
 
 
+# A call waits this long in all for a connection that works.
+_CONNECTION_WAIT_SECONDS = 5
+
+
 class PostgresRouterRepository(RouterRepositoryBase):
     def __init__(self, database_url: str, settings: RouterSettings):
         self.database_url = _normalize_database_url(database_url)
         super().__init__(settings)
-        self._init_schema()
+        # ADR 0127. psycopg prepares a query that one connection repeats, and PgBouncer cannot always
+        # take a prepared statement: None turns that off.
+        self._pool = ConnectionPool(
+            self.database_url,
+            kwargs={
+                "row_factory": dict_row,
+                "connect_timeout": 5,
+                # Milliseconds. Without it, the check of a connection that broke without a sign waits for minutes.
+                "tcp_user_timeout": 5000,
+                "prepare_threshold": None,
+            },
+            min_size=2,
+            max_size=8,
+            max_idle=300,
+            # The pool doubles the wait between its attempts to connect. After this time it stops, and the next
+            # call tries again at once: a server that is back does not wait for the pool.
+            reconnect_timeout=5,
+            open=True,
+        )
+        try:
+            self._init_schema()
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self) -> None:
+        self._pool.close()
 
     @property
     def dialect(self) -> str:
@@ -30,12 +62,31 @@ class PostgresRouterRepository(RouterRepositoryBase):
 
     @contextmanager
     def _connect(self) -> Iterator[Any]:
-        with psycopg.connect(self.database_url, row_factory=dict_row) as conn:
-            try:
+        conn = self._working_connection()
+        try:
+            # It commits at the end, or rolls back after an error. A connection of a pool stays open.
+            with conn:
                 yield conn
-                conn.commit()
-            except Exception:
-                conn.rollback()
+        finally:
+            self._pool.putconn(conn)
+
+    def _working_connection(self) -> psycopg.Connection[Any]:
+        """A connection that the server answers on. The broken ones go at once.
+
+        The check of the pool itself waits longer after each broken connection. When the server closed
+        them all, a call then used up its time before it came to a new one.
+        """
+        ends_at = time.monotonic() + _CONNECTION_WAIT_SECONDS
+        while True:
+            conn = self._pool.getconn(timeout=ends_at - time.monotonic())
+            try:
+                ConnectionPool.check_connection(conn)
+                return conn
+            except psycopg.Error:
+                conn.close()
+                self._pool.putconn(conn)
+            except BaseException:
+                self._pool.putconn(conn)
                 raise
 
     def _init_schema(self) -> None:

@@ -31,6 +31,7 @@ from src.application.audio_request_adjustment import (
     adjust_speech_request,
     adjust_transcription_request,
 )
+from src.application.database_threads import in_database_thread, store_in_database_thread
 from src.application.vcr_auto_selection_memory import VcrAutoSelectionMemory
 from src.application.vcr_auto_selector import SelectorAnswer, VcrAutoSelector
 from src.application.vcr_auto_walk import VcrAutoWalk, stamp_reply_model
@@ -135,10 +136,12 @@ class ApiUseCase:
         # Web Fetch has no per-minute limit (ADR-0099).
         self.web_fetch_backend = web_fetch_backend
 
-    async def health(self) -> dict[str, Any]:
-        return await self.gateway.health()
-
     async def models(self, auth_context: AuthContext | None = None) -> dict[str, Any]:
+        listed = await in_database_thread(self._text_model_list, auth_context)
+        return listed if listed is not None else await self.gateway.models()
+
+    def _text_model_list(self, auth_context: AuthContext | None) -> dict[str, Any] | None:
+        """The models of the key. None: the key has no list of its own, so it sees those of the gateway."""
         if self._held_personal_key(auth_context):
             return self._openai_model_list(
                 self._personal_list_ids(self._text_model_ids(auth_context))
@@ -150,7 +153,7 @@ class ApiUseCase:
                     self._text_model_ids(auth_context),
                 )
             )
-        return await self.gateway.models()
+        return None
 
     async def chat_nonstream(
         self,
@@ -159,12 +162,13 @@ class ApiUseCase:
         client_ip: str | None = None,
         auth_context: AuthContext | None = None,
     ) -> dict[str, Any]:
-        self._assert_model_allowed(req.model, auth_context)
+        await in_database_thread(self._assert_model_allowed, req.model, auth_context)
         if self._use_vcr_auto_walk(req.model, auth_context):
             return await self._chat_nonstream_vcr_auto(req, api_key, client_ip, auth_context)
         response = await self.gateway.chat_completions_nonstream(req)
         assistant_messages = extract_assistant_messages_for_log(response, CHAT_COMPLETIONS_PATH)
-        self._log_request(
+        await store_in_database_thread(
+            self._log_request,
             req,
             api_key,
             client_ip,
@@ -182,7 +186,7 @@ class ApiUseCase:
         client_ip: str | None = None,
         auth_context: AuthContext | None = None,
     ) -> AsyncGenerator[bytes, None]:
-        self._assert_model_allowed(req.model, auth_context)
+        await in_database_thread(self._assert_model_allowed, req.model, auth_context)
         if self._use_vcr_auto_walk(req.model, auth_context):
             async for chunk in self._chat_stream_vcr_auto(req, api_key, client_ip, auth_context):
                 yield chunk
@@ -192,7 +196,8 @@ class ApiUseCase:
             async for chunk in stream:
                 tracker.feed(chunk)
                 yield chunk
-        self._log_request(
+        await store_in_database_thread(
+            self._log_request,
             req,
             api_key,
             client_ip,
@@ -213,12 +218,13 @@ class ApiUseCase:
         auth_context: AuthContext | None = None,
     ) -> dict[str, Any]:
         self._validate_responses_body(body)
-        self._assert_model_allowed(str(body.get("model") or ""), auth_context)
+        await in_database_thread(self._assert_model_allowed, str(body.get("model") or ""), auth_context)
         if self._use_vcr_auto_walk(str(body.get("model") or ""), auth_context):
             return await self._responses_vcr_auto(body, api_key, client_ip, auth_context)
         response = await self.gateway.responses_create(body)
         assistant_messages = extract_assistant_messages_for_log(response, RESPONSES_PATH)
-        self._log_responses_request(
+        await store_in_database_thread(
+            self._log_responses_request,
             body,
             api_key,
             client_ip,
@@ -237,7 +243,7 @@ class ApiUseCase:
         auth_context: AuthContext | None = None,
     ) -> AsyncGenerator[bytes, None]:
         self._validate_responses_body(body)
-        self._assert_model_allowed(str(body.get("model") or ""), auth_context)
+        await in_database_thread(self._assert_model_allowed, str(body.get("model") or ""), auth_context)
         if self._use_vcr_auto_walk(str(body.get("model") or ""), auth_context):
             async for chunk in self._responses_stream_vcr_auto(body, api_key, client_ip, auth_context):
                 yield chunk
@@ -247,7 +253,8 @@ class ApiUseCase:
             async for chunk in stream:
                 tracker.feed(chunk)
                 yield chunk
-        self._log_responses_request(
+        await store_in_database_thread(
+            self._log_responses_request,
             body,
             api_key,
             client_ip,
@@ -264,11 +271,12 @@ class ApiUseCase:
         client_ip: str | None = None,
         auth_context: AuthContext | None = None,
     ) -> dict[str, Any]:
-        self._assert_image_generation_allowed(auth_context, body.get("model"))
+        await in_database_thread(self._assert_image_generation_allowed, auth_context, body.get("model"))
         if self._use_vcr_auto_walk(str(body.get("model") or ""), auth_context):
             return await self._images_vcr_auto(body, api_key, client_ip, auth_context)
         response = await self.gateway.images_create(body)
-        self._log_images_request(
+        await store_in_database_thread(
+            self._log_images_request,
             body,
             api_key,
             client_ip,
@@ -286,7 +294,7 @@ class ApiUseCase:
         client_ip: str | None = None,
         auth_context: AuthContext | None = None,
     ) -> AsyncGenerator[bytes, None]:
-        self._assert_image_generation_allowed(auth_context, body.get("model"))
+        await in_database_thread(self._assert_image_generation_allowed, auth_context, body.get("model"))
         if self._use_vcr_auto_walk(str(body.get("model") or ""), auth_context):
             async for chunk in self._images_stream_vcr_auto(body, api_key, client_ip, auth_context):
                 yield chunk
@@ -296,7 +304,8 @@ class ApiUseCase:
             async for chunk in stream:
                 tracker.feed(chunk)
                 yield chunk
-        self._log_images_request(
+        await store_in_database_thread(
+            self._log_images_request,
             body,
             api_key,
             client_ip,
@@ -313,7 +322,9 @@ class ApiUseCase:
         auth_context: AuthContext | None = None,
     ) -> dict[str, Any]:
         del api_key, client_ip
-        return self._shelf_list_or_refuse(auth_context, IMAGE_SHELF_KEY, ImageGenerationDisabledError)
+        return await in_database_thread(
+            self._shelf_list_or_refuse, auth_context, IMAGE_SHELF_KEY, ImageGenerationDisabledError
+        )
 
     async def embeddings_create(
         self,
@@ -322,11 +333,12 @@ class ApiUseCase:
         client_ip: str | None = None,
         auth_context: AuthContext | None = None,
     ) -> dict[str, Any]:
-        self._assert_embeddings_allowed(auth_context, body.get("model"))
+        await in_database_thread(self._assert_embeddings_allowed, auth_context, body.get("model"))
         if self._use_vcr_auto_walk(str(body.get("model") or ""), auth_context):
             return await self._embeddings_vcr_auto(body, api_key, client_ip, auth_context)
         response = await self.gateway.embeddings_create(body)
-        self._log_embeddings_request(
+        await store_in_database_thread(
+            self._log_embeddings_request,
             body,
             api_key,
             client_ip,
@@ -348,9 +360,10 @@ class ApiUseCase:
             return await self.gateway.embeddings_create({**body, "model": model_id})
 
         # Only the first model: vectors of different models cannot be compared (ADR 0121).
-        first_model = self._shelf_model_ids(auth_context, EMBEDDINGS_SHELF_KEY)[:1]
-        hit = await walker.run(first_model, call)
-        self._log_embeddings_request(
+        model_ids = await in_database_thread(self._shelf_model_ids, auth_context, EMBEDDINGS_SHELF_KEY)
+        hit = await walker.run(model_ids[:1], call)
+        await store_in_database_thread(
+            self._log_embeddings_request,
             {**body, "model": hit.model_id},
             api_key,
             client_ip,
@@ -366,7 +379,9 @@ class ApiUseCase:
         auth_context: AuthContext | None = None,
     ) -> dict[str, Any]:
         del api_key, client_ip
-        return self._shelf_list_or_refuse(auth_context, EMBEDDINGS_SHELF_KEY, EmbeddingsDisabledError)
+        return await in_database_thread(
+            self._shelf_list_or_refuse, auth_context, EMBEDDINGS_SHELF_KEY, EmbeddingsDisabledError
+        )
 
     async def web_search(
         self,
@@ -375,14 +390,15 @@ class ApiUseCase:
         client_ip: str | None = None,
         auth_context: AuthContext | None = None,
     ) -> dict[str, Any]:
-        self._assert_web_access_allowed(auth_context)
+        await in_database_thread(self._assert_web_access_allowed, auth_context)
         if self.web_search_backend is None:
             raise WebSearchUnavailableError()
         # After both refusals: a search that cannot run does not spend the key's minute.
         if not self.web_search_limiter.allow(api_key or ""):
             raise WebSearchRateLimitedError()
         results = await self.web_search_backend.search(queries)
-        self._log_summarised_call(
+        await store_in_database_thread(
+            self._log_summarised_call,
             WEB_SEARCH_LOG_MODEL,
             "\n".join(queries),
             _web_search_reply_summary(results),
@@ -412,12 +428,13 @@ class ApiUseCase:
         client_ip: str | None = None,
         auth_context: AuthContext | None = None,
     ) -> dict[str, Any]:
-        self._assert_web_access_allowed(auth_context, WebFetchDisabledError)
+        await in_database_thread(self._assert_web_access_allowed, auth_context, WebFetchDisabledError)
         if self.web_fetch_backend is None:
             raise WebFetchUnavailableError()
         pages = await self.web_fetch_backend.fetch(urls, query)
         answers = [_web_fetch_page_answer(page) for page in pages]
-        self._log_summarised_call(
+        await store_in_database_thread(
+            self._log_summarised_call,
             WEB_FETCH_LOG_MODEL,
             "\n".join(urls),
             _web_fetch_reply_summary(answers),
@@ -433,19 +450,19 @@ class ApiUseCase:
         self,
         auth_context: AuthContext | None = None,
     ) -> dict[str, Any]:
-        return self._shelf_student_list(auth_context, SPEECH_SHELF_KEY)
+        return await in_database_thread(self._shelf_student_list, auth_context, SPEECH_SHELF_KEY)
 
     async def transcription_models(
         self,
         auth_context: AuthContext | None = None,
     ) -> dict[str, Any]:
-        return self._shelf_student_list(auth_context, SPEECH_TRANSCRIPTION_SHELF_KEY)
+        return await in_database_thread(self._shelf_student_list, auth_context, SPEECH_TRANSCRIPTION_SHELF_KEY)
 
     async def live_models(
         self,
         auth_context: AuthContext | None = None,
     ) -> dict[str, Any]:
-        return self._shelf_student_list(auth_context, LIVE_SHELF_KEY)
+        return await in_database_thread(self._shelf_student_list, auth_context, LIVE_SHELF_KEY)
 
     def assert_live_allowed(self, auth_context: AuthContext | None, model_id: Any) -> None:
         self._assert_shelf_allowed(auth_context, LIVE_SHELF_KEY, model_id, LiveDisabledError)
@@ -457,7 +474,7 @@ class ApiUseCase:
         self,
         auth_context: AuthContext | None = None,
     ) -> dict[str, Any]:
-        return self._shelf_student_list(auth_context, REALTIME_SHELF_KEY)
+        return await in_database_thread(self._shelf_student_list, auth_context, REALTIME_SHELF_KEY)
 
     def assert_realtime_allowed(self, auth_context: AuthContext | None, model_id: Any) -> None:
         choice = self.classroom_model_choice(auth_context)
@@ -476,7 +493,7 @@ class ApiUseCase:
         self,
         auth_context: AuthContext | None = None,
     ) -> dict[str, Any]:
-        return self._shelf_student_list(auth_context, REALTIME_TRANSCRIPTION_SHELF_KEY)
+        return await in_database_thread(self._shelf_student_list, auth_context, REALTIME_TRANSCRIPTION_SHELF_KEY)
 
     def realtime_transcription_shelf_model_ids(self, auth_context: AuthContext | None) -> list[str]:
         return self._shelf_model_ids(auth_context, REALTIME_TRANSCRIPTION_SHELF_KEY)
@@ -485,7 +502,7 @@ class ApiUseCase:
         self,
         auth_context: AuthContext | None = None,
     ) -> dict[str, Any]:
-        return self._shelf_student_list(auth_context, REALTIME_TRANSLATION_SHELF_KEY)
+        return await in_database_thread(self._shelf_student_list, auth_context, REALTIME_TRANSLATION_SHELF_KEY)
 
     def assert_realtime_translation_allowed(self, auth_context: AuthContext | None, model_id: Any) -> None:
         self._assert_relayed_session_allowed(
@@ -518,7 +535,7 @@ class ApiUseCase:
         self,
         auth_context: AuthContext | None = None,
     ) -> dict[str, Any]:
-        return self._shelf_student_list(auth_context, DECISION_SHELF_KEY)
+        return await in_database_thread(self._shelf_student_list, auth_context, DECISION_SHELF_KEY)
 
     def _openai_model_list(self, model_ids: list[str]) -> dict[str, Any]:
         return {
@@ -585,7 +602,8 @@ class ApiUseCase:
             async for chunk in stream:
                 byte_count += len(chunk)
                 yield chunk
-        self._log_tts_request(
+        await store_in_database_thread(
+            self._log_tts_request,
             body,
             api_key,
             client_ip,
@@ -668,19 +686,19 @@ class ApiUseCase:
         if not is_model_allowed(model_id, getter(auth_context.session_id)):
             raise ModelNotAllowedError()
 
-    def validate_model_allowed(
+    async def validate_model_allowed(
         self,
         model_id: str,
         auth_context: AuthContext | None = None,
     ) -> None:
-        self._assert_model_allowed(model_id, auth_context)
+        await in_database_thread(self._assert_model_allowed, model_id, auth_context)
 
-    def validate_audio_speech_request(
+    async def validate_audio_speech_request(
         self,
         body: dict[str, Any],
         auth_context: AuthContext | None = None,
     ) -> None:
-        self._assert_tts_allowed(auth_context, body.get("model"))
+        await in_database_thread(self._assert_tts_allowed, auth_context, body.get("model"))
         if not self._use_vcr_auto_walk(str(body.get("model") or ""), auth_context):
             self._prepare_audio_speech_body(body)
 
@@ -705,7 +723,8 @@ class ApiUseCase:
             )
         [adjusted] = requests.values()
         response = await self.gateway.audio_transcriptions_create(adjusted.request, file)
-        self._log_transcription_request(
+        await store_in_database_thread(
+            self._log_transcription_request,
             fields,
             file[0],
             api_key,
@@ -740,7 +759,8 @@ class ApiUseCase:
             async for chunk in stream:
                 chunks.append(chunk)
                 yield chunk
-        self._log_transcription_request(
+        await store_in_database_thread(
+            self._log_transcription_request,
             fields,
             file[0],
             api_key,
@@ -750,7 +770,7 @@ class ApiUseCase:
             api_endpoint=AUDIO_TRANSCRIPTIONS_PATH,
         )
 
-    def audio_transcription_requests(
+    async def audio_transcription_requests(
         self,
         fields: dict[str, Any],
         auth_context: AuthContext | None = None,
@@ -760,19 +780,22 @@ class ApiUseCase:
         The caller sends exactly these requests. A refusal thus always comes before the reply starts:
         it does not depend on which model is free, or on a later refresh of the Audio Capability List.
         """
-        self._assert_speech_transcription_allowed(auth_context, fields.get("model"))
-        model_id = str(fields.get("model") or "")
-        if self._use_vcr_auto_walk(model_id, auth_context):
-            model_ids = self._shelf_model_ids(auth_context, SPEECH_TRANSCRIPTION_SHELF_KEY)
-        else:
+        model_ids = await in_database_thread(self._speech_transcription_walk, auth_context, fields.get("model"))
+        if not self._use_vcr_auto_walk(fields.get("model"), auth_context):
             self._prepare_audio_transcriptions_fields(fields)
-            model_ids = [model_id]
         return adjust_for_walk(
             model_ids,
             lambda candidate: adjust_transcription_request(
                 {**fields, "model": candidate}, candidate.partition("@")[0], self.audio_capabilities
             ),
         )
+
+    def _speech_transcription_walk(self, auth_context: AuthContext | None, model_id: Any) -> list[str]:
+        """Check the model of a File Transcription, and give the models that it may use, in walk order."""
+        self._assert_speech_transcription_allowed(auth_context, model_id)
+        if self._use_vcr_auto_walk(model_id, auth_context):
+            return self._shelf_model_ids(auth_context, SPEECH_TRANSCRIPTION_SHELF_KEY)
+        return [str(model_id or "")]
 
     def _assert_speech_transcription_allowed(
         self,
@@ -872,8 +895,7 @@ class ApiUseCase:
         The selection is None whenever selection did not run or failed; the walk then
         keeps document order.
         """
-        model_ids = self._text_model_ids(auth_context)
-        document, choice = self._selection_document(auth_context)
+        model_ids, document, choice = await in_database_thread(self._text_walk_documents, auth_context)
         tiers = selection_tiers(document, choice)
         if not tiers:
             return model_ids, None
@@ -881,6 +903,12 @@ class ApiUseCase:
         if selection is None:
             return model_ids, None
         return tier_ordered_walk(document, model_ids, selection.tier_id), selection
+
+    def _text_walk_documents(
+        self, auth_context: AuthContext | None
+    ) -> tuple[list[str], list[Any] | None, str | None]:
+        """The text shelf, then the document and the choice of `_selection_document`."""
+        return self._text_model_ids(auth_context), *self._selection_document(auth_context)
 
     async def _remembered_selection(
         self,
@@ -902,10 +930,11 @@ class ApiUseCase:
             if remembered is not None:
                 return remembered
         answer = await self.vcr_auto_selector.select(selector_shelf_ids(document), tiers, last_user_text)
-        self._record_selector_usage(auth_context, answer)
         selection = answer.selection
+        # Before the store: a second call with the same question then finds it without a wait.
         if selection is not None and memory_key is not None:
             self.vcr_auto_selection_memory.remember(memory_key, last_user_text, all_tiers, selection)
+        await store_in_database_thread(self._record_selector_usage, auth_context, answer)
         return selection
 
     def _record_selector_usage(self, auth_context: AuthContext | None, answer: SelectorAnswer) -> None:
@@ -958,7 +987,8 @@ class ApiUseCase:
             auth_context, last_user_text_from_chat(req.messages)
         )
         hit = await walker.run(model_ids, call)
-        self._log_request(
+        await store_in_database_thread(
+            self._log_request,
             replace(req, model=hit.model_id),
             api_key,
             client_ip,
@@ -991,7 +1021,8 @@ class ApiUseCase:
             yield chunk
         if walker.model_id is None:
             return
-        self._log_request(
+        await store_in_database_thread(
+            self._log_request,
             replace(req, model=walker.model_id),
             api_key,
             client_ip,
@@ -1019,7 +1050,8 @@ class ApiUseCase:
         )
         hit = await walker.run(model_ids, call)
         logged = {**body, "model": hit.model_id}
-        self._log_responses_request(
+        await store_in_database_thread(
+            self._log_responses_request,
             logged,
             api_key,
             client_ip,
@@ -1052,7 +1084,8 @@ class ApiUseCase:
             yield chunk
         if walker.model_id is None:
             return
-        self._log_responses_request(
+        await store_in_database_thread(
+            self._log_responses_request,
             {**body, "model": walker.model_id},
             api_key,
             client_ip,
@@ -1075,8 +1108,10 @@ class ApiUseCase:
         async def call(model_id: str) -> dict[str, Any]:
             return await self.gateway.images_create({**body, "model": model_id})
 
-        hit = await walker.run(self._shelf_model_ids(auth_context, IMAGE_SHELF_KEY), call)
-        self._log_images_request(
+        model_ids = await in_database_thread(self._shelf_model_ids, auth_context, IMAGE_SHELF_KEY)
+        hit = await walker.run(model_ids, call)
+        await store_in_database_thread(
+            self._log_images_request,
             {**body, "model": hit.model_id},
             api_key,
             client_ip,
@@ -1100,12 +1135,14 @@ class ApiUseCase:
         def open_stream(model_id: str) -> AsyncGenerator[bytes, None]:
             return self.gateway.images_create_stream({**body, "model": model_id})
 
-        async for chunk in walker.stream(self._shelf_model_ids(auth_context, IMAGE_SHELF_KEY), open_stream):
+        model_ids = await in_database_thread(self._shelf_model_ids, auth_context, IMAGE_SHELF_KEY)
+        async for chunk in walker.stream(model_ids, open_stream):
             tracker.feed(chunk)
             yield chunk
         if walker.model_id is None:
             return
-        self._log_images_request(
+        await store_in_database_thread(
+            self._log_images_request,
             {**body, "model": walker.model_id},
             api_key,
             client_ip,
@@ -1132,7 +1169,7 @@ class ApiUseCase:
             return self.gateway.audio_speech_create_stream(adjusted.request)
 
         requests = adjust_for_walk(
-            self._shelf_model_ids(auth_context, SPEECH_SHELF_KEY),
+            await in_database_thread(self._shelf_model_ids, auth_context, SPEECH_SHELF_KEY),
             lambda model_id: adjust_speech_request({**body, "model": model_id}, self.audio_capabilities),
         )
         async with aclosing(walker.stream(list(requests), open_stream)) as stream:
@@ -1141,7 +1178,8 @@ class ApiUseCase:
                 yield chunk
         if walker.model_id is None:
             return
-        self._log_tts_request(
+        await store_in_database_thread(
+            self._log_tts_request,
             {**body, "model": walker.model_id},
             api_key,
             client_ip,
@@ -1169,7 +1207,8 @@ class ApiUseCase:
         hit = await walker.run(list(requests), call)
         reply: TranscriptionReply = hit.value
         response = reply.content if isinstance(reply.content, dict) else {}
-        self._log_transcription_request(
+        await store_in_database_thread(
+            self._log_transcription_request,
             {**fields, "model": hit.model_id},
             file[0],
             api_key,
@@ -1200,7 +1239,8 @@ class ApiUseCase:
             yield chunk
         if walker.model_id is None:
             return
-        self._log_transcription_request(
+        await store_in_database_thread(
+            self._log_transcription_request,
             {**fields, "model": walker.model_id},
             file[0],
             api_key,
@@ -1220,7 +1260,8 @@ class ApiUseCase:
         async def call(model_id: str) -> dict[str, Any]:
             return await self.gateway.decisions_create({**body, "model": model_id})
 
-        hit = await walker.run(self._shelf_model_ids(auth_context, DECISION_SHELF_KEY), call)
+        model_ids = await in_database_thread(self._shelf_model_ids, auth_context, DECISION_SHELF_KEY)
+        hit = await walker.run(model_ids, call)
         return hit.model_id, hit.value
 
     async def decisions_create(
@@ -1237,13 +1278,20 @@ class ApiUseCase:
             "questions": body.get("questions"),
         }
         model_id = decision_body["model"]
-        self._assert_shelf_allowed(auth_context, DECISION_SHELF_KEY, model_id, DecisionDisabledError)
+        await in_database_thread(
+            self._assert_shelf_allowed, auth_context, DECISION_SHELF_KEY, model_id, DecisionDisabledError
+        )
         if self._use_vcr_auto_walk(model_id, auth_context):
             model_id, response = await self._decisions_vcr_auto(decision_body, auth_context)
         else:
             response = await self.gateway.decisions_create(decision_body)
-        self._log_decision_request(
-            {**decision_body, "model": model_id}, response, api_key, client_ip, auth_context
+        await store_in_database_thread(
+            self._log_decision_request,
+            {**decision_body, "model": model_id},
+            response,
+            api_key,
+            client_ip,
+            auth_context,
         )
         return response
 
@@ -1288,10 +1336,9 @@ class ApiUseCase:
         model_id: str,
         auth_context: AuthContext | None = None,
     ) -> tuple[RealtimeUpstreamTarget, Callable[[], Awaitable[None]] | None, str]:
-        self._assert_realtime_transcription_allowed(auth_context, model_id)
+        model_ids = await in_database_thread(self._realtime_transcription_walk, auth_context, model_id)
         if not self._use_vcr_auto_walk(model_id, auth_context):
-            return self.validate_realtime_request(model_id, auth_context), None, model_id
-        model_ids = self._shelf_model_ids(auth_context, REALTIME_TRANSCRIPTION_SHELF_KEY)
+            return await self.validate_realtime_request(model_id, auth_context), None, model_id
         if not model_ids:
             raise RealtimeTranscriptionDisabledError()
         model_ids = [candidate for candidate in model_ids if is_openai_model(candidate)]
@@ -1309,12 +1356,19 @@ class ApiUseCase:
         target, release = hit.value
         return target, release, hit.model_id
 
-    def validate_realtime_request(
+    def _realtime_transcription_walk(self, auth_context: AuthContext | None, model_id: str) -> list[str]:
+        """Check the model of the captions, and give the models that they may use, in walk order."""
+        self._assert_realtime_transcription_allowed(auth_context, model_id)
+        if self._use_vcr_auto_walk(model_id, auth_context):
+            return self._shelf_model_ids(auth_context, REALTIME_TRANSCRIPTION_SHELF_KEY)
+        return [model_id]
+
+    async def validate_realtime_request(
         self,
         model_id: str,
         auth_context: AuthContext | None = None,
     ) -> RealtimeUpstreamTarget:
-        self._assert_realtime_transcription_allowed(auth_context, model_id)
+        await in_database_thread(self._assert_realtime_transcription_allowed, auth_context, model_id)
         if not is_openai_model(model_id):
             raise RealtimeTranscriptionNotSupportedError()
         resolve = getattr(self.gateway, "resolve_realtime", None)

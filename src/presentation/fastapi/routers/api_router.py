@@ -14,6 +14,7 @@ from starlette.datastructures import FormData
 
 from src.infrastructure.auth.client_api_key import normalize_api_key
 from src.application.audio_request_adjustment import AdjustedAudioRequest, asks_for_stream
+from src.application.database_threads import in_database_thread, store_in_database_thread
 from src.application.dto.chat_dto import ChatCompletionInputDto
 from src.application.use_cases.api_use_case import ApiUseCase
 from src.application.use_cases.auth_use_case import AuthUseCase
@@ -257,9 +258,17 @@ def create_api_router(
         api_use_case, connect, prices=realtime_translation_prices, clock=realtime_clock, sleep=realtime_sleep
     )
 
+    async def _refuse_invalid_key(api_key: str | None, client_ip: str | None) -> JSONResponse:
+        def log_and_answer() -> JSONResponse:
+            api_use_case.log_invalid_auth(api_key or "", client_ip)
+            return openai_auth_error_response(api_key or "", api_use_case.api_key_repo)
+
+        return await store_in_database_thread(log_and_answer)
+
     @router.get("/health")
     async def health():
-        return await api_use_case.health()
+        # Only that the router answers: a slow upstream or database must not fail the Fly check.
+        return {"ok": True}
 
     @router.get("/v1/models")
     async def list_models(request: Request):
@@ -277,7 +286,7 @@ def create_api_router(
                 "session_id": auth_context.session_id,
                 "class_id": auth_context.class_id,
             }
-        return openai_auth_error_response(api_key, api_use_case.api_key_repo)
+        return await in_database_thread(openai_auth_error_response, api_key, api_use_case.api_key_repo)
 
     def _text_stream_response(
         request: Request,
@@ -316,8 +325,7 @@ def create_api_router(
         auth_context = getattr(request.state, "auth_context", None)
 
         if getattr(request.state, "invalid_api_key", False):
-            api_use_case.log_invalid_auth(api_key or "", client_ip)
-            return openai_auth_error_response(api_key or "", api_use_case.api_key_repo)
+            return await _refuse_invalid_key(api_key, client_ip)
 
         input_dto = ChatCompletionInputDto(
             model=req.model,
@@ -326,7 +334,7 @@ def create_api_router(
             extra=dict(req.model_extra or {}),
         )
         domain_req = input_dto.to_domain()
-        api_use_case.validate_model_allowed(domain_req.model, auth_context)
+        await api_use_case.validate_model_allowed(domain_req.model, auth_context)
 
         if domain_req.stream:
             return _text_stream_response(
@@ -345,13 +353,12 @@ def create_api_router(
         client_ip = _client_ip(request)
 
         if getattr(request.state, "invalid_api_key", False):
-            api_use_case.log_invalid_auth(api_key or "", client_ip)
-            return openai_auth_error_response(api_key or "", api_use_case.api_key_repo)
+            return await _refuse_invalid_key(api_key, client_ip)
 
         body = await _json_object_body(request)
         auth_context = getattr(request.state, "auth_context", None)
         api_use_case.validate_responses_request(body)
-        api_use_case.validate_model_allowed(str(body.get("model") or ""), auth_context)
+        await api_use_case.validate_model_allowed(str(body.get("model") or ""), auth_context)
 
         if body.get("stream"):
             return _text_stream_response(
@@ -392,8 +399,7 @@ def create_api_router(
         auth_context = getattr(request.state, "auth_context", None)
 
         if getattr(request.state, "invalid_api_key", False):
-            api_use_case.log_invalid_auth(api_key or "", client_ip)
-            return openai_auth_error_response(api_key or "", api_use_case.api_key_repo)
+            return await _refuse_invalid_key(api_key, client_ip)
 
         body = req.model_dump(exclude_none=True)
         if req.stream:
@@ -412,8 +418,7 @@ def create_api_router(
         auth_context = getattr(request.state, "auth_context", None)
 
         if getattr(request.state, "invalid_api_key", False):
-            api_use_case.log_invalid_auth(api_key or "", client_ip)
-            return openai_auth_error_response(api_key or "", api_use_case.api_key_repo)
+            return await _refuse_invalid_key(api_key, client_ip)
 
         data = await api_use_case.images_models(api_key, client_ip, auth_context)
         return JSONResponse(content=data)
@@ -425,8 +430,7 @@ def create_api_router(
         auth_context = getattr(request.state, "auth_context", None)
 
         if getattr(request.state, "invalid_api_key", False):
-            api_use_case.log_invalid_auth(api_key or "", client_ip)
-            return openai_auth_error_response(api_key or "", api_use_case.api_key_repo)
+            return await _refuse_invalid_key(api_key, client_ip)
 
         body = await _json_object_body(request)
         data = await api_use_case.embeddings_create(body, api_key, client_ip, auth_context)
@@ -439,8 +443,7 @@ def create_api_router(
         auth_context = getattr(request.state, "auth_context", None)
 
         if getattr(request.state, "invalid_api_key", False):
-            api_use_case.log_invalid_auth(api_key or "", client_ip)
-            return openai_auth_error_response(api_key or "", api_use_case.api_key_repo)
+            return await _refuse_invalid_key(api_key, client_ip)
 
         data = await api_use_case.embeddings_models(api_key, client_ip, auth_context)
         return JSONResponse(content=data)
@@ -452,8 +455,7 @@ def create_api_router(
         auth_context = getattr(request.state, "auth_context", None)
 
         if getattr(request.state, "invalid_api_key", False):
-            api_use_case.log_invalid_auth(api_key or "", client_ip)
-            return openai_auth_error_response(api_key or "", api_use_case.api_key_repo)
+            return await _refuse_invalid_key(api_key, client_ip)
 
         # 不交給 FastAPI 驗證：它的 422 不是 OpenAI 相容的錯誤格式。
         try:
@@ -477,8 +479,7 @@ def create_api_router(
         auth_context = getattr(request.state, "auth_context", None)
 
         if getattr(request.state, "invalid_api_key", False):
-            api_use_case.log_invalid_auth(api_key or "", client_ip)
-            return openai_auth_error_response(api_key or "", api_use_case.api_key_repo)
+            return await _refuse_invalid_key(api_key, client_ip)
 
         # 不交給 FastAPI 驗證：它的 422 不是 OpenAI 相容的錯誤格式。
         try:
@@ -493,8 +494,7 @@ def create_api_router(
         client_ip = _client_ip(request)
         auth_context = getattr(request.state, "auth_context", None)
         if getattr(request.state, "invalid_api_key", False):
-            api_use_case.log_invalid_auth(api_key or "", client_ip)
-            return openai_auth_error_response(api_key or "", api_use_case.api_key_repo)
+            return await _refuse_invalid_key(api_key, client_ip)
         return JSONResponse(content=await loader(auth_context))
 
     @router.get("/v1/audio/speech/models")
@@ -580,11 +580,10 @@ def create_api_router(
         auth_context = getattr(request.state, "auth_context", None)
 
         if getattr(request.state, "invalid_api_key", False):
-            api_use_case.log_invalid_auth(api_key or "", client_ip)
-            return openai_auth_error_response(api_key or "", api_use_case.api_key_repo)
+            return await _refuse_invalid_key(api_key, client_ip)
 
         body = req.model_dump(exclude_none=True)
-        api_use_case.validate_audio_speech_request(body, auth_context)
+        await api_use_case.validate_audio_speech_request(body, auth_context)
 
         def describe_answer(adjusted: AdjustedAudioRequest) -> None:
             """The response reads its headers after the first sound, so the model that answers sets them last."""
@@ -636,8 +635,7 @@ def create_api_router(
         auth_context = getattr(request.state, "auth_context", None)
 
         if getattr(request.state, "invalid_api_key", False):
-            api_use_case.log_invalid_auth(api_key or "", client_ip)
-            return openai_auth_error_response(api_key or "", api_use_case.api_key_repo)
+            return await _refuse_invalid_key(api_key, client_ip)
 
         form = await request.form()
         upload = form.get("file")
@@ -654,7 +652,7 @@ def create_api_router(
         content_type = getattr(upload, "content_type", None)
         fields = _transcription_fields(form)
 
-        requests = api_use_case.audio_transcription_requests(fields, auth_context)
+        requests = await api_use_case.audio_transcription_requests(fields, auth_context)
         file = (str(filename), file_bytes, content_type)
         if asks_for_stream(fields):
             # Only OpenRouter leaves parameters unused, and it gets no stream, so there is no header to add.
@@ -678,8 +676,7 @@ def create_api_router(
         auth_context = getattr(request.state, "auth_context", None)
 
         if getattr(request.state, "invalid_api_key", False):
-            api_use_case.log_invalid_auth(api_key or "", client_ip)
-            return openai_auth_error_response(api_key or "", api_use_case.api_key_repo)
+            return await _refuse_invalid_key(api_key, client_ip)
 
         body = await _json_object_body(request)
         data = await api_use_case.decisions_create(body, api_key, client_ip, auth_context)
@@ -703,11 +700,16 @@ def create_api_router(
         # Accept first: a browser cannot read why a socket closed before the accept.
         await ws.accept()
         api_key = _extract_ws_api_key(ws) or ""
-        auth_context = auth.verify_context(api_key)
-        if auth_context is None:
-            error = resolve_auth_error(api_key, api_use_case.api_key_repo) or AuthenticationError()
+        auth_context, error = await in_database_thread(_holder_or_refusal, api_key)
+        if error is not None:
             await _close_realtime(ws, 1008, "invalid_api_key", error.message)
         return api_key, auth_context
+
+    def _holder_or_refusal(api_key: str) -> tuple[AuthContext | None, AppError | None]:
+        auth_context = auth.verify_context(api_key)
+        if auth_context is not None:
+            return auth_context, None
+        return None, resolve_auth_error(api_key, api_use_case.api_key_repo) or AuthenticationError()
 
     @router.websocket("/v1/realtime/translations")
     async def realtime_translations(ws: WebSocket, model: str = Query(default="")):
@@ -730,7 +732,9 @@ def create_api_router(
         if auth_context is None:
             return
         try:
-            conversation = voice_conversations.is_asked_for(model, intent, auth_context)
+            conversation = await in_database_thread(
+                voice_conversations.is_asked_for, model, intent, auth_context
+            )
         except AppError as exc:
             await _close_realtime(ws, *_realtime_failure(exc))
             return
@@ -762,19 +766,22 @@ def create_api_router(
                 end = (1011, "realtime_proxy_error", UNEXPECTED_STUDENT_MESSAGE)
             finally:
                 # The captions are over. The log and the slot do not wait for a slow program.
+                # No await before the log starts, so a cancelled request cannot cut it off.
+                log = store_in_database_thread(
+                    api_use_case.log_realtime_transcription,
+                    producing_model,
+                    api_key,
+                    _client_ip(ws),
+                    auth_context,
+                    transcript.text(),
+                )
                 try:
-                    # No await before it, so a cancelled request cannot cut it off.
-                    api_use_case.log_realtime_transcription(
-                        producing_model,
-                        api_key,
-                        _client_ip(ws),
-                        auth_context,
-                        transcript.text(),
-                    )
-                finally:
+                    # The slot does not wait for the database.
                     if release is not None:
                         with CancelScope(shield=True):
                             await release()
+                finally:
+                    await log
 
             async def tell(answer_by: float) -> None:
                 await to_client.send_the_rest()

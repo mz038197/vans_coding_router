@@ -9,6 +9,7 @@ from typing import Any
 
 from fastapi import WebSocket
 
+from src.application.database_threads import in_database_thread, store_in_database_thread
 from src.application.realtime_translation_record import RealtimeTranslationRecord
 from src.application.relayed_session_lease import lease_openai_model
 from src.application.relayed_session_watch import watch_running_session
@@ -26,6 +27,7 @@ from src.domain.realtime_translation_end import END_REASONS
 from src.domain.realtime_translation_usage import TranslationPrices
 from src.domain.realtime_translation_words import RealtimeTranslationWords
 from src.domain.relayed_session_end import end_reason
+from src.domain.vcr_auto import VCR_AUTO_MODEL_ID
 from src.infrastructure.gateways.realtime_proxy import (
     UpstreamConnect,
     UpstreamRealtimeSocket,
@@ -100,11 +102,12 @@ class RealtimeTranslationUseCase:
                 record.begin()
                 self._running.begin(running)
 
-            def ended(_failure: Exception | None) -> None:
-                if words.begun:
-                    self._api.log_relayed_session(
-                        REALTIME_TRANSLATION_PATH, producing_model, words.messages(), client_ip, auth
-                    )
+            def ended(_failure: Exception | None) -> Awaitable[None] | None:
+                if not words.begun:
+                    return None
+                return store_in_database_thread(
+                    self._api.log_relayed_session, REALTIME_TRANSLATION_PATH, producing_model, words.messages(), client_ip, auth
+                )
 
             relay = RelayedSession(
                 client_ws,
@@ -135,13 +138,17 @@ class RealtimeTranslationUseCase:
     async def _lease(self, model_id: str, auth: AuthContext) -> Lease:
         if auth.user_id is None:
             raise RealtimeTranslationUserRequiredError()
-        self._api.assert_realtime_translation_allowed(auth, model_id)
+        model_ids = await in_database_thread(self._allowed_model_ids, auth, model_id)
         return await lease_openai_model(
             self._running,
             self._api.gateway,
             auth.user_id,
-            model_id,
-            shelf_model_ids=lambda: self._api.realtime_translation_shelf_model_ids(auth),
+            model_ids,
             upstream_url=http_base_to_translation_ws_url,
             not_supported=RealtimeTranslationNotSupportedError,
         )
+
+    def _allowed_model_ids(self, auth: AuthContext, model_id: str) -> list[str]:
+        """Check the model, and give the models that can answer, in walk order."""
+        self._api.assert_realtime_translation_allowed(auth, model_id)
+        return [model_id] if model_id != VCR_AUTO_MODEL_ID else self._api.realtime_translation_shelf_model_ids(auth)

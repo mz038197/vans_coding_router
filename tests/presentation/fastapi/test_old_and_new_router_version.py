@@ -226,9 +226,17 @@ def start_router(request, tmp_path):
         return
     url = request.getfixturevalue("postgres_url")
     settings = RouterSettings(auth=auth, database=DatabaseSettings(url=url, archive_dir=str(tmp_path / "archive")))
-    yield lambda: build_router_repository(settings)
-    with build_router_repository(settings)._connect() as conn:
+    started = []
+
+    def start():
+        started.append(build_router_repository(settings))
+        return started[-1]
+
+    yield start
+    with start()._connect() as conn:
         conn.execute("TRUNCATE class_sessions, classes, user_roles, users RESTART IDENTITY CASCADE")
+    for repo in started:
+        repo.close()
 
 
 class Stored:

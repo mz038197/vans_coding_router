@@ -70,8 +70,8 @@ class ConnectedSession:
     """
 
     relay: RelayedSession
-    # At once after the end, with no wait.
-    ended: Callable[[Exception | None], None] | None = None
+    # At once after the end, with no wait. It gives what it started, and `run` waits for that after the slot is free.
+    ended: Callable[[Exception | None], Awaitable[None] | None] | None = None
     # After the slot is free. A cancelled request does not stop it.
     store_end: Callable[[Exception | None], Awaitable[None]] | None = None
 
@@ -109,6 +109,7 @@ class RunningRelayedSessions:
         self._by_user.setdefault(user_id, []).append(running)
         session: ConnectedSession | None = None
         failure: Exception | None = None
+        started: Awaitable[None] | None = None
         try:
             try:
                 upstream = await connect_upstream(leased.target, connect)
@@ -126,12 +127,14 @@ class RunningRelayedSessions:
                 if failure is not None:
                     log_failure(failure)
                 if session.ended is not None:
-                    session.ended(failure)
+                    started = session.ended(failure)
         finally:
             # A cancelled request must still store the end. The slot does not wait for the database.
             with CancelScope(shield=True):
                 try:
                     await self._end(running)
+                    if started is not None:
+                        await started
                 finally:
                     if session is not None and session.store_end is not None:
                         await session.store_end(failure)

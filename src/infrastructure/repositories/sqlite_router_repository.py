@@ -22,6 +22,9 @@ class SqliteRouterRepository(RouterRepositoryBase):
     def dialect(self) -> str:
         return "sqlite"
 
+    def close(self) -> None:
+        """Nothing to do: each call closes its own connection."""
+
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(self.db_path)

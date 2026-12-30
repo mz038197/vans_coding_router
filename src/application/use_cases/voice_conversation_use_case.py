@@ -9,6 +9,7 @@ from typing import Any, Awaitable, Callable
 
 from fastapi import WebSocket
 
+from src.application.database_threads import in_database_thread, store_in_database_thread
 from src.application.relayed_session_lease import lease_openai_model
 from src.application.relayed_session_watch import watch_running_session
 from src.application.running_relayed_sessions import (
@@ -112,11 +113,12 @@ class VoiceConversationUseCase:
                 record.begin()
                 self._running.begin(running)
 
-            def ended(_failure: Exception | None) -> None:
-                if usage.begun:
-                    self._api.log_relayed_session(
-                        VOICE_CONVERSATION_PATH, producing_model, words.turns(), client_ip, auth
-                    )
+            def ended(_failure: Exception | None) -> Awaitable[None] | None:
+                if not usage.begun:
+                    return None
+                return store_in_database_thread(
+                    self._api.log_relayed_session, VOICE_CONVERSATION_PATH, producing_model, words.turns(), client_ip, auth
+                )
 
             words = VoiceConversationWords()
             usage = record.usage
@@ -159,7 +161,9 @@ class VoiceConversationUseCase:
         if auth is None or auth.user_id is None:
             raise VoiceConversationUserRequiredError("這把金鑰沒有對應的使用者，所以查不到語音對話的用量")
         now = self._clock()
-        cost = await asyncio.to_thread(self._api.api_key_repo.voice_conversation_cost, auth.user_id, *month_range(now))
+        cost = await in_database_thread(
+            self._api.api_key_repo.voice_conversation_cost, auth.user_id, *month_range(now)
+        )
         return {
             "month": month_name(now),
             # null: nothing but unknown costs. With `has_unknown_cost`, the number leaves out a part.
@@ -171,13 +175,17 @@ class VoiceConversationUseCase:
     async def _lease(self, model_id: str, auth: AuthContext) -> Lease:
         if auth.user_id is None:
             raise VoiceConversationUserRequiredError()
-        self._api.assert_realtime_allowed(auth, model_id)
+        model_ids = await in_database_thread(self._allowed_model_ids, auth, model_id)
         return await lease_openai_model(
             self._running,
             self._api.gateway,
             auth.user_id,
-            model_id,
-            shelf_model_ids=lambda: self._api.realtime_shelf_model_ids(auth),
+            model_ids,
             upstream_url=http_base_to_conversation_ws_url,
             not_supported=VoiceConversationNotSupportedError,
         )
+
+    def _allowed_model_ids(self, auth: AuthContext, model_id: str) -> list[str]:
+        """Check the model, and give the models that can answer, in walk order."""
+        self._api.assert_realtime_allowed(auth, model_id)
+        return [model_id] if model_id != VCR_AUTO_MODEL_ID else self._api.realtime_shelf_model_ids(auth)

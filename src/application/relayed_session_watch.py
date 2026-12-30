@@ -7,6 +7,7 @@ import logging
 from collections.abc import Awaitable, Callable, Collection
 from typing import Any
 
+from src.application.database_threads import in_database_thread
 from src.application.running_relayed_sessions import RunningRelayedSession
 from src.domain.entities.auth import AuthContext
 from src.domain.ports.router_repository import RouterRepositoryPort
@@ -168,7 +169,7 @@ def watch_running_session(
     return RelayedSessionWatch(
         name,
         reasons,
-        check=lambda: asyncio.to_thread(
+        check=lambda: in_database_thread(
             _refusal_now, repo, api_key, auth, running.lease.model_id, shelf_model_ids, reasons
         ),
         replaced=running.replaced,
