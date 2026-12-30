@@ -171,13 +171,17 @@ export async function openPortal({ respond, confirm = () => true, search = "" })
   const alerts = [];
   const tools = new Map();
   const sizeObservers = [];
+  const documentListeners = [];
+  const intervals = new Map();
+  let clock = 0;
+  let lastInterval = 0;
   root.style.setProperty = (name, value) => { root.style[name] = value; };
   const document = {
     documentElement: root,
     body: root.querySelector("body"),
     activeElement: null,
     hidden: false,
-    addEventListener() {},
+    addEventListener(type, listener) { documentListeners.push({ type, listener }); },
     removeEventListener() {},
     createElement: (tag) => new Node(tag),
     getElementById: (id) => root.elements().find((node) => node.id === id) ?? null,
@@ -204,9 +208,13 @@ export async function openPortal({ respond, confirm = () => true, search = "" })
     VansAvatarMenu: { mount: () => ({ show() {}, clear() {} }) },
     confirm,
     alert: (message) => alerts.push(message),
-    // The timers of the page do not run by themselves.
-    setInterval: () => 0,
-    clearInterval() {},
+    // The timers of the page do not run by themselves: the test moves the clock with advance().
+    setInterval(callback, every) {
+      lastInterval += 1;
+      intervals.set(lastInterval, { callback, every, next: clock + every });
+      return lastInterval;
+    },
+    clearInterval: (id) => { intervals.delete(id); },
     cancelAnimationFrame() {},
     setTimeout, clearTimeout, URLSearchParams, URL, console, performance,
     async fetch(url, options = {}) {
@@ -271,6 +279,25 @@ export async function openPortal({ respond, confirm = () => true, search = "" })
     resize(id, height) {
       element(id).offsetHeight = height;
       for (const { node, callback } of sizeObservers) if (node === element(id)) callback();
+    },
+    // Let this many seconds pass for the timers of the page.
+    async advance(seconds) {
+      const end = clock + seconds * 1000;
+      for (;;) {
+        const [due] = [...intervals.values()].filter(({ next }) => next <= end).sort((a, b) => a.next - b.next);
+        if (!due) break;
+        clock = due.next;
+        due.next += due.every;
+        due.callback();
+        await settle();
+      }
+      clock = end;
+    },
+    // The person goes to another browser tab (true), or comes back to this one (false).
+    async setHidden(hidden) {
+      document.hidden = hidden;
+      for (const { type, listener } of documentListeners) if (type === "visibilitychange") listener();
+      await settle();
     },
     cssVariable: (name) => root.style[name] ?? "",
     // The page hears that the person typed in this field.
