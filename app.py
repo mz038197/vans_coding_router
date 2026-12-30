@@ -1,10 +1,12 @@
 from contextlib import asynccontextmanager
 import asyncio
+import logging
 import os
 
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
 
+from src.application.database_threads import wait_for_stores
 from src.bootstrap import build_container
 from src.presentation.fastapi.error_handlers import register_error_handlers
 from src.presentation.fastapi.middleware.api_key_middleware import ApiKeyMiddleware
@@ -27,9 +29,13 @@ from src.infrastructure.jobs.relayed_session_job import end_interrupted_sessions
 from src.infrastructure.logging.console_logging import start_console_logging, stop_console_logging
 from src.infrastructure.logging.signal_forwarder import start_signal_forwarding
 
+logger = logging.getLogger("src.app")
+
 REQUEST_TIMEOUT = 900.0
 # The start waits this long for the first Audio Capability List, then goes on without it.
 AUDIO_LIST_STARTUP_WAIT_SEC = 5.0
+# The stop waits this long for the database stores that still run, then closes the connections.
+STORES_SHUTDOWN_WAIT_SEC = 10.0
 
 container = build_container(
     request_timeout=REQUEST_TIMEOUT,
@@ -92,9 +98,21 @@ async def application_lifespan(app_container):
                 await live_use_case.shutdown()
             await app_container.llm_gateway.shutdown()
     finally:
-        if forwarder is not None:
-            forwarder.close()
-        stop_console_logging()
+        try:
+            if api_key_repo is not None:
+                await _close_database(api_key_repo)
+        finally:
+            if forwarder is not None:
+                forwarder.close()
+            stop_console_logging()
+
+
+async def _close_database(repo) -> None:
+    try:
+        if not await wait_for_stores(STORES_SHUTDOWN_WAIT_SEC):
+            logger.error("The router stops while a database store still runs")
+    finally:
+        repo.close()
 
 
 @asynccontextmanager

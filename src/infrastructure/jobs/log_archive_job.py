@@ -4,6 +4,8 @@ import asyncio
 from datetime import datetime, timedelta
 from typing import Any
 
+from src.application.database_threads import in_database_thread
+
 
 async def run_archive_once(
     repo: Any,
@@ -11,17 +13,17 @@ async def run_archive_once(
     archive_after_days: int | None = None,
     delete_after_days: int | None = None,
 ) -> dict[str, Any]:
-    archived = await asyncio.to_thread(
+    archived = await in_database_thread(
         repo.archive_prompt_logs,
         now=now,
         archive_after_days=archive_after_days,
     )
-    purged = await asyncio.to_thread(
+    purged = await in_database_thread(
         repo.purge_archived_prompt_logs,
         now=now,
         delete_after_days=delete_after_days,
     )
-    sessions_deleted = await asyncio.to_thread(repo.purge_router_sign_ins, now=now)
+    sessions_deleted = await in_database_thread(repo.purge_router_sign_ins, now=now)
     return {
         "archived": archived.get("archived", 0),
         "deleted": purged.get("deleted", 0),
