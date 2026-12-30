@@ -4,8 +4,8 @@ from contextlib import contextmanager
 from datetime import datetime
 from typing import Any, Iterator
 
-import psycopg
 from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
 
 from src.infrastructure.config import RouterSettings
 from src.infrastructure.repositories.router_repository_base import RouterRepositoryBase
@@ -22,7 +22,26 @@ class PostgresRouterRepository(RouterRepositoryBase):
     def __init__(self, database_url: str, settings: RouterSettings):
         self.database_url = _normalize_database_url(database_url)
         super().__init__(settings)
-        self._init_schema()
+        # ADR 0127. psycopg prepares a query that one connection repeats, and PgBouncer cannot always
+        # take a prepared statement: None turns that off.
+        self._pool = ConnectionPool(
+            self.database_url,
+            kwargs={"row_factory": dict_row, "connect_timeout": 5, "prepare_threshold": None},
+            min_size=2,
+            max_size=8,
+            timeout=5,
+            max_idle=300,
+            check=ConnectionPool.check_connection,
+            open=True,
+        )
+        try:
+            self._init_schema()
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self) -> None:
+        self._pool.close()
 
     @property
     def dialect(self) -> str:
@@ -30,13 +49,9 @@ class PostgresRouterRepository(RouterRepositoryBase):
 
     @contextmanager
     def _connect(self) -> Iterator[Any]:
-        with psycopg.connect(self.database_url, row_factory=dict_row) as conn:
-            try:
-                yield conn
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
+        # The pool commits at the end, or rolls back after an error, and takes the connection back.
+        with self._pool.connection() as conn:
+            yield conn
 
     def _init_schema(self) -> None:
         with self._connect() as conn:

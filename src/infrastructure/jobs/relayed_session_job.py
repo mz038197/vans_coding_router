@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Protocol
 
+from src.application.database_threads import in_database_thread
 from src.domain.ports.realtime_translation_repository import RealtimeTranslationRepositoryPort
 from src.domain.ports.voice_conversation_repository import VoiceConversationRepositoryPort
 
@@ -24,7 +24,7 @@ async def end_interrupted_sessions(repo: RelayedSessionRepositoryPort) -> None:
 
 async def _end(name: str, end_interrupted: Callable[[datetime], int]) -> None:
     try:
-        await asyncio.to_thread(end_interrupted, datetime.now(UTC))
+        await in_database_thread(end_interrupted, datetime.now(UTC))
     except Exception:
         # The router starts without it. The next start finds the same rows.
         logger.exception("The interrupted %s were not ended", name)

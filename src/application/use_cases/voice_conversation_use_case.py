@@ -9,6 +9,7 @@ from typing import Any, Awaitable, Callable
 
 from fastapi import WebSocket
 
+from src.application.database_threads import in_database_thread
 from src.application.relayed_session_lease import lease_openai_model
 from src.application.relayed_session_watch import watch_running_session
 from src.application.running_relayed_sessions import (
@@ -159,7 +160,9 @@ class VoiceConversationUseCase:
         if auth is None or auth.user_id is None:
             raise VoiceConversationUserRequiredError("這把金鑰沒有對應的使用者，所以查不到語音對話的用量")
         now = self._clock()
-        cost = await asyncio.to_thread(self._api.api_key_repo.voice_conversation_cost, auth.user_id, *month_range(now))
+        cost = await in_database_thread(
+            self._api.api_key_repo.voice_conversation_cost, auth.user_id, *month_range(now)
+        )
         return {
             "month": month_name(now),
             # null: nothing but unknown costs. With `has_unknown_cost`, the number leaves out a part.

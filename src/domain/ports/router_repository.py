@@ -13,6 +13,10 @@ from src.domain.session_model_allowlist import (
 
 
 class RouterRepositoryPort(Protocol):
+    def close(self) -> None:
+        """Give back the database connections when the router stops. No call can follow."""
+        ...
+
     def is_enabled(self) -> bool:
         ...
 

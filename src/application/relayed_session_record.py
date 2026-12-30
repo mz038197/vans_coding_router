@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any, Generic, TypeVar
 
+from src.application.database_threads import in_database_thread, store_in_database_thread
 from src.infrastructure.gateways.realtime_proxy import stop_tasks
 
 logger = logging.getLogger(__name__)
@@ -80,7 +81,7 @@ class RelayedSessionRecord(ABC, Generic[Row]):
         row = self._at_end(self._row, ended_at, reason)
         for wait in (*_LAST_WRITE_RETRY_SECONDS, None):
             try:
-                await asyncio.to_thread(self._finish, row)
+                await store_in_database_thread(self._finish, row)
                 return
             except Exception:
                 logger.exception("The end of a %s was not stored", self.name)
@@ -94,7 +95,7 @@ class RelayedSessionRecord(ABC, Generic[Row]):
                 return
             self._changed.clear()
             try:
-                await asyncio.to_thread(self._save, self._with_usage(row))
+                await in_database_thread(self._save, self._with_usage(row))
             except Exception:
                 logger.exception("The usage of a %s was not stored", self.name)
             if self.seconds_between_writes:
