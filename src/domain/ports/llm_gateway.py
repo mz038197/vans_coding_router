@@ -10,9 +10,6 @@ class LLMGatewayPort(Protocol):
     async def shutdown(self) -> None:
         ...
 
-    async def health(self) -> dict[str, Any]:
-        ...
-
     async def models(self) -> dict[str, Any]:
         ...
 

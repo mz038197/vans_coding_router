@@ -383,18 +383,6 @@ class OpenAICompatibleGateway:
             raise KeyError(f"provider「{self.provider.name}」has no upstream key pool")
         return pool.is_quarantined(index)
 
-    async def health(self) -> dict[str, Any]:
-        pool = self.pool_status()
-        try:
-            response = await self._request("GET", "/models", use_pool=False)
-            return {
-                "ok": response.status_code < 500,
-                "status_code": response.status_code,
-                "pool": pool,
-            }
-        except Exception as exc:
-            return {"ok": False, "error": str(exc), "pool": pool}
-
     async def models(self, *, output_modalities: str | None = None) -> dict[str, Any]:
         if self.provider.name == "ollama_cloud":
             return await self._ollama_cloud_models()

@@ -181,7 +181,6 @@ class FakeLLMGateway:
     def __init__(self):
         self.last_nonstream_req: ChatCompletionRequest | None = None
         self.last_stream_req: ChatCompletionRequest | None = None
-        self.health_response = {"queue_waiting": 0, "backends": []}
         self.models_response = {"object": "list", "data": [{"id": "fake-model", "object": "model", "owned_by": "ollama"}]}
         self.nonstream_response = {
             "id": "chatcmpl-fake",
@@ -263,9 +262,6 @@ class FakeLLMGateway:
 
     async def shutdown(self) -> None:
         return None
-
-    async def health(self) -> dict[str, Any]:
-        return self.health_response
 
     async def models(self, *, output_modalities: str | None = None) -> dict[str, Any]:
         self.last_output_modalities = output_modalities
