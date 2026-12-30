@@ -165,6 +165,18 @@ def test_a_connection_that_the_server_closed_is_replaced(repo, postgres_url):
         assert _backend(conn) not in old
 
 
+def test_a_call_works_at_once_when_the_server_closed_a_full_pool(repo, postgres_url):
+    with ExitStack() as held:
+        old = [_backend(held.enter_context(repo._connect())) for _ in range(8)]
+    with psycopg.connect(postgres_url, autocommit=True) as server:
+        for pid in old:
+            server.execute("SELECT pg_terminate_backend(%s, 5000)", (pid,))
+
+    started = time.monotonic()
+    repo.get_runtime_settings()
+    assert time.monotonic() - started < 2
+
+
 def test_a_repeated_query_is_not_a_prepared_statement(repo):
     with repo._connect() as conn:
         for _ in range(10):

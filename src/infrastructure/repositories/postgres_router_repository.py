@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import time
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Any, Iterator
 
+import psycopg
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
@@ -16,6 +18,10 @@ def _normalize_database_url(url: str) -> str:
     if url.startswith("postgres://"):
         return "postgresql://" + url[len("postgres://") :]
     return url
+
+
+# A call waits this long in all for a connection that works.
+_CONNECTION_WAIT_SECONDS = 5
 
 
 class PostgresRouterRepository(RouterRepositoryBase):
@@ -35,12 +41,10 @@ class PostgresRouterRepository(RouterRepositoryBase):
             },
             min_size=2,
             max_size=8,
-            timeout=5,
             max_idle=300,
             # The pool doubles the wait between its attempts to connect. After this time it stops, and the next
             # call tries again at once: a server that is back does not wait for the pool.
             reconnect_timeout=5,
-            check=ConnectionPool.check_connection,
             open=True,
         )
         try:
@@ -58,9 +62,32 @@ class PostgresRouterRepository(RouterRepositoryBase):
 
     @contextmanager
     def _connect(self) -> Iterator[Any]:
-        # The pool commits at the end, or rolls back after an error, and takes the connection back.
-        with self._pool.connection() as conn:
-            yield conn
+        conn = self._working_connection()
+        try:
+            # It commits at the end, or rolls back after an error. A connection of a pool stays open.
+            with conn:
+                yield conn
+        finally:
+            self._pool.putconn(conn)
+
+    def _working_connection(self) -> psycopg.Connection[Any]:
+        """A connection that the server answers on. The broken ones go at once.
+
+        The check of the pool itself waits longer after each broken connection. When the server closed
+        them all, a call then used up its time before it came to a new one.
+        """
+        ends_at = time.monotonic() + _CONNECTION_WAIT_SECONDS
+        while True:
+            conn = self._pool.getconn(timeout=ends_at - time.monotonic())
+            try:
+                ConnectionPool.check_connection(conn)
+                return conn
+            except psycopg.Error:
+                conn.close()
+                self._pool.putconn(conn)
+            except BaseException:
+                self._pool.putconn(conn)
+                raise
 
     def _init_schema(self) -> None:
         with self._connect() as conn:
