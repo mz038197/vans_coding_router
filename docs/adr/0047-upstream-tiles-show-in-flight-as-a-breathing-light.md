@@ -6,7 +6,7 @@ Amends ADR 0043, ADR 0044 and ADR 0046. Each upstream status tile shows a small 
 
 The `併發 n/cap` text is gone from the tile's sub line, including ADR 0044's `月上限 … · 併發 n/m` line and the concurrency a quarantined key's 隔離中 used to replace. The count beside the light replaces it, and screen readers hear it once, from the light's label.
 
-The board is redrawn on every 5s poll. Each redraw starts the lights partway through their breath, at the page clock's phase. That keeps every light breathing in step and stops the breath from restarting on each poll.
+The board is redrawn on every poll: every 30 seconds while the browser tab is in the foreground, and at once when it comes back. Each redraw starts the lights partway through their breath, at the page clock's phase. That keeps every light breathing in step and stops the breath from restarting on each poll.
 
 Chosen from prototype variants on the `prototype/upstream-breathing` branch: variant A (`/portal?variant=A`).
 
