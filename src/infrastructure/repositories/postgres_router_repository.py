@@ -26,7 +26,13 @@ class PostgresRouterRepository(RouterRepositoryBase):
         # take a prepared statement: None turns that off.
         self._pool = ConnectionPool(
             self.database_url,
-            kwargs={"row_factory": dict_row, "connect_timeout": 5, "prepare_threshold": None},
+            kwargs={
+                "row_factory": dict_row,
+                "connect_timeout": 5,
+                # Milliseconds. Without it, the check of a connection that broke without a sign waits for minutes.
+                "tcp_user_timeout": 5000,
+                "prepare_threshold": None,
+            },
             min_size=2,
             max_size=8,
             timeout=5,
