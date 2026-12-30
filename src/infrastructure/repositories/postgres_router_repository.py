@@ -37,6 +37,9 @@ class PostgresRouterRepository(RouterRepositoryBase):
             max_size=8,
             timeout=5,
             max_idle=300,
+            # The pool doubles the wait between its attempts to connect. After this time it stops, and the next
+            # call tries again at once: a server that is back does not wait for the pool.
+            reconnect_timeout=5,
             check=ConnectionPool.check_connection,
             open=True,
         )

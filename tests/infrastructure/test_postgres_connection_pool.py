@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import socket
+import threading
 import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from urllib.parse import urlsplit, urlunsplit
 
 import psycopg
 import pytest
@@ -36,6 +40,77 @@ def _store_setting(conn, key: str) -> None:
         "ON CONFLICT (key) DO UPDATE SET value = 'stored'",
         (key,),
     )
+
+
+class _Line:
+    """A line to the server that the test can cut. While it is cut, each new connection ends at once."""
+
+    def __init__(self, server: tuple[str, int]) -> None:
+        self._server = server
+        self._open: list[socket.socket] = []
+        self._listener = socket.create_server(("127.0.0.1", 0))
+        self.port = self._listener.getsockname()[1]
+        self.is_cut = False
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def cut(self) -> None:
+        self.is_cut = True
+        for end in self._open:
+            try:
+                end.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass  # It ended already.
+            end.close()
+        self._open.clear()
+
+    def close(self) -> None:
+        self.cut()
+        self._listener.close()
+
+    def _serve(self) -> None:
+        while True:
+            try:
+                near, _ = self._listener.accept()
+            except OSError:
+                return
+            if self.is_cut:
+                near.close()
+                continue
+            far = socket.create_connection(self._server)
+            self._open += [near, far]
+            for source, target in ((near, far), (far, near)):
+                threading.Thread(target=self._copy, args=(source, target), daemon=True).start()
+
+    @staticmethod
+    def _copy(source: socket.socket, target: socket.socket) -> None:
+        try:
+            while data := source.recv(65536):
+                target.sendall(data)
+            target.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass  # The line was cut.
+
+
+def test_calls_work_as_soon_as_the_server_is_back(postgres_url, monkeypatch):
+    # The pool doubles its waits between its attempts to connect. This gives it at once the long wait of a long outage.
+    monkeypatch.setattr("psycopg_pool.base.AttemptWithBackoff.INITIAL_DELAY", 30.0)
+    parts = urlsplit(postgres_url)
+    line = _Line((parts.hostname, parts.port or 5432))
+    url = urlunsplit(parts._replace(netloc=f"{parts.username}:{parts.password}@127.0.0.1:{line.port}"))
+    made = PostgresRouterRepository(url, RouterSettings(database=DatabaseSettings(url=url)))
+    try:
+        line.cut()
+        cut_at = time.monotonic()
+        # Three calls find both broken connections and an empty pool, so every way to connect again has started.
+        with ThreadPoolExecutor() as callers:
+            calls = [callers.submit(made.get_runtime_settings) for _ in range(3)]
+        assert all(isinstance(call.exception(), psycopg.OperationalError) for call in calls)
+        time.sleep(max(0.0, 7 - (time.monotonic() - cut_at)))
+        line.is_cut = False
+        made.get_runtime_settings()
+    finally:
+        made.close()
+        line.close()
 
 
 def test_many_calls_use_the_same_few_connections(repo):
