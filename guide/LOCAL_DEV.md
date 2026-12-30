@@ -38,7 +38,7 @@ powershell -ExecutionPolicy Bypass -File scripts\run-local.ps1
 |-----|------|
 | http://127.0.0.1:8000/ | 302 → `/portal` |
 | http://127.0.0.1:8000/portal | 登入頁或主畫面 |
-| http://127.0.0.1:8000/health | `ok: true` |
+| http://127.0.0.1:8000/health | `{"ok": true}`（只表示 router 活著） |
 | http://127.0.0.1:8000/lobby | teacher/admin 登入後 Agent Lobby 主持頁 |
 | http://127.0.0.1:8000/portal/static/portal.css | 共用樣式 |
 

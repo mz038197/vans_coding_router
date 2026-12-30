@@ -259,7 +259,8 @@ def create_api_router(
 
     @router.get("/health")
     async def health():
-        return await api_use_case.health()
+        # Only that the router answers: a slow upstream or database must not fail the Fly check.
+        return {"ok": True}
 
     @router.get("/v1/models")
     async def list_models(request: Request):

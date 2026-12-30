@@ -352,7 +352,7 @@ Agent Builder 的設定：Authorization URL `https://ai.vanscoding.com/oauth/aut
    powershell -ExecutionPolicy Bypass -File scripts\deploy-fly.ps1 -SecretsOnly
    ```
 
-5. 確認 `https://ai.vanscoding.com/health` 正常。
+5. 確認 `https://ai.vanscoding.com/health` 回 `{"ok": true}`。這只表示 router 已經啟動；資料庫由下兩步確認。
 6. 用一個測試學生輸入 Invite Code，確認拿得到 Classroom API Key。
 7. 確認 Portal 對這個測試學生顯示這個 Class Session。
 8. 通知老師：下一個 Class Session 開始時，請學生再輸入一次 Invite Code，再讓 VansPod 或 VS Code 重新登入。
@@ -411,6 +411,8 @@ GitHub → repo **Settings → Secrets → Actions** → `FLY_API_TOKEN`。
 fly status --app vans-coding-router
 curl https://vans-coding-router.fly.dev/health
 ```
+
+`/health` 只回 `{"ok": true}`，表示 router 活著、能回應。它不檢查資料庫，也不檢查上游。要確認資料庫，登入 Portal；要確認每把上游金鑰，看 Portal 的上游狀態。
 
 ---
 
@@ -473,7 +475,8 @@ fly scale count 0 --region nrt --app vans-coding-router --yes
 | 問題 | 處理 |
 |------|------|
 | GitHub Actions deploy 失敗 | 看 Actions log。寫「沒有部署」時，照〈4. 部署〉的「自動」處理；其他情況確認 `FLY_API_TOKEN` |
-| `/health` 502 | `fly logs`；檢查 `DATABASE_URL`、provider API keys |
+| `/health` 502 或逾時 | router 沒有啟動，或卡住不能回應。看 `fly logs`；啟動失敗時檢查 `DATABASE_URL` |
+| `/health` 正常，但登入或模型呼叫失敗 | `/health` 不檢查資料庫和上游。看 `fly logs`；檢查 `DATABASE_URL`、provider API keys，以及 Portal 的上游狀態 |
 | OAuth redirect 錯 | `PUBLIC_URL` 與 Google Console URI 一致 |
 | 學生 key 無效 | Neon 是否有資料；Portal 重發 key |
 | VS Code 401 | 非 WAF；查 key 與 `requestHeaders`（見 [`VSCODE_COPILOT_BYOK.md`](VSCODE_COPILOT_BYOK.md)） |
