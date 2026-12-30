@@ -230,7 +230,7 @@
               <button type="button" class="btn-secondary" onclick="loadUpstreamPools()">重新整理</button>
             </div>
             <div id="upstreamPoolsBody" class="hint">載入中…</div>
-            <p class="hint upstream-pools-hint">本機即時狀態，約每 5 秒更新</p>
+            <p class="hint upstream-pools-hint">本機即時狀態，約每 30 秒更新</p>
           </div>
           <div class="monitor-filters">
             <label for="monitorClassId">課程</label>
@@ -1393,6 +1393,7 @@
       location.reload();
     }
 
+    const UPSTREAM_POOLS_REFRESH_MS = 30000;
     let upstreamPoolsTimer = null;
     const TEACHER_TAB_IDS = ['inviteTab', 'keyTab', 'classTab', 'monitorTab', 'probeTab', 'adminTab'];
 
@@ -1480,9 +1481,18 @@
 
     function startUpstreamPoolsPoll() {
       stopUpstreamPoolsPoll();
-      loadUpstreamPools();
-      upstreamPoolsTimer = setInterval(loadUpstreamPools, 5000);
+      pollUpstreamPools();
+      upstreamPoolsTimer = setInterval(pollUpstreamPools, UPSTREAM_POOLS_REFRESH_MS);
     }
+
+    // A browser tab in the background asks nothing. When it comes back, the poll starts again at once.
+    function pollUpstreamPools() {
+      if (!document.hidden) loadUpstreamPools();
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && upstreamPoolsTimer != null) startUpstreamPoolsPoll();
+    });
 
     function renderUpstreamPools(data) {
       const host = document.getElementById('upstreamPoolsBody');
