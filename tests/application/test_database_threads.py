@@ -125,6 +125,8 @@ def test_a_store_that_fails_after_its_caller_left_is_in_the_log(gate, caplog):
 
     async def scenario():
         task = asyncio.create_task(store_in_database_thread(store))
+        # The caller must wait already. to_thread does not always give the loop a turn: it can be ready at once.
+        await asyncio.sleep(0)
         assert await asyncio.to_thread(gate.waiting.acquire, timeout=10)
         task.cancel()
         await asyncio.wait({task})
