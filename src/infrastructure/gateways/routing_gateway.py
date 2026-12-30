@@ -40,12 +40,6 @@ class RoutingGateway:
         for gateway in self.gateways.values():
             await gateway.shutdown()
 
-    async def health(self) -> dict[str, Any]:
-        providers: dict[str, Any] = {}
-        for name, gateway in self.gateways.items():
-            providers[name] = await gateway.health()
-        return {"ok": all(item.get("ok") for item in providers.values()), "providers": providers}
-
     def pool_status(self) -> dict[str, Any]:
         """Pool status of every provider that has a key pool, capped or not."""
         providers: dict[str, Any] = {}

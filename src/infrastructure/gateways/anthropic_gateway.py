@@ -100,11 +100,6 @@ class AnthropicGateway:
             await self._client.aclose()
             self._client = None
 
-    async def health(self) -> dict[str, Any]:
-        # No upstream call, so a probe spends nothing. A missing key must not fail the router's
-        # /health either: the OpenAI-compatible gateway treats a 401 from upstream as healthy too.
-        return {"ok": True, "pool": self.pool_status()}
-
     async def models(self) -> dict[str, Any]:
         """Active models in one call; the Upstream Model Catalog lists them under All Models."""
         client, pool, base_url = await self._upstream()

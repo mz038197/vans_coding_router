@@ -20,13 +20,18 @@ def _assert_malformed_body_refusal(response, *, param, message=None):
     assert "detail" not in payload
 
 
-def test_health_endpoint_contract(fake_repo, fake_gateway, fake_logger):
-    client = build_test_client(fake_repo, fake_gateway, fake_logger)
+class _RefusesEveryUse:
+    """A dependency that is down: any use of it fails."""
+
+    def __getattr__(self, name):
+        raise AssertionError(f"/health used {name}")
+
+
+def test_health_answers_only_that_the_router_is_alive(fake_logger):
+    client = build_test_client(_RefusesEveryUse(), _RefusesEveryUse(), fake_logger)
     response = client.get("/health")
     assert response.status_code == 200
-    payload = response.json()
-    assert "queue_waiting" in payload
-    assert "backends" in payload
+    assert response.json() == {"ok": True}
 
 
 def test_models_endpoint_contract(fake_repo, fake_gateway, fake_logger):

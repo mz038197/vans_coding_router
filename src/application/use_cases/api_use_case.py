@@ -135,9 +135,6 @@ class ApiUseCase:
         # Web Fetch has no per-minute limit (ADR-0099).
         self.web_fetch_backend = web_fetch_backend
 
-    async def health(self) -> dict[str, Any]:
-        return await self.gateway.health()
-
     async def models(self, auth_context: AuthContext | None = None) -> dict[str, Any]:
         if self._held_personal_key(auth_context):
             return self._openai_model_list(
