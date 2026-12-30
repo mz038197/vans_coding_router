@@ -1,5 +1,7 @@
 import json
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -898,6 +900,22 @@ def test_postgres_voice_conversations_keep_their_usage(postgres_repo):
     # Only "mine" adds a record. A row that lost its person cannot have one.
     assert token_usage() == [counted]
     assert repo.voice_conversation_cost(student, *december) == VoiceConversationCost(1, 0.5, 0, 1)
+
+
+def test_two_calls_at_once_can_both_find_the_router_model_template_missing(postgres_repo, monkeypatch):
+    repo = postgres_repo
+    teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")
+    with repo._connect() as conn:
+        conn.execute("DELETE FROM router_model_templates WHERE user_id = %s", (teacher["id"],))
+    # The starter is made between the read and the write, so both calls read before one writes.
+    both_read = threading.Barrier(2, timeout=5)
+    starter = repo._starter_template_json
+    monkeypatch.setattr(repo, "_starter_template_json", lambda: (both_read.wait(), starter())[1])
+
+    with ThreadPoolExecutor(2) as threads:
+        loaded = list(threads.map(repo.get_router_model_template, [teacher["id"]] * 2))
+
+    assert loaded == [load_vans_template()] * 2
 
 
 def _store_document_texts(repo, texts: list) -> tuple[list[int], list[int]]:

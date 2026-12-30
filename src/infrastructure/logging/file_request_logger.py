@@ -1,5 +1,6 @@
 import json
 import logging
+import threading
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -44,6 +45,8 @@ class FileRequestLogger:
         self.log_dir = log_dir
         self.log_dir.mkdir(parents=True, exist_ok=True)
         (self.log_dir / "full").mkdir(parents=True, exist_ok=True)
+        # Requests log from more than one database thread. Without this, their lines can mix or get lost.
+        self._write_lock = threading.Lock()
 
     def _get_log_file_path(self, date_str: str | None = None) -> Path:
         if date_str is None:
@@ -99,11 +102,14 @@ class FileRequestLogger:
                 "message_preview": message_preview,
             }
 
-            with open(self._get_full_log_file_path(date_str), "a", encoding="utf-8") as f:
-                f.write(json.dumps(full_entry, ensure_ascii=False) + "\n")
+            full_line = json.dumps(full_entry, ensure_ascii=False) + "\n"
+            summary_line = json.dumps(summary_entry, ensure_ascii=False) + "\n"
+            with self._write_lock:
+                with open(self._get_full_log_file_path(date_str), "a", encoding="utf-8") as f:
+                    f.write(full_line)
 
-            with open(self._get_log_file_path(date_str), "a", encoding="utf-8") as f:
-                f.write(json.dumps(summary_entry, ensure_ascii=False) + "\n")
+                with open(self._get_log_file_path(date_str), "a", encoding="utf-8") as f:
+                    f.write(summary_line)
         except Exception as e:
             logging.error(f"記錄請求失敗: {e}")
 

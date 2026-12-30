@@ -1,5 +1,8 @@
 """Each teacher owns a Router Model Template."""
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
 from src.domain.session_model_allowlist import VCROUTER_STENCIL
 from src.infrastructure.vscode.merge_chat_language_models import load_vans_template
 from test_extension_portal import _client, _portal_cookie
@@ -45,6 +48,22 @@ def test_missing_teacher_template_row_is_stored_as_the_starter_copy(tmp_path):
     assert loaded.status_code == 200
     assert loaded.json() == load_vans_template()
     assert repo.get_router_model_template(teacher["id"]) == load_vans_template()
+
+
+def test_two_calls_at_once_can_both_find_the_template_row_missing(tmp_path, monkeypatch):
+    _, repo, _ = _client(tmp_path)
+    teacher = repo.upsert_google_user("teacher@school.edu", "Teacher")
+    with repo._connect() as conn:
+        conn.execute(repo._sql("DELETE FROM router_model_templates WHERE user_id = ?"), (teacher["id"],))
+    # The starter is made between the read and the write, so both calls read before one writes.
+    both_read = Barrier(2, timeout=5)
+    starter = repo._starter_template_json
+    monkeypatch.setattr(repo, "_starter_template_json", lambda: (both_read.wait(), starter())[1])
+
+    with ThreadPoolExecutor(2) as threads:
+        loaded = list(threads.map(repo.get_router_model_template, [teacher["id"]] * 2))
+
+    assert loaded == [load_vans_template()] * 2
 
 
 def test_save_forces_the_vcrouter_stencil_and_stays_on_that_teacher(tmp_path):

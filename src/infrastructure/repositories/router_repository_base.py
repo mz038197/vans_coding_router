@@ -598,7 +598,8 @@ class RouterRepositoryBase(
             return
         conn.execute(
             self._sql(
-                "INSERT INTO router_model_templates(user_id, document_json, updated_at) VALUES (?, ?, ?)"
+                "INSERT INTO router_model_templates(user_id, document_json, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(user_id) DO NOTHING"
             ),
             (user_id, self._starter_template_json(), dt(utc_now())),
         )

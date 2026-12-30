@@ -121,10 +121,9 @@ class LiveUseCase:
 
     async def start(self, auth: AuthContext | None, offer: LiveOffer) -> dict[str, Any]:
         user_id = self._user_id(auth)
-        self._api.assert_live_allowed(auth, offer.model)
+        first = await in_database_thread(self._first_model, auth, offer.model)
         gateway = self._ready_gateway()
         # Checked here, so that a refusal does not end the call that the person has now.
-        first = self._api.live_shelf_model_ids(auth)[0] if offer.model == VCR_AUTO_MODEL_ID else offer.model
         _upstream_model(first)
         if not offer_has(offer.sdp, "audio"):
             raise InvalidLiveRequestError("sdp 必須有聲音", param="sdp")
@@ -132,6 +131,11 @@ class LiveUseCase:
             raise LiveRateLimitedError()
         # Shielded: a caller that hangs up here must not leave a session that nobody recorded.
         return await asyncio.shield(asyncio.create_task(self._start(auth, user_id, offer, gateway)))
+
+    def _first_model(self, auth: AuthContext, model_id: str) -> str:
+        """Check the model of a start, and give the model that the router tries first."""
+        self._api.assert_live_allowed(auth, model_id)
+        return self._api.live_shelf_model_ids(auth)[0] if model_id == VCR_AUTO_MODEL_ID else model_id
 
     async def _start(
         self, auth: AuthContext, user_id: int, offer: LiveOffer, gateway: LiveGatewayPort
@@ -201,7 +205,8 @@ class LiveUseCase:
 
         if offer.model != VCR_AUTO_MODEL_ID:
             return offer.model, await open_session(offer.model)
-        hit = await VcrAutoWalk().run(self._api.live_shelf_model_ids(auth), open_session)
+        model_ids = await in_database_thread(self._api.live_shelf_model_ids, auth)
+        hit = await VcrAutoWalk().run(model_ids, open_session)
         return hit.model_id, hit.value
 
     async def heartbeat(self, auth: AuthContext | None, call_id: str) -> dict[str, Any]:
@@ -211,7 +216,7 @@ class LiveUseCase:
             raise LiveCallNotFoundError()
         if call.ended or call.closing:
             raise LiveCallEndedError()
-        if call.model not in self._api.live_shelf_model_ids(auth):
+        if call.model not in await in_database_thread(self._api.live_shelf_model_ids, auth):
             await self._end(call, REASON_SHELF)
             raise LiveDisabledError()
         now = self._clock()

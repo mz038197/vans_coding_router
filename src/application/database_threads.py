@@ -7,7 +7,7 @@ import contextvars
 import functools
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from typing import Any
 
@@ -29,11 +29,21 @@ async def in_database_thread[**P, T](call: Callable[P, T], *args: P.args, **kwar
     return await asyncio.wrap_future(_submit(call, *args, **kwargs))
 
 
-async def store_in_database_thread[**P, T](call: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
-    """The same, but the call runs to its end also when the caller is cancelled."""
+def store_in_database_thread[**P, T](
+    call: Callable[P, T], *args: P.args, **kwargs: P.kwargs
+) -> Coroutine[Any, Any, T]:
+    """The same, but the call runs to its end also when the caller is cancelled.
+
+    The store starts at once, before the caller awaits the result. A caller can thus do something
+    else first, such as give a slot back.
+    """
     store = _submit(call, *args, **kwargs)
     _running_stores.add(store)
     store.add_done_callback(_running_stores.discard)
+    return _result_of(store)
+
+
+async def _result_of[T](store: Future[T]) -> T:
     result = asyncio.wrap_future(store)
     try:
         return await asyncio.shield(result)
