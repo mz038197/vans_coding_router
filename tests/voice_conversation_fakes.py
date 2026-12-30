@@ -7,13 +7,15 @@ import base64
 import json
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.testclient import WebSocketTestSession
 from starlette.websockets import WebSocketDisconnect
 from websockets.datastructures import Headers
 from websockets.exceptions import InvalidStatus
@@ -199,6 +201,8 @@ class SlowProgram:
         # Only the first connection hangs, so that a second program can go on.
         self.only_the_first_hangs = False
         self._connections = 0
+        # The events and closes that the router tried to send.
+        self.answers = 0
         # What the router tries to send now.
         self.waiting: list[dict] = []
         self.most_waiting_sends = 0
@@ -216,6 +220,8 @@ class SlowProgram:
             return scope["type"] == "websocket" and self.hangs and not (self.only_the_first_hangs and number)
 
         async def slow_send(message):
+            if message["type"] in ("websocket.send", "websocket.close"):
+                self.answers += 1
             if hangs():
                 self.waiting.append(message)
                 self.most_waiting_sends = max(self.most_waiting_sends, self.waiting_sends)
@@ -362,16 +368,22 @@ class VoiceWorld:
         """The student's program starts a Realtime Translation. Use the result as a context manager."""
         return self._connect(f"/v1/realtime/translations?model={model}", key)
 
-    def _connect(self, address: str, key: str | None):
-        program = self.client.websocket_connect(address, headers={"Authorization": f"Bearer {key or self.key}"})
-        receive = program.receive
+    @contextmanager
+    def _connect(self, address: str, key: str | None) -> Iterator[WebSocketTestSession]:
+        before = self.openai.connects, self.program.answers
+        headers = {"Authorization": f"Bearer {key or self.key}"}
+        with self.client.websocket_connect(address, headers=headers) as program:
+            receive = program.receive
 
-        def receive_after_the_greeting():
-            message = receive()
-            return receive() if message.get("text") == GREETING else message
+            def receive_after_the_greeting():
+                message = receive()
+                return receive() if message.get("text") == GREETING else message
 
-        program.receive = receive_after_the_greeting
-        return program
+            program.receive = receive_after_the_greeting
+            # The checks of the start run in threads. Without this wait, two programs that connect one after
+            # the other can reach OpenAI in the other order, and `upstream` can give an older connection.
+            wait_for(lambda: (self.openai.connects, self.program.answers) != before)
+            yield program
 
     def upstream(self, index: int = -1) -> FakeRealtimeSocket:
         """The connection to OpenAI, after the router sent its first event there."""

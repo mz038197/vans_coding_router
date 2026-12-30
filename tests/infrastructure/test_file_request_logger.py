@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 
@@ -151,3 +152,21 @@ def test_messages_for_log_flattens_assistant_output_text():
 def test_get_log_detail_returns_none_for_missing_id(tmp_path: Path):
     logger = FileRequestLogger(log_dir=tmp_path)
     assert logger.get_log_detail("missing-id") is None
+
+
+def test_requests_in_two_threads_each_keep_a_whole_line(tmp_path: Path):
+    logger = FileRequestLogger(log_dir=tmp_path)
+    # More than one buffer of the file, so that a write takes more than one step.
+    messages = [{"role": "user", "content": "x" * 100_000}]
+
+    def log(number: int) -> None:
+        logger.log_validation_result(
+            teacher_name="TeacherA", api_key="valid-key", model=f"model-{number}", messages=messages, is_valid=True
+        )
+
+    with ThreadPoolExecutor(8) as threads:
+        list(threads.map(log, range(200)))
+
+    for folder in (tmp_path, tmp_path / "full"):
+        lines = next(folder.glob("log_*.log")).read_text(encoding="utf-8").splitlines()
+        assert sorted(json.loads(line)["model"] for line in lines) == sorted(f"model-{n}" for n in range(200))

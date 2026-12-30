@@ -6,7 +6,6 @@ from collections.abc import Callable
 
 from src.application.running_relayed_sessions import Lease, PoolSlot, RunningRelayedSessions
 from src.application.vcr_auto_walk import VcrAutoWalk
-from src.domain.vcr_auto import VCR_AUTO_MODEL_ID
 from src.domain.voice_conversation import is_openai_model
 from src.infrastructure.gateways.realtime_proxy import RealtimeUpstreamTarget, UpstreamUrl
 from src.infrastructure.gateways.routing_gateway import RoutingGateway
@@ -16,19 +15,17 @@ async def lease_openai_model(
     sessions: RunningRelayedSessions,
     gateway: RoutingGateway,
     user_id: int,
-    model_id: str,
+    model_ids: list[str],
     *,
-    shelf_model_ids: Callable[[], list[str]],
     upstream_url: UpstreamUrl,
     not_supported: Callable[[], Exception],
 ) -> Lease:
-    """The Model ID that answers, with its slot. A named model takes a slot too.
+    """The Model ID that answers, with its slot: the first free OpenAI model of `model_ids`.
 
-    `vcr-auto` takes the first free OpenAI model of the shelf. The caller checks first that the person
-    can use `model_id`.
+    A named model is the only one of its list, and it takes a slot too. The caller checks first that the
+    person can use these models.
     """
-    named = [model_id] if model_id != VCR_AUTO_MODEL_ID else shelf_model_ids()
-    candidates = [candidate for candidate in named if is_openai_model(candidate)]
+    candidates = [candidate for candidate in model_ids if is_openai_model(candidate)]
     if not candidates:
         raise not_supported()
 

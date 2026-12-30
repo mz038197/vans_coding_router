@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from src.application.database_threads import in_database_thread
 from src.application.per_minute_rate_limit import PerMinuteRateLimiter
 from src.application.use_cases.key_check_use_case import KeyCheckUseCase
 from src.infrastructure.auth.service_credentials import service_named_by_token
@@ -139,7 +140,7 @@ def create_key_check_router(
         api_key = await _api_key_from_body(request)
         if api_key is None:
             return JSONResponse(BAD_REQUEST_BODY, status_code=400)
-        return JSONResponse(key_check.check(api_key))
+        return JSONResponse(await in_database_thread(key_check.check, api_key))
 
     @router.post("/internal/student-check")
     async def student_check_endpoint(request: Request) -> JSONResponse:
@@ -150,7 +151,7 @@ def create_key_check_router(
         if ids is None:
             return JSONResponse(STUDENT_CHECK_BAD_REQUEST_BODY, status_code=400)
         student_id, class_session_id, sid = ids
-        return JSONResponse(key_check.student_check(student_id, class_session_id, sid))
+        return JSONResponse(await in_database_thread(key_check.student_check, student_id, class_session_id, sid))
 
     @router.post("/internal/teacher-classes")
     async def teacher_classes_endpoint(request: Request) -> JSONResponse:
@@ -162,7 +163,7 @@ def create_key_check_router(
         if ids is None:
             return JSONResponse(TEACHER_CLASSES_BAD_REQUEST_BODY, status_code=400)
         user_id, sid = ids
-        return JSONResponse(key_check.teacher_classes(user_id, sid))
+        return JSONResponse(await in_database_thread(key_check.teacher_classes, user_id, sid))
 
     @router.post("/internal/class-session-status")
     async def class_session_status_endpoint(request: Request) -> JSONResponse:
@@ -173,6 +174,6 @@ def create_key_check_router(
         if ids is None:
             return JSONResponse(CLASS_SESSION_STATUS_BAD_REQUEST_BODY, status_code=400)
         (class_session_id,) = ids
-        return JSONResponse(key_check.class_session_status(class_session_id))
+        return JSONResponse(await in_database_thread(key_check.class_session_status, class_session_id))
 
     return router
