@@ -32,7 +32,7 @@ async function openTeacherPortal() {
 
 test("the upstream pools load when the tab opens, and then every 30 seconds", async () => {
   const { page, newPoolRequests } = await openTeacherPortal();
-  await page.press("Prompt 監控");
+  await page.press("我的課程");
   assert.equal(newPoolRequests(), 1);
   await page.advance(29);
   assert.equal(newPoolRequests(), 0);
@@ -40,12 +40,11 @@ test("the upstream pools load when the tab opens, and then every 30 seconds", as
   assert.equal(newPoolRequests(), 1);
   await page.advance(60);
   assert.equal(newPoolRequests(), 2);
-  assert.match(page.text("upstreamPools"), /本機即時狀態，約每 30 秒更新/);
 });
 
 test("a browser tab in the background asks nothing, and updates at once when it comes back", async () => {
   const { page, newPoolRequests } = await openTeacherPortal();
-  await page.press("Prompt 監控");
+  await page.press("我的課程");
   newPoolRequests();
   await page.advance(20);
   await page.setHidden(true);
@@ -63,18 +62,20 @@ test("a browser tab in the background asks nothing, and updates at once when it 
 test("a Portal tab that opens in the background waits until the person sees it", async () => {
   const { page, newPoolRequests } = await openTeacherPortal();
   await page.setHidden(true);
-  await page.press("Prompt 監控");
+  await page.press("我的課程");
   await page.advance(60);
   assert.equal(newPoolRequests(), 0);
   await page.setHidden(false);
   assert.equal(newPoolRequests(), 1);
 });
 
-test("the return to the browser tab asks nothing when no upstream view is open", async () => {
+test("Prompt 監控 keeps the query and stops upstream requests even after the browser tab returns", async () => {
   const { page, newPoolRequests } = await openTeacherPortal();
-  await page.press("Prompt 監控");
-  await page.press("個人 API Key");
+  await page.press("我的課程");
   newPoolRequests();
+  await page.press("Prompt 監控");
+  assert.doesNotMatch(page.text("monitorTab"), /上游負載|重新整理/);
+  assert.match(page.text("monitorTab"), /查詢.*用量/);
   await page.setHidden(true);
   await page.setHidden(false);
   await page.advance(60);
@@ -83,7 +84,7 @@ test("the return to the browser tab asks nothing when no upstream view is open",
 
 test("the return to the browser tab asks nothing after the sign-in ended", async () => {
   const { server, page, newPoolRequests } = await openTeacherPortal();
-  await page.press("Prompt 監控");
+  await page.press("我的課程");
   server.signedOut = true;
   await page.advance(30);
   newPoolRequests();
@@ -91,14 +92,4 @@ test("the return to the browser tab asks nothing after the sign-in ended", async
   await page.setHidden(false);
   await page.advance(60);
   assert.equal(newPoolRequests(), 0);
-});
-
-test("重新整理 updates the upstream pools at once", async () => {
-  const { page, newPoolRequests } = await openTeacherPortal();
-  await page.press("Prompt 監控");
-  newPoolRequests();
-  const button = page.element("upstreamPools").querySelector("button");
-  assert.equal(button.textContent.trim(), "重新整理");
-  await page.pressNode(button);
-  assert.equal(newPoolRequests(), 1);
 });

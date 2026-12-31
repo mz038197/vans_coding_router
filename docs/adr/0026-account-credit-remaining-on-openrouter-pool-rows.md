@@ -1,5 +1,9 @@
 # OpenRouter pool rows show Account Credit Remaining
 
+**VC-837**: For each OpenRouter key, 上游狀態 on 我的課程 shows Account Credit Remaining or 餘額無法取得 if the balance is unavailable. Prompt 監控 no longer shows 上游負載.
+
+## Original decision
+
 Teachers read OpenRouter credit on the same 上游負載 key row where `ollama_cloud` shows Included Monthly Usage. The cell is Account Credit Remaining: remaining prepaid dollars on the OpenRouter account that key draws from (`total_credits` minus `total_usage` on that key's credits document). Every key on one account shows the same remaining. Portal copy is `餘額 $15.14` (two decimal dollars), including `餘額 $0.00` and a negative such as `餘額 -$0.12`. A missing or unreadable document is `餘額無法取得` on that row only. The overlay is display-only. It does not Key Quarantine or Key Failover. Ollama rows stay Included Monthly Usage.
 
 ## Considered Options
