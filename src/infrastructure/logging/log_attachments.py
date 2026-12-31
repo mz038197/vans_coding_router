@@ -40,8 +40,8 @@ def _part_attachment(part: dict[str, Any]) -> dict[str, str] | None:
     return None
 
 
-_COPILOT = re.compile(r"```.*?```|<attachment\b([^>]*?)(?:/\s*>|>.*?</attachment\s*>)", re.I | re.S)
-_ATTRIBUTE = re.compile(r"""(?i)\b(filepath|id|filename)=["']([^"']+)["']""")
+_COPILOT = re.compile(r"```.*?```|<attachment(?=\s)([^>]*?)(?:/\s*>|>.*?</attachment\s*>)", re.I | re.S)
+_ATTRIBUTE = re.compile(r"""(?i)\s(filepath|id|filename)=["']([^"']+)["']""")
 _CODEX_IMAGE = re.compile(r'<image(?: name=\[Image #\d+\](?: path="([^"]*)")?)?>')
 
 
@@ -50,6 +50,8 @@ def _copilot_text(text: str, attachments: list[dict[str, str]]) -> str:
         if match[1] is None:  # A fenced code sample.
             return match[0]
         attrs = {key.lower(): value for key, value in _ATTRIBUTE.findall(match[1])}
+        if not attrs:  # A literal tag without Copilot attachment metadata.
+            return match[0]
         before = text[match.start() - 1:match.start()]
         after = text[match.end():match.end() + 1]
         if before in ("'", '"', "`") and before == after:

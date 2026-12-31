@@ -101,6 +101,8 @@ def test_codex_local_image_and_file_only_keep_their_names():
 def test_pasted_code_is_not_an_attachment():
     for text in (
         'print("<attachment>hello</attachment>")',
+        'print("範例 <attachment>hello</attachment>")',
+        '請解釋 <attachment>hello</attachment> 這段文字。',
         """print('<attachment id="a.py">hello</attachment>')""",
         '```xml\n<attachment id="a.py">hello</attachment>\n```',
     ):
