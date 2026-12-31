@@ -1114,14 +1114,14 @@
     .log-attachments {
       display: flex;
       flex-wrap: wrap;
-      gap: 6px;
+      gap: 8px;
       margin-top: 4px;
     }
     .log-attachment {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      padding: 2px 7px;
+      gap: 4px;
+      padding: 4px 8px;
       max-width: 100%;
       overflow-wrap: anywhere;
       background: var(--surface-3);
