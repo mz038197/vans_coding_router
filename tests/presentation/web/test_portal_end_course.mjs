@@ -120,7 +120,7 @@ function loadReopenCourse({ courses, selected, confirmAnswer = true, failure = n
   const server = courses.map((course) => ({ ...course }));
   const seen = { confirm: [], alert: [], api: [] };
   const elements = {
-    courseSelect: {},
+    courseSelect: { setAttribute() {} },
     courseAction: {},
     courseDetail: { innerHTML: "" },
     courseCardView: {},

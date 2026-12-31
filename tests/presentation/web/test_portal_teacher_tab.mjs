@@ -121,7 +121,7 @@ function makeSandbox({ activeTab = "keyTab", selectedCourseId = "7", savedTab = 
   };
   byId.teacherMenu = { inert: false };
   byId["sessions-panel"] = { classList: makeClassList([]) };
-  byId.courseSelect = { value: selectedCourseId };
+  byId.courseSelect = { value: selectedCourseId, setAttribute() {} };
   byId.courseAction = {};
   byId.courseDetail = { innerHTML: "" };
 
