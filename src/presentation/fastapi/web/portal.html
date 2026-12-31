@@ -224,14 +224,6 @@
           </div>
         </div>
         <div id="monitorTab" class="hidden">
-          <div id="upstreamPools" class="upstream-pools">
-            <div class="upstream-pools-head">
-              <h3>上游負載</h3>
-              <button type="button" class="btn-secondary" onclick="loadUpstreamPools()">重新整理</button>
-            </div>
-            <div id="upstreamPoolsBody" class="hint">載入中…</div>
-            <p class="hint upstream-pools-hint">本機即時狀態，約每 30 秒更新</p>
-          </div>
           <div class="monitor-filters">
             <label for="monitorClassId">課程</label>
             <select id="monitorStatusFilter" onchange="onMonitorFilterChange()">
@@ -1464,8 +1456,7 @@
       syncClassroomInviteCard();
       showTeacherPicker(id);
       if (id === 'monitorTab') { syncMonitorCourseSelect(); ensureLogResourceTypes(); }
-      // One poll feeds both upstream views; only the visible tab keeps it running.
-      if (id === 'monitorTab' || id === 'classTab') startUpstreamPoolsPoll();
+      if (id === 'classTab') startUpstreamPoolsPoll();
       else stopUpstreamPoolsPoll();
       if (id === 'classTab') syncCourseSelect();
       if (id === 'probeTab') syncProbeApiKey();
@@ -1494,78 +1485,9 @@
       if (!document.hidden && upstreamPoolsTimer != null) startUpstreamPoolsPoll();
     });
 
-    function renderUpstreamPools(data) {
-      const host = document.getElementById('upstreamPoolsBody');
-      if (!host) return;
-      const providers = data?.providers || {};
-      const names = Object.keys(providers);
-      if (!names.length) {
-        host.innerHTML = '<p class="hint">目前沒有設定金鑰的上游</p>';
-        return;
-      }
-      host.innerHTML = names.map(name => {
-        const pool = providers[name]?.pool;
-        if (!pool) {
-          return `<div class="upstream-provider"><div class="upstream-provider-title">${escapeHtml(name)}</div><p class="hint">無 pool 資料</p></div>`;
-        }
-        const capacity = pool.capacity;
-        const total = pool.in_flight_total ?? 0;
-        const summary = capacity != null
-          ? `${total}/${capacity} · 排隊 ${pool.waiting ?? 0} · busy ${pool.busy_total ?? 0}`
-          : `in-flight ${total} · 排隊 ${pool.waiting ?? 0} · busy ${pool.busy_total ?? 0}`;
-        const keys = (pool.keys || []).map(key => {
-          const cap = key.cap;
-          const inflight = key.in_flight ?? 0;
-          const ratio = cap != null && cap > 0 ? inflight / cap : 0;
-          const hot = (pool.waiting > 0) || ratio >= 0.8;
-          const barWidth = cap != null && cap > 0 ? Math.min(100, Math.round(ratio * 100)) : 0;
-          const countLabel = cap != null ? `${inflight}/${cap}` : String(inflight);
-          const quarantined = !!key.quarantined;
-          const quarantineRemaining = key.quarantine_remaining_sec;
-          const quarantineLabel = quarantined
-            ? (quarantineRemaining != null ? `隔離中 · 剩餘 ${formatQuarantineRemaining(quarantineRemaining)}` : '隔離中')
-            : '';
-          const releaseBtn = quarantined
-            ? `<button type="button" class="btn subtle upstream-quarantine-release" data-provider="${escapeHtml(name)}" data-index="${Number(key.index)}">解除隔離</button>`
-            : '';
-          const monthlyUsage = name === 'ollama_cloud'
-            ? `<span class="upstream-monthly-usage">${escapeHtml(formatIncludedMonthlyUsage(key.included_monthly_usage))}</span>`
-            : '';
-          const accountCredit = name === 'openrouter'
-            ? `<span class="upstream-account-credit">${escapeHtml(formatAccountCreditRemaining(key.account_credit_remaining))}</span>`
-            : '';
-          return `<div class="upstream-key-row${quarantined ? ' quarantined' : ''}">
-            <span class="upstream-key-label">${escapeHtml(key.label)}</span>
-            <div class="upstream-bar-track"><div class="upstream-bar-fill${hot ? ' hot' : ''}${quarantined ? ' quarantined' : ''}" style="width:${barWidth}%"></div></div>
-            <span class="upstream-key-count">${escapeHtml(countLabel)}</span>
-            ${monthlyUsage}
-            ${accountCredit}
-            ${quarantineLabel ? `<span class="upstream-quarantine-badge">${escapeHtml(quarantineLabel)}</span>` : ''}
-            ${releaseBtn}
-          </div>`;
-        }).join('');
-        return `<div class="upstream-provider">
-          <div class="upstream-provider-title">${escapeHtml(name)} · ${escapeHtml(summary)}</div>
-          ${keys}
-        </div>`;
-      }).join('');
-    }
-
-    function formatQuarantineRemaining(sec) {
-      const total = Math.max(0, Math.floor(Number(sec) || 0));
-      const hours = Math.floor(total / 3600);
-      const minutes = Math.floor((total % 3600) / 60);
-      const seconds = total % 60;
-      if (hours > 0) return `${hours} 時 ${minutes} 分`;
-      if (minutes > 0) return `${minutes} 分 ${seconds} 秒`;
-      return `${seconds} 秒`;
-    }
-
     function formatIncludedMonthlyUsage(value) {
       const summary = value && typeof value.summary === 'string' ? value.summary : '';
-      const resets = value && typeof value.resets === 'string' ? value.resets : '';
-      if (!summary) return '月用量無法取得';
-      return resets ? `${summary}\n${resets}` : summary;
+      return summary || '月用量無法取得';
     }
 
     function formatAccountCreditRemaining(value) {
@@ -1618,7 +1540,7 @@
 
     // Included Monthly Usage label pieces: `$X of $Y used` and `Resets in …` (or unavailable).
     function upstreamKpiMonthlyUsageParts(key) {
-      const [summary] = formatIncludedMonthlyUsage(key?.included_monthly_usage).split('\n');
+      const summary = formatIncludedMonthlyUsage(key?.included_monthly_usage);
       return { summary, resets: upstreamKpiResetsText(key?.included_monthly_usage) };
     }
 
@@ -1733,31 +1655,10 @@
     }
 
     async function loadUpstreamPools() {
-      const host = document.getElementById('upstreamPoolsBody');
-      if (!host) return;
       try {
         const data = await api('/teacher/upstream-pools');
         renderUpstreamKpi(data);
-        renderUpstreamPools(data);
-        host.querySelectorAll('.upstream-quarantine-release').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            const provider = btn.getAttribute('data-provider');
-            const index = btn.getAttribute('data-index');
-            if (provider == null || index == null) return;
-            btn.disabled = true;
-            try {
-              await api(`/teacher/upstream-pools/${encodeURIComponent(provider)}/keys/${encodeURIComponent(index)}/quarantine-release`, {
-                method: 'POST',
-              });
-              await loadUpstreamPools();
-            } catch (err) {
-              btn.disabled = false;
-              alert(err.message || err);
-            }
-          });
-        });
       } catch (err) {
-        host.innerHTML = `<p class="hint">無法載入上游負載：${escapeHtml(err.message || err)}</p>`;
         const board = document.getElementById('upstreamKpi');
         if (board) board.innerHTML = `<p class="hint">無法載入上游狀態：${escapeHtml(err.message || err)}</p>`;
       }
