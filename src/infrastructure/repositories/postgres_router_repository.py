@@ -9,7 +9,9 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
+from src.application.key_check_timing import current_key_check
 from src.infrastructure.config import RouterSettings
+from src.infrastructure.repositories.key_check_queries import KeyCheckQueries
 from src.infrastructure.repositories.router_repository_base import RouterRepositoryBase
 from src.infrastructure.repositories.router_repository_helpers import dt
 
@@ -62,11 +64,12 @@ class PostgresRouterRepository(RouterRepositoryBase):
 
     @contextmanager
     def _connect(self) -> Iterator[Any]:
-        conn = self._working_connection()
+        timing = current_key_check.get()
+        conn = self._working_connection() if timing is None else timing.acquire.measure(self._working_connection)
         try:
             # It commits at the end, or rolls back after an error. A connection of a pool stays open.
             with conn:
-                yield conn
+                yield conn if timing is None else KeyCheckQueries(conn, timing.query)
         finally:
             self._pool.putconn(conn)
 

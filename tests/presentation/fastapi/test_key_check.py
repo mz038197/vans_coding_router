@@ -5,10 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from fastapi import FastAPI
+import pytest
 from fastapi.testclient import TestClient
 
 from src.application.per_minute_rate_limit import PerMinuteRateLimiter
@@ -16,6 +17,7 @@ from src.application.use_cases.key_check_use_case import KeyCheckUseCase
 from src.infrastructure.auth.service_credentials import load_service_tokens
 from src.infrastructure.config import AuthSettings, DatabaseSettings, RouterSettings
 from src.infrastructure.repositories.sqlite_router_repository import SqliteRouterRepository
+from src.presentation.fastapi.middleware.key_check_timing import KeyCheckTimingMiddleware, RouterApp
 from src.presentation.fastapi.routers.key_check_router import create_key_check_router
 
 MCP_CREDENTIAL = "mcp-credential-0123456789abcdef"
@@ -48,7 +50,7 @@ def _client(tmp_path, service_tokens=None, clock=None):
             _sha256(MCP_CREDENTIAL): "vans-mcp-server",
             _sha256(ROAD_TEST_CREDENTIAL): "road-test",
         }
-    app = FastAPI()
+    app = RouterApp()
     key_check = KeyCheckUseCase(repo) if clock is None else KeyCheckUseCase(repo, clock=clock)
     app.include_router(create_key_check_router(key_check, service_tokens, PerMinuteRateLimiter(1000)))
     return TestClient(app), repo
@@ -64,6 +66,116 @@ def _live_session(repo, session_at=None):
     klass = repo.create_class(teacher["id"], "Demo", None)
     session = repo.create_class_session(klass["id"], teacher["id"], "Week 1", session_at=session_at)
     return teacher, klass, session
+
+
+def test_unauthorized_key_check_logs_one_timing_without_credentials(tmp_path, caplog):
+    client, _ = _client(tmp_path)
+    with caplog.at_level(logging.INFO):
+        response = _key_check(client, {"api_key": "mistyped-password"}, credential="bad-token")
+    assert response.status_code == 401
+    [line] = [message for message in caplog.messages if message.startswith("Key Check timing ")]
+    assert "status=401 outcome=complete" in line
+    assert "acquire_ms=0.000 query_ms=0.000 key_prefix=-" in line
+    assert "mistyped" not in line and "bad-token" not in line
+
+
+def test_key_check_times_database_work_and_logs_only_verified_prefix(tmp_path, caplog):
+    client, repo = _client(tmp_path)
+    teacher, _, _ = _live_session(repo)
+    key = repo.issue_long_lived_key(teacher["id"])
+    with caplog.at_level(logging.INFO):
+        assert _key_check(client, {"api_key": key}).json()["accepted"]
+        assert not _key_check(client, {"api_key": "secret-password"}).json()["accepted"]
+    accepted, refused = [m for m in caplog.messages if m.startswith("Key Check timing ")]
+    assert accepted.endswith(f"key_prefix={key[:14]}")
+    assert refused.endswith("key_prefix=-")
+    assert "secret" not in refused and key not in accepted
+    for line in (accepted, refused):
+        fields = dict(item.split("=") for item in line.split()[3:])
+        acquire = float(fields["acquire_ms"])
+        query = float(fields["query_ms"])
+        assert acquire > 0 and query > 0
+        assert float(fields["total_ms"]) >= acquire + query
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure, outcome", [(None, "complete"), (OSError, "interrupted"), (RuntimeError, "error")])
+async def test_key_check_times_through_final_send(failure, outcome, caplog, monkeypatch):
+    now = 0
+    monkeypatch.setattr("src.presentation.fastapi.middleware.key_check_timing.perf_counter", lambda: now)
+
+    async def app(scope, receive, send):
+        nonlocal now
+        await send({"type": "http.response.start", "status": 200})
+        await send({"type": "http.response.body", "more_body": True})
+        if failure is RuntimeError:
+            raise RuntimeError("sensitive details")
+        await send({"type": "http.response.body"})
+        now += 10  # Work after the last send is outside the total.
+
+    async def send(message):
+        nonlocal now
+        if message["type"] == "http.response.body":
+            now += 1
+            if failure is OSError:
+                raise OSError("sensitive details")
+
+    scope = {"type": "http", "method": "POST", "path": "/internal/key-check"}
+    with caplog.at_level(logging.INFO):
+        request = KeyCheckTimingMiddleware(app)(scope, None, send)
+        if failure:
+            with pytest.raises(failure):
+                await request
+        else:
+            await request
+    [line] = caplog.messages
+    expected = 2000 if failure is None else 1000
+    assert f"status=200 outcome={outcome} total_ms={expected}.000" in line
+    assert "sensitive" not in line
+
+
+def test_unhandled_error_logs_the_500_response(tmp_path, caplog):
+    def failed_clock():
+        raise RuntimeError("sensitive details")
+
+    client, _ = _client(tmp_path, clock=failed_clock)
+    with caplog.at_level(logging.INFO), pytest.raises(RuntimeError, match="sensitive details"):
+        _key_check(client, {"api_key": "mistyped-password"})
+    [line] = [m for m in caplog.messages if m.startswith("Key Check timing ")]
+    assert "status=500 outcome=error" in line
+    assert "sensitive" not in line and "mistyped" not in line
+
+
+def test_personal_key_totals_all_connections_and_queries_without_commits(tmp_path, monkeypatch, caplog):
+    client, repo = _client(tmp_path)
+    teacher, _, _ = _live_session(repo)
+    key = repo.issue_long_lived_key(teacher["id"])
+    now = 0
+
+    class ClockedConnection(sqlite3.Connection):
+        def __init__(self, *args, **kwargs):
+            nonlocal now
+            now += 1
+            super().__init__(*args, **kwargs)
+
+        def execute(self, sql, *args):
+            nonlocal now
+            if sql.strip().startswith(("SELECT", "UPDATE")):
+                now += 2
+            return super().execute(sql, *args)
+
+        def commit(self):
+            nonlocal now
+            now += 10
+            super().commit()
+
+    monkeypatch.setattr(sqlite3, "connect", ClockedConnection)
+    monkeypatch.setattr("src.application.key_check_timing.perf_counter", lambda: now)
+    monkeypatch.setattr("src.presentation.fastapi.middleware.key_check_timing.perf_counter", lambda: now)
+    with caplog.at_level(logging.INFO):
+        assert _key_check(client, {"api_key": key}).json()["accepted"]
+    # Verification, last use, both role reads and the class list.
+    assert "total_ms=43000.000 acquire_ms=3000.000 query_ms=10000.000" in caplog.text
 
 
 def test_accepted_classroom_api_key_names_student_class_and_class_session(tmp_path):

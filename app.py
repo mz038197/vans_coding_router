@@ -11,6 +11,7 @@ from src.bootstrap import build_container
 from src.presentation.fastapi.error_handlers import register_error_handlers
 from src.presentation.fastapi.middleware.api_key_middleware import ApiKeyMiddleware
 from src.presentation.fastapi.routers.api_router import create_api_router
+from src.presentation.fastapi.middleware.key_check_timing import RouterApp
 from src.presentation.fastapi.routers.key_check_router import create_key_check_router
 from src.presentation.fastapi.routers.live_router import create_live_router
 from src.presentation.fastapi.routers.lobby_router import create_lobby_router
@@ -121,7 +122,7 @@ async def lifespan(_: FastAPI):
         yield
 
 
-app = FastAPI(title="Vans Coding Router", lifespan=lifespan)
+app = RouterApp(title="Vans Coding Router", lifespan=lifespan)
 
 # Error handlers
 register_error_handlers(app)

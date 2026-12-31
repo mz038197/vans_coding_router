@@ -17,6 +17,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from src.application.key_check_timing import current_key_check
 from src.domain.class_session_in_progress import (
     class_in_progress,
     class_session_status as status_of_class_session,
@@ -144,6 +145,9 @@ class KeyCheckUseCase:
         )
         if context is None:
             return _refusal(failure)
+        timing = current_key_check.get()
+        if timing is not None and context.key_prefix and len(context.key_prefix) == 14 and len(api_key.strip()) > 14:
+            timing.key_prefix = context.key_prefix
         if context.session_id is None:
             return self._personal_answer(context)
         return _classroom_answer(context)

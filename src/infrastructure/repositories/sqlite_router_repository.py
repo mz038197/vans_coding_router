@@ -6,7 +6,9 @@ from pathlib import Path
 import sqlite3
 from typing import Any, Iterator
 
+from src.application.key_check_timing import current_key_check
 from src.infrastructure.config import RouterSettings
+from src.infrastructure.repositories.key_check_queries import KeyCheckQueries
 from src.infrastructure.repositories.router_repository_base import RouterRepositoryBase
 from src.infrastructure.repositories.router_repository_helpers import dt
 
@@ -26,12 +28,13 @@ class SqliteRouterRepository(RouterRepositoryBase):
         """Nothing to do: each call closes its own connection."""
 
     @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(self.db_path)
+    def _connect(self) -> Iterator[Any]:
+        timing = current_key_check.get()
+        conn = sqlite3.connect(self.db_path) if timing is None else timing.acquire.measure(sqlite3.connect, self.db_path)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         try:
-            yield conn
+            yield conn if timing is None else KeyCheckQueries(conn, timing.query)
             conn.commit()
         except Exception:
             conn.rollback()
