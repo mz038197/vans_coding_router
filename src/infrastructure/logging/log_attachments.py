@@ -22,7 +22,7 @@ def _attachment(kind: str, fields: dict[str, Any]) -> dict[str, str]:
 
 def _part_attachment(part: dict[str, Any]) -> dict[str, str] | None:
     kind = part.get("type")
-    if kind is None:
+    if kind is None and "content" not in part:
         if "file" in part or "file_data" in part or "file_url" in part:
             kind = "file"
         elif "image_url" in part:
@@ -40,14 +40,20 @@ def _part_attachment(part: dict[str, Any]) -> dict[str, str] | None:
     return None
 
 
-_COPILOT = re.compile(r"<attachment\b([^>]*?)(?:/\s*>|>.*?</attachment\s*>)", re.I | re.S)
+_COPILOT = re.compile(r"```.*?```|<attachment\b([^>]*?)(?:/\s*>|>.*?</attachment\s*>)", re.I | re.S)
 _ATTRIBUTE = re.compile(r"""(?i)\b(filepath|id|filename)=["']([^"']+)["']""")
 _CODEX_IMAGE = re.compile(r'<image(?: name=\[Image #\d+\](?: path="([^"]*)")?)?>')
 
 
 def _copilot_text(text: str, attachments: list[dict[str, str]]) -> str:
     def replace(match: re.Match[str]) -> str:
+        if match[1] is None:  # A fenced code sample.
+            return match[0]
         attrs = {key.lower(): value for key, value in _ATTRIBUTE.findall(match[1])}
+        before = text[match.start() - 1:match.start()]
+        after = text[match.end():match.end() + 1]
+        if before in ("'", '"', "`") and before == after:
+            return match[0]
         attachments.append(_attachment("file", {
             "filePath": attrs.get("filepath"),
             "filename": attrs.get("filename"),
@@ -55,12 +61,24 @@ def _copilot_text(text: str, attachments: list[dict[str, str]]) -> str:
         }))
         return ""
 
-    return _COPILOT.sub(replace, text)
+    return _COPILOT.sub(replace, text) if "<attachment" in text.lower() else text
 
 
 def _text(part: Any) -> str:
     value = part.get("text") if isinstance(part, dict) else part
     return value if isinstance(value, str) else ""
+
+
+def chat_log_parts(content: str | list[Any]) -> str | list[Any]:
+    """Chat logs omit other blocks, even when there is no text to display."""
+    if isinstance(content, str):
+        return content
+    return [
+        part for part in content
+        if isinstance(part, str) or isinstance(part, dict) and (
+            part.get("type") in ("text", "input_text", "output_text") or _part_attachment(part)
+        )
+    ] or ""
 
 
 def split_attachments(msg: dict[str, Any], role: str) -> tuple[Any, list[dict[str, str]]]:

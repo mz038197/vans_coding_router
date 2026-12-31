@@ -88,11 +88,11 @@ def strip_copilot_noise(text: str) -> str:
     return cleaned.strip()
 
 
-def messages_for_log(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def messages_for_log(messages: list[dict[str, Any]], *, chat: bool = True) -> list[dict[str, Any]]:
     logged: list[dict[str, Any]] = []
     for msg in messages:
         role = infer_log_role(msg)
-        content, attachments = split_attachments(msg, role)
+        content, attachments = split_attachments(msg, role) if chat else (msg.get("content"), [])
         entry: dict[str, Any] = {"role": role, "content": flatten_content(content)}
         if attachments:
             entry["attachments"] = attachments

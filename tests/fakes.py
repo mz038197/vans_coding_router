@@ -98,8 +98,10 @@ class FakeRequestLogger:
         messages: list[dict[str, Any]],
         is_valid: bool,
         client_ip: str | None = None,
+        *,
+        chat: bool = True,
     ) -> None:
-        messages = messages_for_log(messages)
+        messages = messages_for_log(messages, chat=chat)
         request_id = str(uuid.uuid4())
         self.entries.append(
             {

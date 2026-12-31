@@ -96,3 +96,14 @@ def test_codex_local_image_and_file_only_keep_their_names():
     assert logged == [{"role": "user", "content": "", "attachments": [
         {"kind": "image", "name": "貓.png"}, {"kind": "file", "name": ""},
     ]}]
+
+
+def test_pasted_code_is_not_an_attachment():
+    for text in (
+        'print("<attachment>hello</attachment>")',
+        """print('<attachment id="a.py">hello</attachment>')""",
+        '```xml\n<attachment id="a.py">hello</attachment>\n```',
+    ):
+        message = {"role": "user", "content": text}
+        assert messages_for_log([message]) == [message]
+        assert build_message_preview([message]) == text

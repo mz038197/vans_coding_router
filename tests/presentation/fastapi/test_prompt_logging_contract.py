@@ -454,3 +454,12 @@ def test_an_image_after_a_space_in_its_data_url_is_replaced(space):
     data = base64.b64encode(b"<svg>" + b"a" * 90 + b"</svg>").decode()
 
     assert without_images(f"看 data:image/svg+xml;base64,{space}{data} 這張") == f"看 {LABEL} 這張"
+
+
+def test_chat_log_still_omits_non_text_blocks(tmp_path):
+    client, repo, _gateway = _sqlite_api_client(tmp_path)
+    *_, headers = _student_in_session(repo)
+    path, body = _chat_call()
+    body["messages"][0]["content"] = [{"type": "input_audio", "input_audio": {"data": "private", "format": "wav"}}]
+    assert client.post(path, headers=headers, json=body).status_code == 200
+    assert "private" not in str(_stored_log(repo))
