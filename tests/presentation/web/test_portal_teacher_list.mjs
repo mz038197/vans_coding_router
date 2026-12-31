@@ -92,24 +92,23 @@ async function openCourses(options) {
   return { server, page };
 }
 
-const WATCHING_CHEN = "正在看：陳老師 的課程";
 
 test("an admin starts with their own Classes and sees no name of another teacher", async () => {
   const { page } = await openCourses();
   assert.equal(page.isShown("teacherSelect"), true);
   assert.equal(page.selected("teacherSelect"), "我自己");
-  assert.equal(page.text("teacherPickerViewing"), "");
-  assert.match(page.text("courseDetail"), /管理員的課/);
+  assert.equal(page.isShown("teacherPickerViewing"), false);
+  assert.match(page.text("courseSelect"), /管理員的課/);
   assert.equal(page.hasButton("＋ 課程"), true);
-  assert.equal(page.hasButton("預設模型設定"), true);
+  assert.equal(page.hasButton("預設模型設定"), false);
 });
 
 test("a teacher has no teacher list and does not ask for it", async () => {
   const { page } = await openCourses({ me: WANG });
   assert.equal(page.isShown("teacherPicker"), false);
-  assert.match(page.text("courseDetail"), /王的 AI 課/);
+  assert.match(page.text("courseSelect"), /王的 AI 課/);
   assert.equal(page.hasButton("＋ 課程"), true);
-  assert.equal(page.hasButton("預設模型設定"), true);
+  assert.equal(page.hasButton("預設模型設定"), false);
   assert.deepEqual(page.requests.filter(({ path }) => path === "/admin/teachers" || path.includes("teacher_id")), []);
 });
 
@@ -138,21 +137,24 @@ test("a chosen teacher: only their Classes, with the settings, usage and newest 
   const { page } = await openCourses();
   await page.choose("teacherSelect", WANG);
 
-  assert.deepEqual(page.options("courseSelect"), ["請選擇課程", "王的 AI 課 · 1 位", "王的 Python 課 · 1 位"]);
-  assert.equal(page.text("teacherPickerViewing"), "正在看：王小明（wang@example.com） 的課程");
-  assert.match(page.text("courseDetail"), /王的 AI 課.*結束課程.*整門課用量 4\.3k.*課堂20.*學生甲.*問題20/);
+  await page.pressNode(page.element("courseSelect"));
+  assert.deepEqual(page.element("courseMenu").querySelectorAll("button").slice(0, -1).map(b => b.textContent.trim()), ["王的 AI 課 · 1 位", "王的 Python 課 · 1 位"]);
+  await page.pressNode(page.element("courseSelect"));
+  assert.equal(page.selected("teacherSelect"), "王小明（wang@example.com）");
+  assert.match(page.text("courseSelect"), /王的 AI 課/);
+  assert.match(page.text("courseDetail"), /整門課用量 4\.3k.*課堂20.*學生甲.*問題20/);
   assert.equal(page.hasButton("新增課堂"), true);
   assert.equal(page.hasButton("＋ 課程"), true);
   assert.equal(page.hasButton("預設模型設定"), false);
 
   await page.choose("teacherSelect", ADMIN);
-  assert.equal(page.text("teacherPickerViewing"), "");
-  assert.match(page.text("courseDetail"), /管理員的課/);
+  assert.equal(page.isShown("teacherPickerViewing"), false);
+  assert.match(page.text("courseSelect"), /管理員的課/);
   assert.equal(page.hasButton("＋ 課程"), true);
-  assert.equal(page.hasButton("預設模型設定"), true);
+  assert.equal(page.hasButton("預設模型設定"), false);
 });
 
-test("the row with the name of another teacher sticks below the top bar", async () => {
+test("the teacher picker marks another teacher", async () => {
   const { page } = await openCourses();
   assert.equal(page.element("teacherPicker").classList.contains("is-other-teacher"), false);
   await page.choose("teacherSelect", CHEN);
@@ -162,30 +164,33 @@ test("the row with the name of another teacher sticks below the top bar", async 
 test("the page stays on the teacher and the Class after 新增課堂", async () => {
   const { page } = await openCourses();
   await page.choose("teacherSelect", WANG);
-  await page.choose("courseSelect", 21);
+  await page.pressNode(page.element("courseSelect"));
+  await page.press("王的 Python 課 · 1 位");
   page.type("sessionName", "新的一堂");
   await page.press("新增課堂");
 
   assert.equal(page.requests.some(({ method, path }) => method === "POST" && path === "/teacher/classes/21/sessions"), true);
   assert.equal(page.element("teacherSelect").value, String(WANG));
-  assert.match(page.text("courseDetail"), /王的 Python 課.*新的一堂/);
+  assert.match(page.text("courseSelect"), /王的 Python 課/);
+  assert.match(page.text("courseDetail"), /新的一堂/);
 });
 
 test("the page stays on the teacher after 結束課程 and 重新開啟", async () => {
   const { server, page } = await openCourses();
   await page.choose("teacherSelect", WANG);
-  await page.choose("courseStatusFilter", "all");
-  await page.choose("courseSelect", 21);
+  await page.pressNode(page.element("courseSelect"));
+  await page.press("王的 Python 課 · 1 位");
   await page.press("結束課程");
 
   assert.equal(server.courses.find((item) => item.id === 21).status, "ended");
   assert.equal(page.element("teacherSelect").value, String(WANG));
-  assert.deepEqual(page.options("courseSelect"), ["請選擇課程", "王的 AI 課 · 1 位", "王的 Python 課 · 1 位"]);
-  assert.match(page.text("courseDetail"), /王的 Python 課.*此課程已結束/);
+  assert.match(page.text("courseSelect"), /王的 Python 課/);
+  assert.match(page.text("courseDetail"), /此課程已結束/);
 
   await page.press("重新開啟");
   assert.equal(page.element("teacherSelect").value, String(WANG));
-  assert.match(page.text("courseDetail"), /王的 Python 課.*新增課堂/);
+  assert.match(page.text("courseSelect"), /王的 Python 課/);
+  assert.match(page.text("courseDetail"), /新增課堂/);
   assert.deepEqual(page.alerts, []);
 });
 
@@ -196,8 +201,9 @@ test("the page stays on the teacher after a change of a Class Session", async ()
   assert.ok(end, "the card has a button that ends the Class Session");
   await page.press(end.textContent.trim());
   assert.equal(page.requests.some(({ method, path }) => method === "PATCH" && path === "/teacher/classes/30/sessions/300"), true);
-  assert.equal(page.text("teacherPickerViewing"), WATCHING_CHEN);
-  assert.match(page.text("courseDetail"), /陳的課.*課堂30/);
+  assert.equal(page.selected("teacherSelect"), "陳老師");
+  assert.match(page.text("courseSelect"), /陳的課/);
+  assert.match(page.text("courseDetail"), /課堂30/);
 });
 
 test("only the last teacher shows when the answer for an earlier one is late", async () => {
@@ -205,14 +211,17 @@ test("only the last teacher shows when the answer for an earlier one is late", a
   const late = server.hold(`/teacher/classes?teacher_id=${WANG}`);
   await page.choose("teacherSelect", WANG);
   assert.match(page.text("courseDetail"), /載入中/);
-  assert.doesNotMatch(page.text("courseDetail"), /管理員的課/);
+  assert.doesNotMatch(page.text("courseSelect"), /管理員的課/);
   await page.choose("teacherSelect", CHEN);
   late.release();
   await page.settle();
 
-  assert.equal(page.text("teacherPickerViewing"), WATCHING_CHEN);
-  assert.deepEqual(page.options("courseSelect"), ["請選擇課程", "陳的課 · 1 位"]);
-  assert.match(page.text("courseDetail"), /陳的課.*課堂30/);
+  assert.equal(page.selected("teacherSelect"), "陳老師");
+  await page.pressNode(page.element("courseSelect"));
+  assert.deepEqual(page.element("courseMenu").querySelectorAll("button").slice(0, -1).map(b => b.textContent.trim()), ["陳的課 · 1 位"]);
+  await page.pressNode(page.element("courseSelect"));
+  assert.match(page.text("courseSelect"), /陳的課/);
+  assert.match(page.text("courseDetail"), /課堂30/);
 });
 
 test("late Class Sessions of the earlier teacher do not replace the cards, also as an error", async () => {
@@ -236,8 +245,10 @@ test("a reload that started before the choice does not bring back the earlier Cl
   await page.choose("teacherSelect", CHEN);
   late.release();
   await page.settle();
-  assert.equal(page.text("teacherPickerViewing"), WATCHING_CHEN);
-  assert.deepEqual(page.options("courseSelect"), ["請選擇課程", "陳的課 · 1 位"]);
+  assert.equal(page.selected("teacherSelect"), "陳老師");
+  await page.pressNode(page.element("courseSelect"));
+  assert.deepEqual(page.element("courseMenu").querySelectorAll("button").slice(0, -1).map(b => b.textContent.trim()), ["陳的課 · 1 位"]);
+  await page.pressNode(page.element("courseSelect"));
 });
 
 test("a teacher with no Class: the hint has the name", async () => {
@@ -246,47 +257,35 @@ test("a teacher with no Class: the hint has the name", async () => {
   assert.equal(page.text("courseDetail"), "王小明（new@example.com） 還沒有課程。");
 });
 
-// What the admin does in the search field.
-async function search(page, text) {
-  page.type("courseSearch", text);
-  await page.input("courseSearch");
-}
-
-test("the search text goes away when the chosen teacher changes, and stays after a reload", async () => {
-  const { page } = await openCourses();
-  await search(page, "管理員");
-  await page.choose("teacherSelect", WANG);
-  assert.equal(page.element("courseSearch").value, "");
-  assert.match(page.text("courseDetail"), /王的 AI 課/);
-
-  await search(page, "Python");
-  await page.refresh();
-  assert.equal(page.element("courseSearch").value, "Python");
-  await page.choose("teacherSelect", ADMIN);
-  assert.equal(page.element("courseSearch").value, "");
-  assert.match(page.text("courseDetail"), /管理員的課/);
-});
-
-test("a filter that hides every Class of another teacher: the hint has the name", async () => {
+test("active Classes precede the collapsed list of ended Classes", async () => {
   const { server, page } = await openCourses();
-  server.courses.find((item) => item.id === 30).status = "ended";
-  await page.choose("teacherSelect", CHEN);
-  assert.equal(page.text("courseDetail"), "陳老師 沒有符合篩選條件的課程。");
-  await page.choose("courseStatusFilter", "all");
-  assert.match(page.text("courseDetail"), /陳的課/);
-  await search(page, "沒有這門課");
-  assert.equal(page.text("courseDetail"), "陳老師 沒有符合篩選條件的課程。");
-  await search(page, "");
-  await page.choose("courseSelect", "");
-  assert.equal(page.text("courseDetail"), "請選擇課程");
+  server.courses.find(c => c.id === 20).status = "ended";
+  await page.choose("teacherSelect", WANG);
+  assert.equal(page.text("courseSelect"), "王的 Python 課 · 1 位");
+  await page.pressNode(page.element("courseSelect"));
+  assert.match(page.text("courseMenu"), /^王的 Python 課 · 1 位 *已結束的課程（1）$/);
+  await page.press("已結束的課程（1）");
+  assert.match(page.text("courseMenu"), /王的 AI 課/);
+  await page.press("已結束的課程（1）");
+  assert.doesNotMatch(page.text("courseMenu"), /王的 AI 課/);
 });
 
-test("a filter that hides every own Class shows no name, for an admin and for a teacher", async () => {
-  for (const me of [ADMIN, WANG]) {
-    const { page } = await openCourses({ me });
-    await search(page, "沒有這門課");
-    assert.equal(page.text("courseDetail"), "請選擇課程");
-  }
+test("ended Classes expand newest first and collapse on the next visit", async () => {
+  const { server, page } = await openCourses();
+  const courses = server.courses.filter(c => c.teacher_id === WANG);
+  Object.assign(courses[0], { status: "ended", updated_at: "2026-10-01" });
+  Object.assign(courses[1], { status: "ended", updated_at: "2026-12-01" });
+  await page.choose("teacherSelect", WANG);
+  assert.equal(page.text("courseSelect"), "王的 Python 課 · 1 位");
+  await page.pressNode(page.element("courseSelect"));
+  assert.equal(page.text("courseMenu"), "已結束的課程（2）");
+  await page.press("已結束的課程（2）");
+  assert.match(page.text("courseMenu"), /Python.*AI/);
+  await page.press("王的 AI 課 · 1 位");
+  assert.equal(page.text("courseSelect"), "王的 AI 課 · 1 位");
+  assert.equal(page.isShown("courseMenu"), false);
+  await page.pressNode(page.element("courseSelect"));
+  assert.equal(page.text("courseMenu"), "已結束的課程（2）");
 });
 
 test("a failed load of the Classes shows the error, and 再試一次 loads them", async () => {
@@ -296,11 +295,11 @@ test("a failed load of the Classes shows the error, and 再試一次 loads them"
   await page.choose("teacherSelect", CHEN);
   assert.match(page.text("courseDetail"), /課程載入失敗：伺服器錯誤/);
   assert.doesNotMatch(page.text("courseDetail"), /還沒有課程/);
-  assert.equal(page.text("teacherPickerViewing"), WATCHING_CHEN);
+  assert.equal(page.selected("teacherSelect"), "陳老師");
 
   delete server.failures[path];
   await page.press("再試一次");
-  assert.match(page.text("courseDetail"), /陳的課/);
+  assert.match(page.text("courseSelect"), /陳的課/);
 });
 
 test("a failed load of the list shows the error, and the admin's own Classes stay", async () => {
@@ -309,7 +308,7 @@ test("a failed load of the list shows the error, and the admin's own Classes sta
   const page = await openPortal({ respond: server.respond });
   await page.press("我的課程");
   assert.match(page.text("teacherPicker"), /老師名單載入失敗：伺服器錯誤/);
-  assert.match(page.text("courseDetail"), /管理員的課/);
+  assert.match(page.text("courseSelect"), /管理員的課/);
 
   delete server.failures["/admin/teachers"];
   await page.press("再試一次");
@@ -336,90 +335,26 @@ test("WebMCP lists the admin's own Classes, and a tool with no Class uses the on
   assert.equal(page.tools.get("get_portal_working_context").execute().working_context.class_name, "陳的課");
 });
 
-// ---- 上游狀態 and the row of the teacher: one test for each row of the table on VC-702 ----
-
-const portalCss = readFileSync(new URL("../../../src/presentation/fastapi/web/portal.css", import.meta.url), "utf8").replace(/\/\*[^]*?\*\//g, "");
-const NAV_HEIGHT = 64;
-
-// Where 上游狀態 sticks and how tall it can be, from the rules of portal.css in a window of this size.
-function railLayout(page, { width, height = 900 }) {
-  const isOther = page.element("teacherPicker").classList.contains("is-other-teacher");
-  const rule = (pattern) => {
-    const found = portalCss.match(pattern);
-    assert.ok(found, `portal.css has no rule like ${pattern}`);
-    return Object.fromEntries(found.at(-1).split(";").filter((line) => line.includes(":")).map((line) => line.split(/:([^]*)/).slice(0, 2).map((part) => part.trim())));
-  };
-  const base = rule(/\n {4}\.upstream-kpi-board \{([^}]*)\}/);
-  const narrow = rule(/@media \(max-width: 1100px\) \{[^@]*?\n {6}\.upstream-kpi-board \{([^}]*)\}/);
-  const other = rule(/@media \(width > 1100px\) \{\s*\.teacher-picker\.is-other-teacher ~ #classTab \.upstream-kpi-board \{([^}]*)\}/);
-  // The rule for another teacher has the higher specificity, so it comes last.
-  const style = { ...base, ...(width <= 1100 ? narrow : {}), ...(isOther && width > 1100 ? other : {}) };
-  const pixels = (value) => (value.startsWith("calc(") ? Function(`return ${value.slice(4)
-    .replace(/var\(--nav-height\)/g, NAV_HEIGHT)
-    .replace(/var\(--teacher-picker-height, 56px\)/g, page.cssVariable("--teacher-picker-height") || "56px")
-    .replace(/100vh/g, height).replace(/px/g, "")}`)() : value);
-  return { position: style.position, top: pixels(style.top), maxHeight: pixels(style["max-height"]), overflow: style["overflow-y"] };
-}
-
-async function openRow(teacher, rowHeight) {
+test("the Class button says 課程, and the yellow teacher list still shows the focus", async () => {
   const { page } = await openCourses();
-  await page.choose("teacherSelect", teacher);
-  page.resize("teacherPicker", rowHeight);
-  return page;
-}
-
-test("上游狀態 1: it stays 24px below the header for the admin's own Classes", async () => {
-  const page = await openRow(ADMIN, 40);
-  assert.deepEqual(railLayout(page, { width: 1300 }), { position: "sticky", top: NAV_HEIGHT + 24, maxHeight: 900 - NAV_HEIGHT - 48, overflow: "auto" });
+  assert.match(page.element("courseSelect").getAttribute("aria-label"), /^課程：管理員的課 · /);
+  const css = readFileSync(new URL("../../../src/presentation/fastapi/web/portal.css", import.meta.url), "utf8");
+  assert.match(css, /\.is-other-teacher #teacherSelect:focus-visible \{[^}]*outline: 2px solid/);
 });
 
-test("上游狀態 2: it starts 16px below a row of one line", async () => {
-  const page = await openRow(CHEN, 56);
-  assert.equal(railLayout(page, { width: 1300 }).top, NAV_HEIGHT + 56 + 16);
+test("the Class menu draws one arrow for the button and the ended row, and shows the row under the pointer", () => {
+  const css = readFileSync(new URL("../../../src/presentation/fastapi/web/portal.css", import.meta.url), "utf8");
+  assert.match(css, /#coursePicker::after, \.course-more::after \{[^}]*margin: auto 0;[^}]*mask: /);
+  assert.doesNotMatch(css, /content: '[⌄›]'/);
+  const background = (selector) => css.slice(css.indexOf(selector)).match(/background: ([^;]+);/)[1];
+  const hover = background("#courseMenu button:hover:not(:disabled)");
+  assert.notEqual(hover, background('#courseMenu [aria-pressed="true"]'));
+  assert.notEqual(hover, background("#courseMenu {"));
 });
 
-test("上游狀態 3: it starts 16px below a row with a long name on more lines", async () => {
-  const page = await openRow(CHEN, 129);
-  assert.equal(railLayout(page, { width: 1300 }).top, NAV_HEIGHT + 129 + 16);
-});
-
-test("上游狀態 4: it follows the row when the height of the row changes", async () => {
-  const page = await openRow(CHEN, 129);
-  page.resize("teacherPicker", 56);
-  assert.equal(railLayout(page, { width: 1300 }).top, NAV_HEIGHT + 56 + 16);
-  page.resize("teacherPicker", 86);
-  assert.equal(railLayout(page, { width: 1300 }).top, NAV_HEIGHT + 86 + 16);
-});
-
-test("上游狀態 5: in a low window its height stops 48px above the bottom, and it scrolls inside", async () => {
-  const page = await openRow(CHEN, 129);
-  const { top, maxHeight, overflow } = railLayout(page, { width: 1300, height: 500 });
-  assert.equal(top + maxHeight, 500 - 48);
-  assert.equal(overflow, "auto");
-});
-
-test("上游狀態 6: on a narrow page it does not stick and has no height limit", async () => {
-  const page = await openRow(CHEN, 151);
-  for (const width of [1100, 600]) {
-    const { position, maxHeight } = railLayout(page, { width });
-    assert.deepEqual({ position, maxHeight }, { position: "static", maxHeight: "none" });
-  }
-});
-
-test("上游狀態 7: a width between 1100px and 1101px has the wide layout", async () => {
-  const page = await openRow(CHEN, 129);
-  assert.deepEqual(railLayout(page, { width: 1100.5 }), railLayout(page, { width: 1300 }));
-  assert.equal(railLayout(page, { width: 1100.5 }).top, NAV_HEIGHT + 129 + 16);
-});
-
-test("上游狀態 8: at the end of the page the space below its column does not push it under the row", async () => {
-  const page = await openRow(CHEN, 129);
-  const bottomPadding = (selector) => {
-    const [, value] = portalCss.match(new RegExp(`\\n {4}${selector} \\{[^}]*?padding: ([^;]*);`));
-    return Number(value.match(/(\d+)px$/)[1]);
-  };
-  const teacherContent = portalCss.match(/\n {4}\.teacher-content \{[^}]*?padding: ([^;]*);/)[1];
-  const spaceBelow = Number(teacherContent.match(/\d+/g).at(-1)) + bottomPadding("\\.page-main");
-  const { top, maxHeight } = railLayout(page, { width: 1300, height: 500 });
-  assert.ok(500 - spaceBelow - maxHeight >= top, `the column ends ${spaceBelow}px above the bottom`);
+test("the teacher choice does not change the sticky rail or its height limit", () => {
+  const css = readFileSync(new URL("../../../src/presentation/fastapi/web/portal.css", import.meta.url), "utf8");
+  assert.doesNotMatch(css, /teacher-picker-height|is-other-teacher[^{]*upstream-kpi-board/);
+  assert.match(css, /\.upstream-kpi-board \{[^}]*scrollbar-width: thin;[^}]*position: sticky;[^}]*max-height: calc\(100vh - var\(--nav-height\) - 48px\);[^}]*overflow-y: auto;/);
+  assert.match(css, /@media \(max-width: 1100px\)[^@]*\.upstream-kpi-board \{ position: static; max-height: none;/);
 });

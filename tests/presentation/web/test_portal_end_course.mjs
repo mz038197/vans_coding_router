@@ -116,13 +116,12 @@ test("an admin ending someone else's course goes to the admin endpoint", async (
 });
 
 // The course toolbar of 我的課程 as the admin sees it, over a server that keeps the course state.
-function loadReopenCourse({ courses, selected, filter, confirmAnswer = true, failure = null }) {
+function loadReopenCourse({ courses, selected, confirmAnswer = true, failure = null }) {
   const server = courses.map((course) => ({ ...course }));
   const seen = { confirm: [], alert: [], api: [] };
   const elements = {
-    courseStatusFilter: { value: filter },
-    courseSearch: { value: "" },
-    courseSelect: { value: String(selected), innerHTML: "" },
+    courseSelect: { setAttribute() {} },
+    courseAction: {},
     courseDetail: { innerHTML: "" },
     courseCardView: {},
   };
@@ -130,6 +129,7 @@ function loadReopenCourse({ courses, selected, filter, confirmAnswer = true, fai
     currentUserId: 99,
     currentRoles: ["admin"],
     teacherClasses: courses,
+    setCourseMenu() {},
     selectedCourseId: String(selected),
     courseToOpen: null,
     chosenTeacherId: null,
@@ -162,9 +162,7 @@ function loadReopenCourse({ courses, selected, filter, confirmAnswer = true, fai
   };
   vm.createContext(context);
   for (const name of [
-    "filterCourses",
     "syncCourseSelect",
-    "hiddenCoursesHtml",
     "otherChosenTeacher",
     "getSelectedCourse",
     "renderCourseDetailPanel",
@@ -186,72 +184,63 @@ test("an admin sees 重新開啟 on an ended course, also on another teacher's",
     const { elements } = loadReopenCourse({
       courses: [{ ...endedCourse, teacher_id }],
       selected: 7,
-      filter: "ended",
     });
-    assert.match(elements.courseDetail.innerHTML, /onclick="reopenCourse\(7\)">重新開啟</);
+    assert.match(elements.courseAction.innerHTML, /onclick="reopenCourse\(7\)">重新開啟</);
   }
 });
 
 test("a course in progress shows no 重新開啟", () => {
-  const { elements } = loadReopenCourse({ courses: [activeCourse], selected: 8, filter: "active" });
-  assert.doesNotMatch(elements.courseDetail.innerHTML, /重新開啟/);
+  const { elements } = loadReopenCourse({ courses: [activeCourse], selected: 8 });
+  assert.doesNotMatch(elements.courseAction.innerHTML, /重新開啟/);
 });
 
 test("a teacher does not see 重新開啟 on their own ended course", () => {
   const { context, elements } = loadReopenCourse({
     courses: [endedCourse],
     selected: 7,
-    filter: "ended",
   });
   context.currentUserId = 1;
   context.currentRoles = ["teacher"];
   context.renderCourseDetailPanel();
   assert.match(elements.courseDetail.innerHTML, /此課程已結束/);
-  assert.doesNotMatch(elements.courseDetail.innerHTML, /重新開啟/);
+  assert.doesNotMatch(elements.courseAction.innerHTML, /重新開啟/);
 });
 
 test("declining 重新開啟 changes nothing", async () => {
   const { context, seen, elements } = loadReopenCourse({
     courses: [activeCourse, endedCourse],
     selected: 7,
-    filter: "ended",
     confirmAnswer: false,
   });
   await context.reopenCourse(7);
   assert.equal(seen.confirm.length, 1);
   assert.match(seen.confirm[0], /AI 入門/);
   assert.deepEqual(seen.api, []);
-  assert.equal(elements.courseStatusFilter.value, "ended");
+  assert.match(elements.courseAction.innerHTML, /重新開啟/);
 });
 
-for (const [filter, filterAfter] of [["ended", "active"], ["all", "all"]]) {
-  test(`a reopened course stays selected and takes new sessions (filter ${filter})`, async () => {
-    const { context, seen, elements } = loadReopenCourse({
-      courses: [activeCourse, endedCourse],
-      selected: 7,
-      filter,
-    });
-    await context.reopenCourse(7);
-    // Only the status goes to the server, so the end date stays.
-    assert.deepEqual(seen.api, [
-      { url: "/admin/classes/7", method: "PATCH", body: { status: "active" } },
-    ]);
-    assert.equal(elements.courseSelect.value, "7");
-    assert.equal(elements.courseStatusFilter.value, filterAfter);
-    assert.match(elements.courseDetail.innerHTML, /AI 入門[\s\S]*\[active\][\s\S]*新增課堂<\/button>/);
-    assert.deepEqual(seen.alert, []);
+test("a reopened course stays selected and takes new sessions", async () => {
+  const { context, seen, elements } = loadReopenCourse({
+    courses: [activeCourse, endedCourse],
+    selected: 7,
   });
-}
+  await context.reopenCourse(7);
+  // Only the status goes to the server, so the end date stays.
+  assert.deepEqual(seen.api, [
+    { url: "/admin/classes/7", method: "PATCH", body: { status: "active" } },
+  ]);
+  assert.equal(elements.courseSelect.textContent, "AI 入門 · 0 位");
+  assert.match(elements.courseDetail.innerHTML, /新增課堂<\/button>/);
+  assert.deepEqual(seen.alert, []);
+});
 
 test("a failed 重新開啟 shows the error and keeps the course on the page", async () => {
   const { context, seen, elements } = loadReopenCourse({
     courses: [endedCourse],
     selected: 7,
-    filter: "ended",
     failure: "需要管理員權限",
   });
   await context.reopenCourse(7);
   assert.deepEqual(seen.alert, ["需要管理員權限"]);
-  assert.equal(elements.courseStatusFilter.value, "ended");
   assert.match(elements.courseDetail.innerHTML, /此課程已結束/);
 });

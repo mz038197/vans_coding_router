@@ -171,7 +171,7 @@
           <div id="teacherKeyMeta" class="key-meta table-wrap"></div>
           <button onclick="resetTeacherKey()">重設個人 API Key</button>
           <button type="button" class="btn-secondary open-model-template" onclick="openModelSettings('template/key')">預設模型設定</button>
-          <p class="hint">完整 key 僅在重設當下顯示一次，請立即複製儲存。「預設模型設定」（模型範本）是這把個人 API Key 用的模型設定，新課堂會在建立時複製一次；也可以從「我的課程」工具列打開。</p>
+          <p class="hint">完整 key 僅在重設當下顯示一次，請立即複製儲存。「預設模型設定」（模型範本）是這把個人 API Key 用的模型設定，新課堂會在建立時複製一次。</p>
           <pre id="teacherKeyDisplay" class="key-display hidden"></pre>
           <button class="btn-secondary hidden" id="copyTeacherKeyBtn" onclick="copyText(this, lastTeacherKey)">複製 API Key</button>
           <h3>我的對話紀錄</h3>
@@ -187,29 +187,26 @@
           <div id="myLogsHint" class="hint"></div>
           <div id="myLogs" class="table-wrap"></div>
         </div>
-        <div id="teacherPicker" class="teacher-picker hidden">
-          <label for="teacherSelect">老師</label>
-          <select id="teacherSelect" onchange="chooseTeacher(this.value)"></select>
-          <span id="teacherPickerViewing" class="teacher-picker-viewing" role="status"></span>
-          <span id="teacherListError" class="teacher-picker-error hidden" role="alert">
-            <span id="teacherListErrorText"></span>
-            <button type="button" class="btn-secondary btn-sm" onclick="loadTeachers()">再試一次</button>
-          </span>
-        </div>
         <div id="classTab" class="hidden">
           <div class="class-layout">
           <aside id="upstreamKpi" class="upstream-kpi-board" aria-label="上游狀態"><div class="upstream-kpi-head">上游狀態</div><p class="hint">載入中…</p></aside>
           <div class="class-main">
           <div class="course-toolbar">
-            <input id="courseSearch" placeholder="搜尋課程" oninput="onCourseFilterChange()" />
-            <select id="courseStatusFilter" aria-label="課程狀態" onchange="onCourseFilterChange()">
-              <option value="active">進行中</option>
-              <option value="all">全部</option>
-              <option value="ended">已結束</option>
-            </select>
-            <select id="courseSelect" aria-label="課程" onchange="onCourseSelectChange()">
-              <option value="">請選擇課程</option>
-            </select>
+            <div id="courseTeacher">
+              <div id="teacherPicker" class="teacher-picker hidden">
+                <label for="teacherSelect">老師</label>
+                <select id="teacherSelect" onchange="chooseTeacher(this.value)"></select>
+                <span id="teacherListError" class="teacher-picker-error hidden" role="alert">
+                  <span id="teacherListErrorText"></span>
+                  <button type="button" class="btn-secondary btn-sm" onclick="loadTeachers()">再試一次</button>
+                </span>
+              </div>
+            </div>
+            <div id="coursePicker">
+              <button type="button" id="courseSelect" class="btn-secondary" aria-controls="courseMenu" aria-expanded="false" onclick="setCourseMenu(this.getAttribute('aria-expanded') === 'false')">請選擇課程</button>
+              <div id="courseMenu" hidden></div>
+            </div>
+            <span id="courseAction"></span>
             <span id="addCourse">
               <button type="button" class="btn-secondary" id="addCourseBtn">＋ 課程</button>
               <span id="addCourseForm" class="add-course-form hidden">
@@ -217,13 +214,13 @@
                 <button type="button" id="createClassBtn" onclick="createClass()">建立</button>
               </span>
             </span>
-            <button type="button" id="courseTemplateBtn" class="btn-secondary course-toolbar-template open-model-template" onclick="openModelSettings('template/course')">預設模型設定</button>
           </div>
           <div id="courseDetail"><p class="hint">請選擇課程</p></div>
           </div>
           </div>
         </div>
         <div id="monitorTab" class="hidden">
+          <div id="monitorTeacher"></div>
           <div class="monitor-filters">
             <label for="monitorClassId">課程</label>
             <select id="monitorStatusFilter" onchange="onMonitorFilterChange()">
@@ -1886,7 +1883,6 @@
       const chosen = id === currentUserId ? null : id;
       if (chosen !== chosenTeacherId) {
         courseToOpen = null;
-        document.getElementById('courseSearch').value = '';
       }
       chosenTeacherId = chosen;
       const loaded = loadTeacherClasses();
@@ -1944,6 +1940,8 @@
       const shown = adminStanding && TEACHER_PICKER_TABS.includes(tabId);
       document.getElementById('teacherPicker').classList.toggle('hidden', !shown);
       if (!shown) return;
+      const slot = tabId === 'classTab' ? 'courseTeacher' : 'monitorTeacher';
+      document.getElementById(slot).appendChild(document.getElementById('teacherPicker'));
       renderTeacherPicker();
       loadTeachers();
     }
@@ -1992,21 +1990,11 @@
       }
       select.value = String(chosenTeacherId ?? currentUserId);
       document.getElementById('teacherPicker').classList.toggle('is-other-teacher', Boolean(other));
-      document.getElementById('teacherPickerViewing').textContent = other ? `正在看：${teacherLabel(other)} 的課程` : '';
+      select.title = other ? teacherLabel(other) : '我自己';
       document.getElementById('teacherListError').classList.toggle('hidden', !teachersError);
       document.getElementById('teacherListErrorText').textContent = teachersError ? `老師名單載入失敗：${teachersError}` : '';
-      // The template is the admin's own.
-      document.getElementById('courseTemplateBtn').classList.toggle('hidden', Boolean(other));
       // A new Class belongs to the chosen teacher. Not every Class owner can get one.
       document.getElementById('addCourse').classList.toggle('hidden', Boolean(other) && !other.can_create_class);
-    }
-
-    // 上游狀態 sticks below this row (portal.css).
-    function watchTeacherPickerHeight() {
-      const picker = document.getElementById('teacherPicker');
-      new ResizeObserver(() => {
-        document.documentElement.style.setProperty('--teacher-picker-height', `${picker.offsetHeight}px`);
-      }).observe(picker);
     }
 
     function noCoursesHtml() {
@@ -2105,7 +2093,8 @@
         routerModelTemplate = null;
         // 我的課程 uses no name of the template. A new drawing would remove what the teacher typed.
         if (tab !== 'classTab' || shownTab !== tab) showTab(tab);
-        document.querySelector(`#${tab} .open-model-template`).focus();
+        if (tab === 'classTab') document.getElementById('courseSelect').focus();
+        else document.querySelector(`#${tab} .open-model-template`).focus();
         return;
       }
       if (shownTab === 'classTab' && selectedCourseId === String(classId)) {
@@ -2118,54 +2107,64 @@
         return;
       }
       const select = document.getElementById('courseSelect');
-      if (adminStanding) courseToOpen = classId;
-      else if ([...select.options].some((option) => option.value === String(classId))) select.value = String(classId);
+      courseToOpen = classId;
       showTab('classTab');
       select.focus();
     }
 
+    // A status change writes updated_at. ends_at is the scheduled date.
+    function newestEndedFirst(a, b) {
+      return Date.parse(b.updated_at) - Date.parse(a.updated_at);
+    }
+
+    function setCourseMenu(open) {
+      if (open && !teacherClasses.length) return;
+      const menu = document.getElementById('courseMenu');
+      const button = document.getElementById('courseSelect');
+      menu.hidden = !open;
+      button.setAttribute('aria-expanded', String(open));
+      if (!open) return;
+      const ended = teacherClasses.filter(c => c.status === 'ended')
+        .sort(newestEndedFirst);
+      const option = c => `<button type="button" aria-pressed="${String(c.id) === selectedCourseId}"
+        onclick="chooseCourse(${c.id})">${escapeHtml(c.name)} · ${c.member_count ?? 0} 位</button>`;
+      menu.innerHTML = teacherClasses.filter(c => c.status === 'active').map(option).join('') + `
+        <button type="button" class="course-more" aria-expanded="false" aria-controls="endedCourses"
+          onclick="toggleEndedCourses(this)" ${ended.length ? '' : 'disabled'}>已結束的課程（${ended.length}）</button>
+        <div id="endedCourses" hidden>${ended.map(option).join('')}</div>`;
+    }
+
+    function toggleEndedCourses(button) {
+      const list = document.getElementById('endedCourses');
+      list.hidden = !list.hidden;
+      button.setAttribute('aria-expanded', String(!list.hidden));
+    }
+
+    function chooseCourse(id) {
+      courseToOpen = id;
+      syncCourseSelect();
+      document.getElementById('courseSelect').focus();
+    }
+
     function syncCourseSelect() {
-      if (!teacherClasses.length) {
-        document.getElementById('courseSelect').innerHTML = '<option value="">請選擇課程</option>';
+      const select = document.getElementById('courseSelect');
+      const course = teacherClasses.find(c => c.id === courseToOpen)
+        || getSelectedCourse() || teacherClasses.find(c => c.status === 'active')
+        || teacherClasses.slice().sort(newestEndedFirst)[0];
+      if (teacherClasses.length) courseToOpen = null;
+      selectedCourseId = course ? String(course.id) : '';
+      select.value = selectedCourseId; // WebMCP reads the current Class from the button.
+      // openCourse focuses this button while the chosen teacher's Classes load.
+      select.disabled = !course && !teacherClassesLoading;
+      select.textContent = course ? `${course.name} · ${course.member_count ?? 0} 位` : '請選擇課程';
+      select.title = select.textContent;
+      select.setAttribute('aria-label', course ? `課程：${select.textContent}` : select.textContent);
+      setCourseMenu(false);
+      if (!course) {
+        document.getElementById('courseAction').innerHTML = '';
         document.getElementById('courseDetail').innerHTML = noCoursesHtml();
-        selectedCourseId = '';
         return;
       }
-      const statusFilter = document.getElementById('courseStatusFilter');
-      const search = document.getElementById('courseSearch');
-      const select = document.getElementById('courseSelect');
-      const opening = teacherClasses.find((c) => c.id === courseToOpen);
-      courseToOpen = null;
-      if (opening) {
-        // The filters must not hide the Class.
-        search.value = '';
-        if (!filterCourses([opening], statusFilter.value, '').length) statusFilter.value = 'all';
-      }
-      const filtered = filterCourses(teacherClasses, statusFilter.value || 'active', search.value || '');
-      const previous = opening ? String(opening.id) : select.value;
-      select.innerHTML = '<option value="">請選擇課程</option>' + filtered.map(c =>
-        `<option value="${c.id}">${escapeHtml(c.name)} · ${c.member_count ?? 0} 位</option>`
-      ).join('');
-      if (previous && filtered.some(c => String(c.id) === previous)) {
-        select.value = previous;
-      } else if (filtered.length) {
-        const preferred = filtered.find(c => c.status === 'active') || filtered[0];
-        select.value = String(preferred.id);
-      } else {
-        select.value = '';
-      }
-      selectedCourseId = select.value;
-      renderCourseDetailPanel();
-      const hiddenHint = hiddenCoursesHtml(filtered);
-      if (hiddenHint) document.getElementById('courseDetail').innerHTML = hiddenHint;
-    }
-
-    function onCourseFilterChange() {
-      syncCourseSelect();
-    }
-
-    function onCourseSelectChange() {
-      selectedCourseId = document.getElementById('courseSelect').value;
       renderCourseDetailPanel();
     }
 
@@ -2182,14 +2181,8 @@
         return;
       }
       const ended = course.status === 'ended';
+      document.getElementById('courseAction').innerHTML = endCourseButtonHtml(course) + reopenCourseButtonHtml(course);
       box.innerHTML = `
-        <div class="course-detail-header">
-          <span>${escapeHtml(course.name)}</span>
-          ${renderStatusTag('course', course.status)}
-          <span class="hint hint-inline">${course.member_count ?? 0} 位成員</span>
-          ${endCourseButtonHtml(course)}
-          ${reopenCourseButtonHtml(course)}
-        </div>
         <div id="courseTotals" class="course-totals" aria-live="polite"></div>
         ${ended ? '<p class="hint">此課程已結束，無法新增課堂。</p>' : `
           <div class="session-form session-form-compact">
@@ -2896,7 +2889,7 @@
         COURSE_CARD_FILTERS.map(([value, label]) => [value, counts ? `${label} (${Number(counts[value]) || 0})` : label]),
         filter,
       );
-      return `<div class="course-toolbar course-card-view">
+      return `<div class="course-card-view">
           <select id="courseCardSort" aria-label="排序" onchange="onCourseCardViewChange(${Number(classId)}, { sort: this.value })">${sortOptions}</select>
           <select id="courseCardStatusFilter" aria-label="狀態" onchange="onCourseCardViewChange(${Number(classId)}, { filter: this.value })">${filterOptions}</select>
         </div>`;
@@ -4311,9 +4304,6 @@ snippets:
       if (!window.confirm(`確定要重新開啟課程「${courseName}」嗎？\n\n課程會變回進行中，結束日期不變。`)) return;
       try {
         await api(`/admin/classes/${id}`, {method:'PATCH', body: JSON.stringify({status:'active'})});
-        // The 已結束 filter would hide the course now, and the page would go to a different course.
-        const filter = document.getElementById('courseStatusFilter');
-        if (filter.value === 'ended' && selectedCourseId === String(id)) filter.value = 'active';
         await refresh();
       } catch (err) {
         alert(err.message || String(err));
@@ -4776,6 +4766,18 @@ snippets:
       altEl.classList.add('hidden');
     }
 
+    const coursePicker = document.getElementById('coursePicker');
+    for (const event of ['pointerdown', 'focusin']) {
+      document.addEventListener(event, e => {
+        if (!coursePicker.contains(e.target)) setCourseMenu(false);
+      });
+    }
+    coursePicker.addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        setCourseMenu(false);
+        document.getElementById('courseSelect').focus();
+      }
+    });
     document.getElementById('addCourseBtn').addEventListener('click', openAddCourse);
     document.getElementById('className').addEventListener('keydown', (event) => {
       if (event.key === 'Escape') closeAddCourse();
@@ -4797,7 +4799,6 @@ snippets:
       applyTheme: applyPortalTheme,
     });
     bindPortalThemeToggles();
-    watchTeacherPickerHeight();
     loginNetwork.init();
     renderVscodeInstallDownloads();
     initLogin()

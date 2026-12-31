@@ -142,10 +142,11 @@ test("a write keeps the other saved choices and drops an unknown sort", () => {
 
 // ---------- The 排序 select ----------
 
-test("the 排序 select has the three choices, marks the saved one, and uses the course toolbar look", () => {
+test("the 排序 select has the three choices, marks the saved one, and has its own row style", () => {
   const { courseCardViewHtml } = load(["escapeHtml", ...VIEW_FUNCTIONS, "courseCardViewHtml"]);
   const html = courseCardViewHtml(5, { sort: "newest" });
-  assert.match(html, /class="course-toolbar[ "]/);
+  // .course-toolbar sticks to the top. This row then covers the Class menu.
+  assert.match(html, /class="course-card-view"/);
   assert.match(html, /<select[^>]*aria-label="排序"/);
   assert.match(html, /<select id="courseCardSort"[^>]*onchange="onCourseCardViewChange\(5, \{ sort: this\.value \}\)"/);
   const sortSelect = html.slice(html.indexOf('aria-label="排序"'), html.indexOf("</select>"));
@@ -266,7 +267,7 @@ function loadDetailPanel(course) {
   const context = {
     localStorage: memoryStorage({ [KEY]: JSON.stringify({ sort: "oldest" }) }),
     getSelectedCourse: () => course,
-    document: { getElementById: (id) => (id === "courseDetail" ? detail : null) },
+    document: { getElementById: (id) => (id === "courseDetail" ? detail : id === "courseAction" ? {} : null) },
     renderStatusTag: () => "",
     endCourseButtonHtml: () => "",
     reopenCourseButtonHtml: () => "",

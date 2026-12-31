@@ -81,8 +81,10 @@ test("＋ 課程 creates the Class for the chosen teacher, and the page stays on
 
   assert.deepEqual(server.names(WANG), ["王的課", "王的新課"]);
   assert.deepEqual(server.names(ADMIN), ["管理員的課"]);
-  assert.equal(page.text("teacherPickerViewing"), "正在看：王老師 的課程");
-  assert.deepEqual(page.options("courseSelect"), ["請選擇課程", "王的課 · 0 位", "王的新課 · 0 位"]);
+  assert.equal(page.selected("teacherSelect"), "王老師");
+  await page.pressNode(page.element("courseSelect"));
+  assert.deepEqual(page.element("courseMenu").querySelectorAll("button").slice(0, -1).map(b => b.textContent.trim()), ["王的課 · 0 位", "王的新課 · 0 位"]);
+  await page.pressNode(page.element("courseSelect"));
   assert.equal(page.isShown("addCourseForm"), false);
 });
 
@@ -93,8 +95,8 @@ test("the first Class of a teacher opens after the create", async () => {
   await fillIn(page, "第一門課");
   await page.press("建立");
 
-  assert.equal(page.text("teacherPickerViewing"), "正在看：新老師 的課程");
-  assert.match(page.text("courseDetail"), /第一門課/);
+  assert.equal(page.selected("teacherSelect"), "新老師");
+  assert.match(page.text("courseSelect"), /第一門課/);
 });
 
 test("＋ 課程 is hidden only for a person who cannot get a new Class", async () => {
@@ -112,7 +114,8 @@ test("a teacher, and an admin on themselves, send the same request as before", a
     await page.press("建立");
     assert.deepEqual(createBodies(page), [{ name: "我的新課" }]);
     assert.ok(server.names(me).includes("我的新課"));
-    assert.ok(page.options("courseSelect").includes("我的新課 · 0 位"));
+    await page.pressNode(page.element("courseSelect"));
+    assert.ok(page.hasButton("我的新課 · 0 位"));
   }
 });
 
@@ -140,7 +143,7 @@ test("a teacher that the admin chooses during the create stays, with the name ty
   await page.settle();
 
   assert.deepEqual(server.names(WANG), ["王的課", "王的新課"]);
-  assert.equal(page.text("teacherPickerViewing"), "正在看：新老師 的課程");
+  assert.equal(page.selected("teacherSelect"), "新老師");
   assert.match(page.text("courseDetail"), /新老師 還沒有課程/);
   assert.equal(page.isShown("addCourseForm"), true);
   assert.equal(page.element("className").value, "給新老師的課");
@@ -155,6 +158,6 @@ test("a refusal says which teacher and why, and keeps the form", async () => {
 
   assert.deepEqual(page.alerts, [`沒有替 王老師 建立「王的新課」：${REFUSAL}`]);
   assert.deepEqual(server.names(WANG), ["王的課"]);
-  assert.equal(page.text("teacherPickerViewing"), "正在看：王老師 的課程");
+  assert.equal(page.selected("teacherSelect"), "王老師");
   assert.equal(page.element("className").value, "王的新課");
 });
