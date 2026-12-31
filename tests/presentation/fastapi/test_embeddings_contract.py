@@ -203,7 +203,7 @@ def test_embeddings_prompt_log_stores_text_and_a_stand_in_for_the_reply(tmp_path
     logged = client.post(
         "/v1/embeddings",
         headers=headers,
-        json={"model": EMBEDDINGS_ID, "input": ["alpha", "beta"]},
+        json={"model": EMBEDDINGS_ID, "input": ["alpha", "beta", '<attachment id="a.py">literal</attachment>']},
     )
     assert logged.status_code == 200
     logs = repo.list_prompt_logs(klass["id"])
@@ -211,6 +211,7 @@ def test_embeddings_prompt_log_stores_text_and_a_stand_in_for_the_reply(tmp_path
     assert logs[0]["model"] == EMBEDDINGS_ID
     assert "alpha" in logs[0]["raw_prompt"]
     assert "beta" in logs[0]["raw_prompt"]
+    assert '<attachment id="a.py">literal</attachment>' in logs[0]["raw_prompt"]
     assert "0.25" not in logs[0]["raw_prompt"]
     assert "已產生嵌入" in (logs[0]["response_preview"] or "")
     assert "0.25" not in (logs[0]["response_preview"] or "")

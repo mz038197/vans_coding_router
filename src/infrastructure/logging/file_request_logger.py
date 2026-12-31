@@ -66,6 +66,8 @@ class FileRequestLogger:
         messages: list[dict[str, Any]],
         is_valid: bool,
         client_ip: str | None = None,
+        *,
+        chat: bool = True,
     ) -> None:
         validation_result = "通過" if is_valid else "拒絕"
         try:
@@ -75,7 +77,7 @@ class FileRequestLogger:
             request_id = str(uuid.uuid4())
             ip = _normalize_client_ip(client_ip)
 
-            logged_messages = messages_for_log(messages)
+            logged_messages = messages_for_log(messages, chat=chat)
             message_preview = build_message_preview(logged_messages)
             message_count = len(logged_messages)
             total_chars = _count_total_chars(logged_messages)

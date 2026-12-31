@@ -2429,7 +2429,7 @@
 
     function formatLogPreview(item) {
       const preview = (item.message_preview || '').trim();
-      return preview || '—';
+      return escapeHtml(preview || (item.attachments?.length ? '' : '—')) + logAttachmentsHtml(item.attachments);
     }
 
     const VOICE_CONVERSATION_ENDPOINT = '/v1/realtime/conversation';
@@ -2540,6 +2540,16 @@
       return map[key] || (key || 'unknown');
     }
 
+    function logAttachmentsHtml(attachments) {
+      if (!attachments?.length) return '';
+      const labels = attachments.map(({ kind, name }) => {
+        const image = kind === 'image';
+        const label = name || (image ? '圖片' : '檔案');
+        return `<span class="log-attachment"><i class="fas ${image ? 'fa-image' : 'fa-file-alt'}" aria-hidden="true"></i><bdi>${escapeHtml(label)}</bdi></span>`;
+      });
+      return `<span class="log-attachments">${labels.join('')}</span>`;
+    }
+
     function formatLogDetailContent(content) {
       const text = (content || '').trim();
       if (!text.startsWith('[{') && !text.startsWith('[ {')) return content || '';
@@ -2560,7 +2570,10 @@
     function formatLogDetailMessagesBlock(messages, roles) {
       const filtered = (messages || []).filter(msg => roles.includes((msg.role || '').trim().toLowerCase()));
       if (!filtered.length) return '';
-      return filtered.map(msg => `[${formatLogDetailRole(msg.role)}]\n${formatLogDetailContent(msg.content)}`).join('\n\n');
+      return filtered.map(msg => {
+        const text = msg.attachments ? msg.content : formatLogDetailContent(msg.content);
+        return escapeHtml(`[${formatLogDetailRole(msg.role)}]\n${text}`) + logAttachmentsHtml(msg.attachments);
+      }).join('\n\n');
     }
 
     function renderPromptDetail(detail) {
@@ -2592,7 +2605,7 @@
         container.innerHTML = `
         <div class="log-detail-section">
           <div class="log-detail-section-head">對話</div>
-          <pre class="log-detail-block">${escapeHtml(talk || '（沒有內容）')}</pre>
+          <pre class="log-detail-block">${talk || '（沒有內容）'}</pre>
         </div>
       `;
         return;
@@ -2601,7 +2614,7 @@
       container.innerHTML = `
         <div class="log-detail-section">
           <div class="log-detail-section-head">使用者</div>
-          <pre class="log-detail-block log-detail-block-user">${escapeHtml(userText)}</pre>
+          <pre class="log-detail-block log-detail-block-user">${userText}</pre>
         </div>
         <div class="log-detail-section">
           <div class="log-detail-section-head">${escapeHtml(assistantHead)}</div>
@@ -2639,7 +2652,7 @@
               <td>${renderLogModel(item, names)}</td>
               <td>${renderStatusTag('prompt', item.status === 'rejected' ? 'rejected' : 'ok')}</td>
               ${personal ? `<td>${escapeHtml(formatTokenCount(item.total_tokens))}</td>` : ''}
-              <td><div class="logs-message-preview">${escapeHtml(formatLogPreview(item))}</div></td>
+              <td><div class="logs-message-preview">${formatLogPreview(item)}</div></td>
               <td><button class="btn-secondary btn-sm" onclick="showPromptDetail(${item.id}${personal ? ', true' : ''})">查看詳情</button></td>
             </tr>
           `).join('')}
@@ -3245,7 +3258,7 @@
         const who = own ? '' : `<strong>${escapeHtml(item.user_name || item.user_email || '-')}</strong> `;
         const rejected = item.status === 'rejected' ? ' · <span class="course-card-rejected">rejected</span>' : '';
         return `<div class="course-card-log">
-          <div class="course-card-log-text">${who}${escapeHtml(formatLogPreview(item))}</div>
+          <div class="course-card-log-text">${who}${formatLogPreview(item)}</div>
           <div class="meta">${escapeHtml(formatLocalDateTime(item.created_at))} · ${renderLogEndpointTag(item)}${courseCardLogModelTag(item, session)} · ${formatTokenCount(item.total_tokens)}${rejected}</div>
         </div>`;
       }).join('');

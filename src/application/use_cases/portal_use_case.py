@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 import time
 from typing import Any
 
+from src.infrastructure.logging.message_preview import unpack_preview
 from src.application.use_cases.standing import Standings
 from src.domain.entities.agent_action_audit import AgentActionAudit
 from src.domain.entities.auth import SIGN_IN_GOOGLE, RouterSignInContext
@@ -786,6 +787,8 @@ class PortalUseCase:
     @staticmethod
     def _prompt_log_page(items: list[dict[str, Any]], limit: int, has_filter: bool) -> dict[str, Any]:
         public_items = [{key: value for key, value in item.items() if key != "raw_prompt"} for item in items]
+        for item in public_items:
+            unpack_preview(item)
         return {"items": public_items, "limit": limit, "has_filter": has_filter}
 
     def personal_prompt_logs(

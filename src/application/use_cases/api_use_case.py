@@ -4,6 +4,7 @@ from contextlib import aclosing
 from dataclasses import asdict, dataclass, replace
 from typing import Any, AsyncGenerator, Awaitable, Callable
 
+from src.infrastructure.logging.log_attachments import chat_log_parts
 from src.infrastructure.logging.log_images import without_images
 from src.infrastructure.logging.message_preview import (
     AUDIO_SPEECH_PATH,
@@ -1600,7 +1601,7 @@ class ApiUseCase:
         ):
             if not self.api_key_repo.is_prompt_logging_enabled(auth_context.session_id):
                 return
-        logged_request = messages_for_log(messages)
+        logged_request = messages_for_log(messages, chat=api_endpoint in (CHAT_COMPLETIONS_PATH, RESPONSES_PATH))
         logged_assistant = truncate_assistant_messages(messages_for_log(assistant_messages or []))
         logged_messages = logged_request + logged_assistant
         raw_prompt = _messages_to_text(logged_request)
@@ -1655,6 +1656,7 @@ class ApiUseCase:
             api_key=api_key or "未提供",
             model=model_name,
             messages=messages,
+            chat=False,
             is_valid=is_valid,
             client_ip=client_ip,
         )
@@ -1803,22 +1805,8 @@ class ApiUseCase:
         )
 
 
-def _logged_text(content: str | list[Any]) -> str:
-    """Log 只留文字區塊，圖片的位置放一句說明；其他區塊不進 log。"""
-    if isinstance(content, str):
-        return content
-    return " ".join(
-        part["text"]
-        for part in without_images(content)
-        if isinstance(part, dict)
-        and part.get("type") == "text"
-        and isinstance(part.get("text"), str)
-        and part["text"].strip()
-    )
-
-
 def _message_to_log_dict(m: ChatMessage) -> dict[str, Any]:
-    d: dict[str, Any] = {"role": m.role, "content": _logged_text(m.content)}
+    d: dict[str, Any] = {"role": m.role, "content": chat_log_parts(m.content)}
     if m.tool_calls:
         d["tool_calls"] = m.tool_calls
     if m.tool_call_id:

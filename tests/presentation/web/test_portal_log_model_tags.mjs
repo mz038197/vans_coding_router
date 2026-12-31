@@ -182,3 +182,14 @@ test("the detail of a Voice Conversation shows both sides in their order", () =>
   context.renderPromptDetail({ api_endpoint: "/v1/chat/completions", messages });
   assert.match(elements.promptDetailContent.innerHTML, /第二問[\s\S]*助手回覆[\s\S]*第一答/);
 });
+
+test("the detail shows inert attachment names and leaves an old image label alone", () => {
+  const { context, elements } = loadDetail();
+  context.renderPromptDetail({ messages: [
+    { role: "user", content: "（圖片，未儲存）" },
+    { role: "user", content: "print(1)", attachments: [{ kind: "file", name: "<b>.py" }, { kind: "image", name: "" }] },
+  ] });
+  const html = elements.promptDetailContent.innerHTML;
+  assert.match(html, /（圖片，未儲存）[\s\S]*print\(1\)[\s\S]*fa-file-alt[\s\S]*&lt;b&gt;.py[\s\S]*fa-image[\s\S]*圖片/);
+  assert.doesNotMatch(html, /<a |<button|<b>/);
+});

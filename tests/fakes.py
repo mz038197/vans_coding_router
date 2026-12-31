@@ -6,7 +6,7 @@ from src.domain.entities.chat import ChatCompletionRequest
 from src.domain.ports.web_fetch import WebFetchPage
 from src.domain.ports.web_search import WebSearchResult
 from src.infrastructure.gateways.realtime_proxy import RealtimeUpstreamTarget
-from src.infrastructure.logging.message_preview import build_message_preview
+from src.infrastructure.logging.message_preview import build_message_preview, messages_for_log
 
 
 class FakeApiKeyRepository:
@@ -98,7 +98,10 @@ class FakeRequestLogger:
         messages: list[dict[str, Any]],
         is_valid: bool,
         client_ip: str | None = None,
+        *,
+        chat: bool = True,
     ) -> None:
+        messages = messages_for_log(messages, chat=chat)
         request_id = str(uuid.uuid4())
         self.entries.append(
             {

@@ -10,6 +10,8 @@ class RequestLogPort(Protocol):
         messages: list[dict[str, Any]],
         is_valid: bool,
         client_ip: str | None = None,
+        *,
+        chat: bool = True,
     ) -> None:
         ...
 

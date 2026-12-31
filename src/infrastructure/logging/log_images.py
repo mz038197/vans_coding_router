@@ -6,7 +6,7 @@ import re
 from typing import Any
 
 IMAGE_LABEL = "（圖片，未儲存）"
-_IMAGE_PART_TYPES = frozenset({"image", "image_url", "input_image"})
+IMAGE_PART_TYPES = frozenset({"image", "image_url", "input_image"})
 
 # JSON can escape a slash as "\/" or "\u002F", "+" and "=" in the same way, and a new line as "\n".
 _SLASH = r"(?:\\{0,3}/|\\{1,3}u002[Ff])"
@@ -19,7 +19,7 @@ _DATA_URL_START = (
     rf"(?i:data:image{_SLASH}[\w.+-]{{1,50}}(?:;[\w=.+-]{{1,50}}){{0,5}};base64,)(?:{_LINE_BREAK}|[ \t]{{1,100}})?"
 )
 # When the text around a data URL is wrapped too, its first line has only a little data.
-_SHORT_FIRST_LINE = rf"{_FIRST_LINE_CHARACTER}{{1,39}}+(?={_LINE_BREAK}{_FIRST_LINE_CHARACTER}{{40}})"
+_SHORT_FIRST_LINE = rf"(?!(?:%s|YOUR_BASE64_HERE){_LINE_BREAK}){_FIRST_LINE_CHARACTER}{{1,39}}+(?={_LINE_BREAK}{_FIRST_LINE_CHARACTER}{{40}})"
 # Without a data URL, the data must start as a PNG, JPEG, GIF or WebP file does.
 _BARE_START = (
     r"(?:(?<![A-Za-z0-9+/])|(?<=\\[nrt]))"
@@ -45,7 +45,7 @@ def without_images(value: Any) -> Any:
         return [without_images(item) for item in value]
     if isinstance(value, dict):
         part_type = value.get("type")
-        if isinstance(part_type, str) and part_type in _IMAGE_PART_TYPES:
+        if isinstance(part_type, str) and part_type in IMAGE_PART_TYPES:
             return {"type": "text", "text": IMAGE_LABEL}
         return {key: without_images(item) for key, item in value.items()}
     return value

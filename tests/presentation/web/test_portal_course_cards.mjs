@@ -220,11 +220,12 @@ function loadCourseCardLogs() {
     "logModelName",
     "logModelTagHtml",
     "courseCardLogModelTag",
+    "formatLogPreview",
+    "logAttachmentsHtml",
     "renderCourseCardLogs",
   ];
   const context = {
     COURSE_CARD_LOG_LIMIT: 10,
-    formatLogPreview: (item) => item.message_preview || "",
     formatLocalDateTime: () => "TIME",
     formatTokenCount: (value) => String(value),
     renderLogEndpointTag: () => "<span class=\"tag\">responses</span>",
