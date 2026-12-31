@@ -2296,14 +2296,14 @@ def test_owner_and_admin_can_end_session_and_edit_expires(tmp_path):
     )
     assert reopen_without_expires.status_code == 400
 
-    expires = "2026-12-31T15:00:00+00:00"
+    expires = "2099-12-31T15:00:00+00:00"
     patch_expires = client.patch(
         f"/teacher/classes/{klass['id']}/sessions/{session['id']}",
         cookies=admin_cookies,
         json={"expires_at": expires},
     )
     assert patch_expires.status_code == 200
-    assert patch_expires.json()["expires_at"].startswith("2026-12-31T15:00:00")
+    assert patch_expires.json()["expires_at"].startswith("2099-12-31T15:00:00")
     assert patch_expires.json()["status"] == "active"
 
     listing = client.get(f"/teacher/classes/{klass['id']}/sessions", cookies=admin_cookies)
