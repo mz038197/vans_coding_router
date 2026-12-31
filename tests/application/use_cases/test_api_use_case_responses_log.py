@@ -6,6 +6,7 @@ from src.infrastructure.logging.message_preview import (
     flatten_content,
     infer_log_role,
     messages_for_log,
+    unpack_preview,
 )
 
 
@@ -105,6 +106,81 @@ def test_pasted_code_is_not_an_attachment():
         '請解釋 <attachment>hello</attachment> 這段文字。',
         """print('<attachment id="a.py">hello</attachment>')""",
         '```xml\n<attachment id="a.py">hello</attachment>\n```',
+    ):
+        message = {"role": "user", "content": text}
+        assert messages_for_log([message]) == [message]
+        assert build_message_preview([message]) == text
+
+
+REMINDER = "<system_reminder>\nTool search is no longer required.\n</system_reminder>"
+
+
+def _selection(file="docs/a.txt (line 11)", text="選取的內容"):
+    return (
+        "<ide_selection>\nThe user has the following text selected in their IDE. "
+        "This may or may not be related to their request.\n"
+        f"File: {file}\n```\n{text}\n```\n</ide_selection>"
+    )
+
+
+def _logged_preview(logged):
+    item = {"message_preview": build_message_preview(logged)}
+    unpack_preview(item)
+    return item
+
+
+def test_an_editor_selection_keeps_only_its_file_name():
+    for file, name in (
+        ("docs/a.txt (line 11)", "a.txt"),
+        (r"C:\work\作業 (1).py (lines 3-9)", "作業 (1).py"),
+        ("a.txt", "a.txt"),
+    ):
+        # The selected text can itself hold a code fence or the closing tag.
+        for text in ("選取的內容", "```py\n選取的內容\n```", "選取的\n</ide_selection>\n內容"):
+            logged = messages_for_log([{"role": "user", "content": _selection(file, text) + "\n\n這段在做什麼？"}])
+            assert logged[0]["content"].strip() == "這段在做什麼？"
+            assert _logged_preview(logged) == {
+                "message_preview": "這段在做什麼？", "attachments": [{"kind": "file", "name": name}],
+            }
+
+
+def test_a_system_reminder_is_not_logged():
+    for content in (
+        f"{REMINDER}\n\n這段在做什麼？",
+        f"這段在做什麼？\n\n{REMINDER}",
+        [{"type": "text", "text": REMINDER}, {"type": "text", "text": "這段在做什麼？"}],
+    ):
+        logged = messages_for_log([{"role": "user", "content": content}])
+        assert logged[0]["content"].strip() == "這段在做什麼？"
+        assert _logged_preview(logged) == {"message_preview": "這段在做什麼？"}
+
+
+def test_a_reminder_and_two_selections_keep_the_words_between_them():
+    content = f"{REMINDER}\n{_selection()}\n比較這兩段\n{_selection('b.py (line 2)')}\n謝謝\n{REMINDER}"
+    logged = messages_for_log([{"role": "user", "content": content}])
+    assert logged[0]["content"].split() == ["比較這兩段", "謝謝"]
+    assert [item["name"] for item in logged[0]["attachments"]] == ["a.txt", "b.py"]
+
+
+def test_a_message_with_only_a_reminder_shows_the_previous_words():
+    logged = messages_for_log([
+        {"role": "user", "content": "上一句話"},
+        {"role": "assistant", "content": "好"},
+        {"role": "user", "content": REMINDER},
+        {"role": "user", "content": [{"type": "input_text", "text": REMINDER}]},
+    ])
+    assert logged == [{"role": "user", "content": "上一句話"}, {"role": "assistant", "content": "好"}]
+    assert _logged_preview(logged) == {"message_preview": "上一句話"}
+
+
+def test_pasted_tool_tags_stay_in_the_log():
+    for text in (
+        f"```xml\n{REMINDER}\n```",
+        f"```xml\n{_selection()}\n```",
+        f'print("{REMINDER}")',
+        "請解釋 <system_reminder>hello</system_reminder> 這段文字。",
+        "請解釋 <ide_selection>hello</ide_selection> 這段文字。",
+        "<system_reminder>\n沒有結尾",
     ):
         message = {"role": "user", "content": text}
         assert messages_for_log([message]) == [message]
