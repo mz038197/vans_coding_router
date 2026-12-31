@@ -128,7 +128,9 @@ def split_attachments(msg: dict[str, Any], role: str) -> tuple[Any, list[dict[st
                     index += 2
                     continue
             shown = _copilot_text(text, attachments)
-            changed = changed or shown != text
+            if shown != text:
+                changed = True
+                shown = shown.strip("\r\n")  # The line breaks that separated the removed text.
             if not shown.strip():
                 continue
             part = shown

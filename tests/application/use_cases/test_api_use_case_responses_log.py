@@ -138,7 +138,7 @@ def test_an_editor_selection_keeps_only_its_file_name():
         # The selected text can itself hold a code fence or the closing tag.
         for text in ("選取的內容", "```py\n選取的內容\n```", "選取的\n</ide_selection>\n內容"):
             logged = messages_for_log([{"role": "user", "content": _selection(file, text) + "\n\n這段在做什麼？"}])
-            assert logged[0]["content"].strip() == "這段在做什麼？"
+            assert logged[0]["content"] == "這段在做什麼？"
             assert _logged_preview(logged) == {
                 "message_preview": "這段在做什麼？", "attachments": [{"kind": "file", "name": name}],
             }
@@ -151,7 +151,7 @@ def test_a_system_reminder_is_not_logged():
         [{"type": "text", "text": REMINDER}, {"type": "text", "text": "這段在做什麼？"}],
     ):
         logged = messages_for_log([{"role": "user", "content": content}])
-        assert logged[0]["content"].strip() == "這段在做什麼？"
+        assert logged[0]["content"] == "這段在做什麼？"
         assert _logged_preview(logged) == {"message_preview": "這段在做什麼？"}
 
 
