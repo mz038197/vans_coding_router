@@ -335,6 +335,13 @@ test("WebMCP lists the admin's own Classes, and a tool with no Class uses the on
   assert.equal(page.tools.get("get_portal_working_context").execute().working_context.class_name, "陳的課");
 });
 
+test("the Class button says 課程, and the yellow teacher list still shows the focus", async () => {
+  const { page } = await openCourses();
+  assert.match(page.element("courseSelect").getAttribute("aria-label"), /^課程：管理員的課 · /);
+  const css = readFileSync(new URL("../../../src/presentation/fastapi/web/portal.css", import.meta.url), "utf8");
+  assert.match(css, /\.is-other-teacher #teacherSelect:focus-visible \{[^}]*outline: 2px solid/);
+});
+
 test("the teacher choice does not change the sticky rail or its height limit", () => {
   const css = readFileSync(new URL("../../../src/presentation/fastapi/web/portal.css", import.meta.url), "utf8");
   assert.doesNotMatch(css, /teacher-picker-height|is-other-teacher[^{]*upstream-kpi-board/);

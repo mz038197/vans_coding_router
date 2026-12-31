@@ -2158,6 +2158,7 @@
       select.disabled = !course && !teacherClassesLoading;
       select.textContent = course ? `${course.name} · ${course.member_count ?? 0} 位` : '請選擇課程';
       select.title = select.textContent;
+      select.setAttribute('aria-label', course ? `課程：${select.textContent}` : select.textContent);
       setCourseMenu(false);
       if (!course) {
         document.getElementById('courseAction').innerHTML = '';
