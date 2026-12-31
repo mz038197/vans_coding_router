@@ -2,7 +2,7 @@
 
 Status: accepted. Amended by ADR 0046 (rail on the right, 208px) and ADR 0047 (in-flight light beside the label).
 
-Amends ADR 0041. 我的課程 is now two columns. The left column (260px) is the upstream status: one compact tile per key, stacked, under the heading 上游狀態. It sticks below the site header while the page scrolls, and scrolls on its own when there are more keys than fit. The right column is everything ADR 0041 describes, unchanged: course toolbar, course header with 結束課程, totals, new-class form, then one card per Class Session. The two columns share one top edge and nothing spans above them, so the page has no part that juts out to one side.
+Amends ADR 0041. 我的課程 is now two columns. The left column (260px) is the upstream status: one compact tile per key, stacked, under the heading 上游狀態. It sticks below the site header while the page scrolls, and scrolls on its own when there are more keys than fit. The course column follows ADR 0041. The choice of teacher does not change the height limit of the rail. The two columns share one top edge and nothing spans above them, so the page has no part that juts out to one side.
 
 Below 1100px wide the rail moves above the course column, stops sticking, and its tiles sit in one row that scrolls sideways.
 

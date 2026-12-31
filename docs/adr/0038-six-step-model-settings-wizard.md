@@ -10,7 +10,7 @@ Under 學生自選, and on a sitting with no choice stored, steps 3 and 4 are ma
 
 A blocked save and an unsaved-changes cancel open dialogs inside the editor: the first lists each blocker with a link to its spot, the second asks 繼續編輯 or 捨棄修改. A refusal from the server is shown in the same dialog in its own words. Upload, download template, download current list, and show Model IDs sit in a 更多 menu with text labels. Upload still lands on the text shelf.
 
-The Router Model Template editor opens as 預設模型設定 from the course tab toolbar, and the 個人 API Key tab keeps a link to it. It wears a distinct frame and a banner saying new sittings copy it and the Personal API Key uses it.
+The 個人 API Key tab keeps the 預設模型設定 button for the Router Model Template. 我的課程 has no such button. The editor has a distinct frame and a banner saying new sittings copy it and the Personal API Key uses it.
 
 ## Considered Options
 
