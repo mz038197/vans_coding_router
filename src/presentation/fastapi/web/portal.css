@@ -1451,14 +1451,26 @@
       background: var(--bg-card);
       z-index: 1;
     }
-    #coursePicker { width: 250px; min-width: 0; }
+    #coursePicker {
+      --menu-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='8'%3E%3Cpath d='M1 2 5 6 9 2' fill='none' stroke='%23000' stroke-width='2'/%3E%3C/svg%3E") no-repeat;
+      width: 250px;
+      min-width: 0;
+    }
     #addCourse, #courseAction { flex: none; }
     #courseSelect { display: block; padding-right: 32px; }
-    #coursePicker::after {
-      content: '⌄';
+    /* The arrow has the size, the shape and the place of the browser's arrow in the teacher list. */
+    #coursePicker::after, .course-more::after {
+      content: '';
       position: absolute;
-      right: 12px;
-      top: 6px;
+      top: 0;
+      bottom: 0;
+      right: 4px;
+      margin: auto 0;
+      width: 10px;
+      height: 8px;
+      background: currentColor;
+      -webkit-mask: var(--menu-arrow);
+      mask: var(--menu-arrow);
       pointer-events: none;
     }
     #courseMenu {
@@ -1490,14 +1502,18 @@
       border-radius: 0;
       box-shadow: none;
     }
-    #courseMenu button:hover, #courseMenu [aria-pressed="true"] { background: var(--surface-3); }
+    #courseMenu [aria-pressed="true"] { background: var(--surface-3); }
     #courseMenu .course-more {
+      position: relative;
       margin-top: 4px;
       border-top: 1px solid var(--border-strong);
       color: var(--text-muted);
     }
-    .course-more::after { content: '›'; float: right; }
-    .course-more[aria-expanded="true"]::after { content: '⌄'; }
+    /* The menu has a border of 1px, so 3px puts this arrow below the arrow of the button. */
+    .course-more::after { right: 3px; }
+    .course-more[aria-expanded="false"]::after { transform: rotate(-90deg); }
+    /* Darker than the chosen Class, so the row under the pointer is clear. */
+    #courseMenu button:hover:not(:disabled) { background: var(--border-strong); color: var(--text-primary); }
     @media (max-width: 700px) {
       .course-toolbar { display: grid; grid-template-columns: min(140px, 42%) minmax(0, 1fr); }
       .course-toolbar .teacher-picker { width: 100%; }

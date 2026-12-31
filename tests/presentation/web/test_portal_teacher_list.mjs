@@ -342,6 +342,16 @@ test("the Class button says 課程, and the yellow teacher list still shows the 
   assert.match(css, /\.is-other-teacher #teacherSelect:focus-visible \{[^}]*outline: 2px solid/);
 });
 
+test("the Class menu draws one arrow for the button and the ended row, and shows the row under the pointer", () => {
+  const css = readFileSync(new URL("../../../src/presentation/fastapi/web/portal.css", import.meta.url), "utf8");
+  assert.match(css, /#coursePicker::after, \.course-more::after \{[^}]*margin: auto 0;[^}]*mask: /);
+  assert.doesNotMatch(css, /content: '[⌄›]'/);
+  const background = (selector) => css.slice(css.indexOf(selector)).match(/background: ([^;]+);/)[1];
+  const hover = background("#courseMenu button:hover:not(:disabled)");
+  assert.notEqual(hover, background('#courseMenu [aria-pressed="true"]'));
+  assert.notEqual(hover, background("#courseMenu {"));
+});
+
 test("the teacher choice does not change the sticky rail or its height limit", () => {
   const css = readFileSync(new URL("../../../src/presentation/fastapi/web/portal.css", import.meta.url), "utf8");
   assert.doesNotMatch(css, /teacher-picker-height|is-other-teacher[^{]*upstream-kpi-board/);
