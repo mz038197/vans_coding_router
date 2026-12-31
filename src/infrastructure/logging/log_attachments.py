@@ -40,22 +40,39 @@ def _part_attachment(part: dict[str, Any]) -> dict[str, str] | None:
     return None
 
 
-_COPILOT = re.compile(r"```.*?```|<attachment(?=\s)([^>]*?)(?:/\s*>|>.*?</attachment\s*>)", re.I | re.S)
+# The Copilot runtime in VS Code writes a line break after <ide_selection> and <system_reminder>.
+# A tag without it is text of the student. The selection ends at its closing fence, because the
+# selected text can contain the closing tag.
+_COPILOT = re.compile(
+    r"```.*?```"
+    r"|<attachment(?=\s)(?P<attributes>[^>]*?)(?:/\s*>|>.*?</attachment\s*>)"
+    r"|<ide_selection>[ \t]*\r?\n(?:[^\n<]*\n)*?File: (?P<selected>[^\n]+)\n"
+    r"(?:```.*?\n```(?:\s*\nNote: [^\n]*)?\s*</ide_selection>|.*?</ide_selection>)"
+    r"|(?P<reminder><system_reminder>[ \t]*\r?\n.*?</system_reminder>)",
+    re.I | re.S,
+)
+_COPILOT_TAG = re.compile(r"<(?:attachment|ide_selection|system_reminder)", re.I)
+_SELECTED_LINES = re.compile(r"\s+\(lines? [^()]*\)\s*$")
 _ATTRIBUTE = re.compile(r"""(?i)\s(filepath|id|filename)=["']([^"']+)["']""")
 _CODEX_IMAGE = re.compile(r'<image(?: name=\[Image #\d+\](?: path="([^"]*)")?)?>')
 
 
 def _copilot_text(text: str, attachments: list[dict[str, str]]) -> str:
     def replace(match: re.Match[str]) -> str:
-        if match[1] is None:  # A fenced code sample.
+        if match.lastgroup is None:  # A fenced code sample.
             return match[0]
-        attrs = {key.lower(): value for key, value in _ATTRIBUTE.findall(match[1])}
-        if not attrs:  # A literal tag without Copilot attachment metadata.
+        attrs = {key.lower(): value for key, value in _ATTRIBUTE.findall(match["attributes"] or "")}
+        if match["attributes"] is not None and not attrs:  # A literal tag without Copilot attachment metadata.
             return match[0]
         before = text[match.start() - 1:match.start()]
         after = text[match.end():match.end() + 1]
         if before in ("'", '"', "`") and before == after:
             return match[0]
+        if match["reminder"]:
+            return ""
+        if match["selected"]:
+            attachments.append(_attachment("file", {"filePath": _SELECTED_LINES.sub("", match["selected"])}))
+            return ""
         attachments.append(_attachment("file", {
             "filePath": attrs.get("filepath"),
             "filename": attrs.get("filename"),
@@ -63,7 +80,7 @@ def _copilot_text(text: str, attachments: list[dict[str, str]]) -> str:
         }))
         return ""
 
-    return _COPILOT.sub(replace, text) if "<attachment" in text.lower() else text
+    return _COPILOT.sub(replace, text) if _COPILOT_TAG.search(text) else text
 
 
 def _text(part: Any) -> str:
@@ -92,6 +109,7 @@ def split_attachments(msg: dict[str, Any], role: str) -> tuple[Any, list[dict[st
     parts = content if isinstance(content, list) else [content]
     attachments: list[dict[str, str]] = []
     kept = []
+    changed = False
     index = 0
     while index < len(parts):
         part = parts[index]
@@ -109,11 +127,14 @@ def split_attachments(msg: dict[str, Any], role: str) -> tuple[Any, list[dict[st
                     attachments.append(_attachment("image", {**image, "filePath": marker[1]}))
                     index += 2
                     continue
-            text = _copilot_text(text, attachments)
-            if not text.strip():
+            shown = _copilot_text(text, attachments)
+            if shown != text:
+                changed = True
+                shown = shown.strip("\r\n")  # The line breaks that separated the removed text.
+            if not shown.strip():
                 continue
-            part = text
+            part = shown
         kept.append(part)
-    if not attachments:
+    if not attachments and not changed:
         return content, []
     return kept or "", attachments
