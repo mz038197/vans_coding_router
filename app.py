@@ -11,6 +11,7 @@ from src.bootstrap import build_container
 from src.presentation.fastapi.error_handlers import register_error_handlers
 from src.presentation.fastapi.middleware.api_key_middleware import ApiKeyMiddleware
 from src.presentation.fastapi.routers.api_router import create_api_router
+from src.presentation.fastapi.middleware.key_check_timing import KeyCheckTimingMiddleware
 from src.presentation.fastapi.routers.key_check_router import create_key_check_router
 from src.presentation.fastapi.routers.live_router import create_live_router
 from src.presentation.fastapi.routers.lobby_router import create_lobby_router
@@ -128,6 +129,7 @@ register_error_handlers(app)
 
 # Middleware
 app.add_middleware(ApiKeyMiddleware, auth_use_case=container.auth_use_case)
+app.add_middleware(KeyCheckTimingMiddleware)
 
 # Routers
 app.include_router(
