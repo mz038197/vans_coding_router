@@ -167,7 +167,7 @@ def _stored_log(repo: SqliteRouterRepository) -> dict:
 
 @pytest.mark.parametrize("stream", [False, True])
 @pytest.mark.parametrize("call", [_chat_call, _responses_call])
-def test_prompt_log_keeps_the_text_and_a_stand_in_for_each_image(tmp_path, call, stream):
+def test_prompt_log_keeps_the_text_and_image_kind(tmp_path, call, stream):
     client, repo, _gateway = _sqlite_api_client(tmp_path)
     _teacher, _klass, _session, _student, headers = _student_in_session(repo)
     path, body = call("這是", object(), "什麼動物？")
@@ -179,11 +179,12 @@ def test_prompt_log_keeps_the_text_and_a_stand_in_for_each_image(tmp_path, call,
     assert IMAGE_BYTES not in str(log)
     for column in ("raw_prompt", "final_prompt", "message_preview", "messages_json"):
         text = log[column]
-        assert text.index("這是") < text.index("（圖片，未儲存）") < text.index("什麼動物？"), column
+        assert text.index("這是") < text.index("什麼動物？"), column
+    assert json.loads(log["messages_json"])[0]["attachments"] == [{"kind": "image", "name": ""}]
 
 
 @pytest.mark.parametrize("call", [_chat_call, _responses_call])
-def test_prompt_log_of_a_message_with_only_an_image_shows_the_stand_in(tmp_path, call):
+def test_prompt_log_of_a_message_with_only_an_image_keeps_an_unnamed_image(tmp_path, call):
     client, repo, _gateway = _sqlite_api_client(tmp_path)
     _teacher, _klass, _session, _student, headers = _student_in_session(repo)
     path, body = call(object())
@@ -192,8 +193,9 @@ def test_prompt_log_of_a_message_with_only_an_image_shows_the_stand_in(tmp_path,
 
     log = _stored_log(repo)
     assert IMAGE_BYTES not in str(log)
-    assert log["message_preview"] == "（圖片，未儲存）"
-    assert json.loads(log["messages_json"])[0] == {"role": "user", "content": "（圖片，未儲存）"}
+    preview = json.loads(log["message_preview"].split(":", 1)[1])
+    assert preview == {"message_preview": "", "attachments": [{"kind": "image", "name": ""}]}
+    assert json.loads(log["messages_json"])[0] == {"role": "user", "content": "", "attachments": preview["attachments"]}
 
 
 @pytest.mark.parametrize("call", [_chat_call, _responses_call])
@@ -210,7 +212,30 @@ def test_personal_prompt_log_does_not_store_an_image(tmp_path, call):
     log = _stored_log(repo)
     assert log["session_id"] is None
     assert IMAGE_BYTES not in str(log)
-    assert log["message_preview"].split() == ["這是什麼？", "（圖片，未儲存）"]
+    assert "這是什麼？" in log["message_preview"]
+    assert "image" in log["message_preview"]
+
+
+@pytest.mark.parametrize("call", [_chat_call, _responses_call])
+def test_only_attachment_names_reach_the_prompt_log(tmp_path, call):
+    client, repo, gateway = _sqlite_api_client(tmp_path)
+    *_, headers = _student_in_session(repo)
+    path, body = call("print(123)")
+    parts = body.get("messages", body.get("input"))[0]["content"]
+    file = {"filename": "private/main.py", "file_data": "hidden"}
+    parts.insert(0, {"type": "file", "file": file} if call is _chat_call else {"type": "input_file", **file})
+    parts.append({"type": "input_image", "filename": "錯誤.png", "image_url": "https://private/img"})
+
+    assert client.post(path, headers=headers, json=body).status_code == 200
+    sent = gateway.last_nonstream_req.messages[0].content if call is _chat_call else gateway.last_responses_body["input"][0]["content"]
+    assert sent == parts
+    log = _stored_log(repo)
+    assert "hidden" not in str(log) and "private" not in str(log)
+    assert json.loads(log["messages_json"])[0]["attachments"] == [
+        {"kind": "file", "name": "main.py"}, {"kind": "image", "name": "錯誤.png"},
+    ]
+    for text in ("main.py", "print(123)", "錯誤.png"):
+        assert text in log["message_preview"]
 
 
 def test_the_model_still_receives_the_image(tmp_path):
@@ -233,7 +258,8 @@ def test_preview_keeps_the_stand_in_beside_a_tagged_question(tmp_path, call):
 
     assert client.post(path, headers=headers, json=body).status_code == 200
 
-    assert _stored_log(repo)["message_preview"] == "這是什麼？\n（圖片，未儲存）"
+    preview = json.loads(_stored_log(repo)["message_preview"].split(":", 1)[1])
+    assert preview == {"message_preview": "這是什麼？", "attachments": [{"kind": "image", "name": ""}]}
 
 
 def test_prompt_log_replaces_an_image_written_inside_text(tmp_path):
@@ -294,6 +320,8 @@ WEBP_BYTES = "UklGRiIAAABXRUJQVlA4" + FULL_LINE
             pytest.param(text, text, id=text_id)
             for text_id, text in (
                 ("only-the-url-start", "寫法是 data:image/png;base64, 開頭"),
+                ("format-next-line", "data:image/png;base64,%s\n" + "dir/" * 10),
+                ("placeholder-next-line", "data:image/png;base64,YOUR_BASE64_HERE\r\n" + "dir/" * 10),
                 ("placeholder", "src=data:image/png;base64,YOUR_BASE64_HERE"),
                 ("format-string", '"data:image/png;base64,%s" % b64'),
                 ("only-the-png-start", "iVBORw0KGgo 是 PNG 的開頭"),
@@ -337,10 +365,10 @@ def test_preview_of_a_long_question_still_shows_the_stand_in(tmp_path, call):
 
     assert client.post(path, headers=headers, json=body).status_code == 200
 
-    preview = _stored_log(repo)["message_preview"]
-    assert preview.startswith("長長長")
-    assert preview.endswith("\n（圖片，未儲存）")
-    assert len(preview) <= 500
+    preview = json.loads(_stored_log(repo)["message_preview"].split(":", 1)[1])
+    assert preview["message_preview"].startswith("長長長")
+    assert preview["attachments"] == [{"kind": "image", "name": ""}]
+    assert len(preview["message_preview"]) <= 500
 
 
 def test_long_text_without_an_image_stays_the_same_and_is_quick():

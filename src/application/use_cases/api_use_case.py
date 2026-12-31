@@ -1803,22 +1803,8 @@ class ApiUseCase:
         )
 
 
-def _logged_text(content: str | list[Any]) -> str:
-    """Log 只留文字區塊，圖片的位置放一句說明；其他區塊不進 log。"""
-    if isinstance(content, str):
-        return content
-    return " ".join(
-        part["text"]
-        for part in without_images(content)
-        if isinstance(part, dict)
-        and part.get("type") == "text"
-        and isinstance(part.get("text"), str)
-        and part["text"].strip()
-    )
-
-
 def _message_to_log_dict(m: ChatMessage) -> dict[str, Any]:
-    d: dict[str, Any] = {"role": m.role, "content": _logged_text(m.content)}
+    d: dict[str, Any] = {"role": m.role, "content": m.content}
     if m.tool_calls:
         d["tool_calls"] = m.tool_calls
     if m.tool_call_id:

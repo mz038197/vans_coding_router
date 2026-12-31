@@ -469,7 +469,7 @@ test("Prompt Log model cell shows the model tag, and the tier name and confidenc
 
 test("我的對話紀錄 table drops the student column and keeps the detail button", () => {
   const code = [
-    ...LOG_MODEL_TAG_FUNCTIONS, "formatLogPreview", "formatTokenCount", "renderPromptLogTable",
+    ...LOG_MODEL_TAG_FUNCTIONS, "formatLogPreview", "logAttachmentsHtml", "formatTokenCount", "renderPromptLogTable",
   ].map((name) => extractNamedFunction(portalHtml, name)).join("\n");
   const sandbox = {
     formatLocalDateTime: (value) => value,
@@ -478,7 +478,9 @@ test("我的對話紀錄 table drops the student column and keeps the detail but
   };
   vm.runInNewContext(`${code}\nthis.renderPromptLogTable = renderPromptLogTable;`, sandbox);
   const item = { id: 1, created_at: "2026-06-01T00:00:00+00:00", user_name: "Stu", model: "m", status: "ok", total_tokens: 12345, message_preview: "hi" };
+  item.attachments = [{kind: "file", name: "a<b.py"}, {kind: "image", name: ""}];
   const personal = sandbox.renderPromptLogTable([item], true);
+  assert.match(personal, /hi[\s\S]*a&lt;b.py[\s\S]*圖片/);
   const classList = sandbox.renderPromptLogTable([item], false);
   assert.doesNotMatch(personal, /學生|Stu/);
   assert.match(personal, /showPromptDetail\(1, true\)/);

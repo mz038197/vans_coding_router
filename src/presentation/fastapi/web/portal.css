@@ -1111,6 +1111,24 @@
       font-size: 14px;
     }
 
+    .log-attachments {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 4px;
+    }
+    .log-attachment {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 7px;
+      max-width: 100%;
+      overflow-wrap: anywhere;
+      background: var(--surface-3);
+      border: 1px solid var(--border-glass);
+      font: 14px/1.4 system-ui, sans-serif;
+    }
+    .logs-message-preview:has(.log-attachments) { max-height: none; overflow-wrap: anywhere; }
     .logs-message-preview {
       max-width: 420px;
       max-height: 4.5em;

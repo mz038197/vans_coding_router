@@ -2,23 +2,19 @@ import json
 import re
 from typing import Any
 
+from src.infrastructure.logging.log_attachments import split_attachments
 from src.infrastructure.logging.log_images import IMAGE_LABEL, without_images
 
 PREVIEW_MAX_LEN = 500
 PREVIEW_TRUNCATED_SUFFIX = "...[preview truncated, see full log]"
 _USER_REQUEST_PATTERN = re.compile(r"<userRequest>(.*?)</userRequest>", re.DOTALL | re.IGNORECASE)
 _USER_QUERY_PATTERN = re.compile(r"<user_query>(.*?)</user_query>", re.DOTALL | re.IGNORECASE)
-_ATTACHMENT_TAG_PATTERN = re.compile(r"<attachment\b[^>]*>.*?</attachment>", re.DOTALL | re.IGNORECASE)
-_ATTACHMENT_SELF_PATTERN = re.compile(r"<attachment\b([^>/]*)/?>", re.IGNORECASE)
 _NOISE_TAG_PATTERNS = (
-    _ATTACHMENT_TAG_PATTERN,
     re.compile(r"<context>.*?</context>", re.DOTALL | re.IGNORECASE),
     re.compile(r"<reminderInstructions>.*?</reminderInstructions>", re.DOTALL | re.IGNORECASE),
     # Clients stamp the user turn with the local time; it is not the student's question.
     re.compile(r"<current_datetime>.*?</current_datetime>", re.DOTALL | re.IGNORECASE),
 )
-_ATTACHMENT_ID_PATTERN = re.compile(r"""id=["'](?:prompt:)?([^"']+)["']""", re.IGNORECASE)
-_ATTACHMENT_PATH_PATTERN = re.compile(r"""filePath=["']([^"']+)["']""", re.IGNORECASE)
 
 
 def flatten_content(content: Any) -> str:
@@ -56,6 +52,8 @@ def content_to_str(content: Any) -> str:
 
 
 def infer_log_role(msg: dict[str, Any]) -> str:
+    if msg.get("type") in ("file", "input_file", "image", "image_url", "input_image", "document"):
+        return "attachment"
     role = msg.get("role")
     if isinstance(role, str) and role.strip():
         return role.strip()
@@ -90,53 +88,14 @@ def strip_copilot_noise(text: str) -> str:
     return cleaned.strip()
 
 
-def extract_attachment_label(text: str) -> str | None:
-    for pattern in (_ATTACHMENT_ID_PATTERN, _ATTACHMENT_PATH_PATTERN):
-        match = pattern.search(text)
-        if not match:
-            continue
-        raw = match.group(1).strip()
-        if not raw:
-            continue
-        filename = raw.replace("\\", "/").rsplit("/", 1)[-1]
-        if filename:
-            return f"[附件: {filename}]"
-    match = _ATTACHMENT_SELF_PATTERN.search(text)
-    if match:
-        attrs = match.group(1)
-        id_match = _ATTACHMENT_ID_PATTERN.search(attrs)
-        if id_match:
-            raw = id_match.group(1).strip()
-            filename = raw.replace("\\", "/").rsplit("/", 1)[-1]
-            if filename:
-                return f"[附件: {filename}]"
-    return None
-
-
-def _attachment_label_from_message(msg: dict[str, Any]) -> str | None:
-    for key in ("filePath", "file_path", "id"):
-        value = msg.get(key)
-        if not isinstance(value, str) or not value.strip():
-            continue
-        raw = value.strip()
-        if key == "id" and raw.lower().startswith("prompt:"):
-            raw = raw.split(":", 1)[1]
-        filename = raw.replace("\\", "/").rsplit("/", 1)[-1]
-        if filename:
-            return f"[附件: {filename}]"
-    return None
-
-
 def messages_for_log(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     logged: list[dict[str, Any]] = []
     for msg in messages:
-        content = flatten_content(msg.get("content"))
-        if not content.strip():
-            content = _attachment_label_from_message(msg) or content
-        entry: dict[str, Any] = {
-            "role": infer_log_role(msg),
-            "content": content,
-        }
+        role = infer_log_role(msg)
+        content, attachments = split_attachments(msg, role)
+        entry: dict[str, Any] = {"role": role, "content": flatten_content(content)}
+        if attachments:
+            entry["attachments"] = attachments
         for key in ("tool_calls", "tool_call_id", "tool_name"):
             if key in msg:
                 entry[key] = without_images(msg[key])
@@ -186,11 +145,24 @@ def _preview_from_content(content: str) -> str | None:
     cleaned = strip_copilot_noise(content)
     if cleaned:
         return cleaned
-
-    attachment = extract_attachment_label(content)
-    if attachment:
-        return attachment
     return None
+
+
+# The list does not load messages_json. Plain previews are stripped, so they
+# cannot start with a record separator, even if a student pastes this format.
+_ATTACHED_PREVIEW = "\x1evcr-attachments-v1:"
+
+
+def unpack_preview(item: dict[str, Any]) -> None:
+    text = item.get("message_preview") or ""
+    if text.startswith(_ATTACHED_PREVIEW):
+        try:
+            data = json.loads(text[len(_ATTACHED_PREVIEW):])
+        except (ValueError, RecursionError):
+            return
+        if isinstance(data, dict) and isinstance(data.get("message_preview"), str) and isinstance(data.get("attachments"), list):
+            item["message_preview"] = data["message_preview"]
+            item["attachments"] = data["attachments"]
 
 
 def build_message_preview(messages: list[dict[str, Any]]) -> str:
@@ -202,6 +174,11 @@ def build_message_preview(messages: list[dict[str, Any]]) -> str:
             continue
         content = content_to_str(msg.get("content"))
         preview = _preview_from_content(content)
+        if attachments := msg.get("attachments"):
+            return _ATTACHED_PREVIEW + json.dumps(
+                {"message_preview": _preview_with_image_label(preview or "", content), "attachments": attachments},
+                ensure_ascii=False,
+            )
         if preview:
             return _preview_with_image_label(preview, content)
 
