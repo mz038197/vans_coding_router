@@ -80,7 +80,7 @@ const lastRequest = (page, part) => page.requests.filter(({ path }) => path.incl
 test("an admin sees the teacher list and starts with their own Class", async () => {
   const { page } = await openMonitor();
   assert.equal(page.selected("teacherSelect"), "我自己");
-  assert.equal(page.text("teacherPickerViewing"), "");
+  assert.equal(page.isShown("teacherPickerViewing"), false);
   assert.deepEqual(page.options("monitorClassId"), ["請選擇課程", "管理員的課"]);
   assert.match(page.text("logs"), /問題10/);
 });
@@ -100,7 +100,7 @@ test("我的課程 and Prompt 監控 share the chosen teacher, in both direction
   await page.choose("teacherSelect", CHEN);
   await page.press("我的課程");
   assert.equal(page.selected("teacherSelect"), "陳老師");
-  assert.match(page.text("courseDetail"), /陳的課/);
+  assert.match(page.text("courseSelect"), /陳的課/);
   await page.choose("teacherSelect", WANG);
   await page.press("Prompt 監控");
   assert.equal(page.selected("teacherSelect"), "王老師");
@@ -112,7 +112,7 @@ test("another teacher: the row with the name sticks, and nothing of the earlier 
   await page.press("用量");
   assert.match(page.text("logs"), /用量10/);
   await page.choose("teacherSelect", WANG);
-  assert.equal(page.text("teacherPickerViewing"), "正在看：王老師 的課程");
+  assert.equal(page.selected("teacherSelect"), "王老師");
   assert.equal(page.element("teacherPicker").classList.contains("is-other-teacher"), true);
   assert.deepEqual(page.options("monitorSessionId"), ["全部課堂"]);
   assert.equal(page.text("logs"), "");

@@ -73,7 +73,7 @@ async function pressSessions(page, courseName) {
 
 const leaveModelSettings = (page) => page.pressNode(buttonIn(page.element("modelSettingsPage"), "取消"));
 
-const shownCourse = (page) => [page.selected("teacherSelect"), page.selected("courseSelect").split(" · ")[0]];
+const shownCourse = (page) => [page.selected("teacherSelect"), page.text("courseSelect").split(" · ")[0]];
 
 /* ---------- From the course table of 系統管理 ---------- */
 
@@ -82,8 +82,9 @@ test("課堂 opens the Class of another teacher in 我的課程, with the cards"
   await pressSessions(page, "王的 Python 課");
   assert.equal(page.isShown("adminTab"), false);
   assert.deepEqual(shownCourse(page), ["王小明", "王的 Python 課"]);
-  assert.equal(page.text("teacherPickerViewing"), "正在看：王小明 的課程");
-  assert.match(page.text("courseDetail"), /王的 Python 課.*課堂21/);
+  assert.equal(page.selected("teacherSelect"), "王小明");
+  assert.match(page.text("courseSelect"), /王的 Python 課/);
+  assert.match(page.text("courseDetail"), /課堂21/);
   assert.match(page.text("sessions-panel"), /安裝清單/);
 });
 
@@ -95,24 +96,17 @@ test("課堂 of the admin's own Class goes back from another teacher to the admi
   assert.deepEqual(shownCourse(page), ["我自己", "管理員的課"]);
 });
 
-test("the search text and the status filter do not hide the Class", async () => {
+test("the admin table opens both ended and active Classes", async () => {
   const { page } = await openAdminTable();
-  page.type("courseSearch", "AI");
   await pressSessions(page, "王的舊課");
   assert.deepEqual(shownCourse(page), ["王小明", "王的舊課"]);
   assert.match(page.text("courseDetail"), /此課程已結束.*課堂22/);
 
-  await page.choose("courseStatusFilter", "ended");
   await page.press("系統管理");
   await pressSessions(page, "王的 AI 課");
   assert.deepEqual(shownCourse(page), ["王小明", "王的 AI 課"]);
 });
 
-test("a status filter that shows the Class does not change", async () => {
-  const { page } = await openAdminTable();
-  await pressSessions(page, "陳的課");
-  assert.equal(page.element("courseStatusFilter").value, "active");
-});
 
 test("再試一次 after a failed load still opens the Class", async () => {
   const { server, page } = await openAdminTable();
@@ -132,7 +126,6 @@ test("a teacher that the admin chooses after a failed load opens as usual", asyn
   delete server.failures[`/teacher/classes?teacher_id=${WANG}`];
   await page.choose("teacherSelect", WANG);
   assert.deepEqual(shownCourse(page), ["王小明", "王的 AI 課"]);
-  assert.equal(page.element("courseStatusFilter").value, "active");
 });
 
 /* ---------- The model settings page ---------- */
@@ -213,13 +206,15 @@ test("WebMCP uses the Class of the model settings page that a button opens, and 
   assert.equal(await classOfNewSession(page), 21);
   await leaveModelSettings(page);
   assert.equal(workingContext(page).class_id, 21);
-  await page.choose("courseSelect", 20);
+  await page.pressNode(page.element("courseSelect"));
+  await page.press("王的 AI 課 · 1 位");
   assert.equal(workingContext(page).class_id, 20);
 });
 
 test("預設模型設定 has no Class: WebMCP keeps the Class of 我的課程", async () => {
   const { page } = await openAdminTable();
   await pressSessions(page, "管理員的舊課");
+  await page.press("個人 API Key");
   await page.press("預設模型設定");
   assert.equal(workingContext(page).class_id, 11);
 });
@@ -364,7 +359,7 @@ test("row 9: a teacher sees no change: no teacher name, no admin request, and th
     if (target === "21/210") {
       await leaveModelSettings(page);
       assert.equal(page.isShown("teacherPicker"), false);
-      assert.equal(page.selected("courseSelect"), "王的 Python 課 · 1 位");
+      assert.equal(page.text("courseSelect"), "王的 Python 課 · 1 位");
     }
     assert.deepEqual(page.requests.filter(({ path }) => path.startsWith("/admin/") || path.includes("teacher_id")), []);
   }

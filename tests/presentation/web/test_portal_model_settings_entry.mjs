@@ -73,28 +73,26 @@ const clickOf = (button) => button.match(/onclick="([^"]+)"/)[1];
 
 /* ---------- The entries ---------- */
 
-for (const [place, tab] of [["key", "keyTab"], ["course", "classTab"]]) {
-  test(`the button 預設模型設定 of ${tab} opens the template, and the page goes back there`, () => {
-    const [button] = tabMarkup(tab).match(/<button[^>]*open-model-template[^>]*>預設模型設定<\/button>/);
-    const { box, host, shown, mounted, focused, classes } = portal();
-    vm.runInContext(clickOf(button), box);
-    assert.equal(box.location.search, `?model_settings=template/${place}`);
-    assert.equal(host.hidden, false);
-    assert.ok(classes.has("has-model-settings"));
-    const [{ source, onLeave }] = mounted;
-    assert.equal(source.isTemplate, true);
-    onLeave();
-    assert.deepEqual(shown, [tab]);
-    assert.deepEqual(focused, ["page", `#${tab} .open-model-template`]);
-    assert.equal(host.hidden, true);
-    assert.equal(box.location.search, "");
-    assert.equal(classes.size, 0);
-    // The usage list reads the model names again, because the template can be new.
-    assert.equal(box.cached(), null);
-  });
-}
+test(`the button 預設模型設定 of keyTab opens the template, and the page goes back there`, () => {
+  const [button] = tabMarkup("keyTab").match(/<button[^>]*open-model-template[^>]*>預設模型設定<\/button>/);
+  const { box, host, shown, mounted, focused, classes } = portal();
+  vm.runInContext(clickOf(button), box);
+  assert.equal(box.location.search, `?model_settings=template/key`);
+  assert.equal(host.hidden, false);
+  assert.ok(classes.has("has-model-settings"));
+  const [{ source, onLeave }] = mounted;
+  assert.equal(source.isTemplate, true);
+  onLeave();
+  assert.deepEqual(shown, ["keyTab"]);
+  assert.deepEqual(focused, ["page", `#keyTab .open-model-template`]);
+  assert.equal(host.hidden, true);
+  assert.equal(box.location.search, "");
+  assert.equal(classes.size, 0);
+  // The usage list reads the model names again, because the template can be new.
+  assert.equal(box.cached(), null);
+});
 
-test("the template opened from 我的課程 does not draw the course again, so a typed class name stays", () => {
+test("the old template/course link does not draw the course again, so a typed class name stays", () => {
   const { box, shown, mounted } = portal({ tab: "classTab" });
   box.openModelSettings("template/course");
   mounted[0].onLeave();
@@ -137,7 +135,7 @@ test("back to the row: its list is new, the tab does not change, and the button 
 });
 
 test("the focus stays where the teacher went during the reload", async () => {
-  const reload = async (box) => { box.document.activeElement = "courseSearch"; };
+  const reload = async (box) => { box.document.activeElement = "courseSelect"; };
   const { box, mounted, focused } = portal({ tab: "classTab", selectedCourseId: "12", rows: ["classTab 34"], reload });
   box.openModelSettings("12/34");
   mounted[0].onLeave();

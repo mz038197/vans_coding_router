@@ -1381,44 +1381,119 @@
     .tag-row { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 
     /* An admin chooses a teacher (ADR 0125). The row stays in view only for another teacher. */
-    .teacher-picker {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      align-items: center;
-      margin: 0 0 12px;
-      font-size: 14px;
-    }
-    .teacher-picker select { margin: 0; max-width: min(24rem, 100%); }
-    .teacher-picker-viewing { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
-    .teacher-picker-error { color: var(--error-fg); }
-    .teacher-picker.is-other-teacher {
+    .course-toolbar, #monitorTeacher {
       position: sticky;
       top: var(--nav-height);
       z-index: 30;
-      padding: 8px 12px;
+      background: var(--bg-card);
+      margin-bottom: 12px;
+    }
+    #monitorTeacher:empty { display: none; }
+    #courseAction { width: 80px; height: 34px; }
+    #courseAction button { width: 100%; padding: 0 8px; }
+    .course-toolbar:has(#addCourseBtn.hidden) { flex-wrap: wrap; }
+    .course-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    #courseTeacher { display: contents; }
+    .teacher-picker, #coursePicker { position: relative; }
+    .teacher-picker { width: 140px; flex: none; }
+    .teacher-picker label {
+      position: absolute;
+      left: 12px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--text-muted);
+      font-size: 12px;
+      pointer-events: none;
+    }
+    #teacherSelect, .course-toolbar button, #className {
+      box-sizing: border-box;
+      height: 34px;
+      margin: 0;
+      padding: 0 12px;
+      font-size: 13px;
+      white-space: nowrap;
+    }
+    #teacherSelect, #courseSelect {
+      width: 100%;
+      background: var(--surface-1);
+      border: 1px solid var(--border-strong);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      text-align: left;
+      font-weight: 400;
+    }
+    #teacherSelect { padding-left: 44px; padding-right: 4px; }
+    .is-other-teacher #teacherSelect {
+      border-color: var(--brand-yellow);
+      box-shadow: 0 0 0 1px var(--brand-yellow);
+    }
+    .teacher-picker-error {
+      position: absolute;
+      top: 100%;
+      left: 0;
+      width: min(280px, 80vw);
+      color: var(--error-fg);
+      background: var(--bg-card);
+      z-index: 1;
+    }
+    #coursePicker { width: 250px; min-width: 0; }
+    #addCourse, #courseAction { flex: none; }
+    #courseSelect { display: block; padding-right: 28px; }
+    #coursePicker::after {
+      content: '⌄';
+      position: absolute;
+      right: 12px;
+      top: 6px;
+      pointer-events: none;
+    }
+    #courseMenu {
+      box-sizing: border-box;
+      position: absolute;
+      top: calc(100% + 4px);
+      right: 0;
+      width: 100%;
+      max-height: 50vh;
+      padding: 6px 0;
       background: var(--surface-2);
       border: 1px solid var(--border-strong);
       border-radius: var(--radius);
     }
-
-    .course-toolbar {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      align-items: center;
-      /* No top margin: the gap above the toolbar then equals the gap beside it. */
-      margin: 0 0 12px;
+    #courseMenu, #endedCourses { overflow-y: auto; scrollbar-width: thin; }
+    #endedCourses { max-height: 12rem; }
+    #courseMenu button {
+      min-height: 30px;
+      display: block;
+      width: 100%;
+      height: auto;
+      padding: 5px 12px;
+      text-align: left;
+      font-weight: 400;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      background: transparent;
+      color: var(--text-primary);
+      border-radius: 0;
+      box-shadow: none;
     }
-    .course-toolbar .course-toolbar-template { margin-left: auto; }
-
-    .course-detail-header {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      align-items: center;
-      margin-bottom: 12px;
-      font-weight: 600;
+    #courseMenu button:hover, #courseMenu [aria-pressed="true"] { background: var(--surface-3); }
+    #courseMenu .course-more {
+      margin-top: 4px;
+      border-top: 1px solid var(--border-strong);
+      color: var(--text-muted);
+    }
+    .course-more::after { content: '›'; float: right; }
+    .course-more[aria-expanded="true"]::after { content: '⌄'; }
+    @media (max-width: 700px) {
+      .course-toolbar { display: grid; grid-template-columns: min(140px, 42%) minmax(0, 1fr); }
+      .course-toolbar .teacher-picker { width: 100%; }
+      #coursePicker { width: 100%; }
+      #courseTeacher:has(.hidden.teacher-picker) + #coursePicker { grid-column: 1 / -1; }
+      #courseMenu { min-width: min(250px, calc(100vw - 64px)); }
+      #addCourse:has(#addCourseBtn.hidden) { grid-column: 1 / -1; }
     }
 
     code.key-prefix {
@@ -1505,6 +1580,7 @@
     }
     .class-main { min-width: 0; grid-column: 1; grid-row: 1; }
     .upstream-kpi-board {
+      scrollbar-width: thin;
       position: sticky;
       top: calc(var(--nav-height) + 24px);
       max-height: calc(100vh - var(--nav-height) - 48px);
@@ -1513,17 +1589,6 @@
       padding: 0;
       grid-column: 2;
       grid-row: 1;
-    }
-    /* Below the sticky row of the chosen teacher. A long name gives that row more than one line,
-       so portal.html measures its height. The media query keeps this rule
-       from winning over the narrow layout below, where the rail does not stick. */
-    @media (width > 1100px) {
-      .teacher-picker.is-other-teacher ~ #classTab .upstream-kpi-board {
-        top: calc(var(--nav-height) + var(--teacher-picker-height, 56px) + 16px);
-        /* 16px above the rail and 48px below it. The page has 48px below the rail's column, so a tall
-           rail does not move up under the row at the end of the page. */
-        max-height: calc(100vh - var(--nav-height) - var(--teacher-picker-height, 56px) - 64px);
-      }
     }
     .upstream-kpi-head {
       display: flex;
@@ -2122,8 +2187,8 @@
       }
     }
 
-    .course-toolbar .add-course-form { display: inline-flex; align-items: center; }
-    .course-toolbar .add-course-form input { width: 12rem; }
+    .course-toolbar .add-course-form { gap: 8px; display: inline-flex; align-items: center; }
+    .course-toolbar .add-course-form input { width: min(12rem, 55vw); }
     .session-form-compact {
       display: flex;
       flex-wrap: wrap;
@@ -2134,8 +2199,7 @@
     }
     .session-form-compact input { margin: 0; }
     .session-form-compact .session-name-input { width: 16rem; max-width: 100%; }
-    .course-detail-header .end-course-btn,
-    .course-detail-header .reopen-course-btn { margin-left: auto; }
+
 
     .sl-seats { color: var(--text-muted); font-size: 14px; }
 

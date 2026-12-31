@@ -67,6 +67,7 @@ function loadTeacherTabFns() {
     "syncClassroomInviteCard",
     "showTab",
     "setTeacherMenuOpen",
+    "newestEndedFirst",
     "syncCourseSelect",
     "setTeacherClasses",
     "syncTeacherClassViews",
@@ -120,9 +121,8 @@ function makeSandbox({ activeTab = "keyTab", selectedCourseId = "7", savedTab = 
   };
   byId.teacherMenu = { inert: false };
   byId["sessions-panel"] = { classList: makeClassList([]) };
-  byId.courseSelect = { value: selectedCourseId, innerHTML: "" };
-  byId.courseStatusFilter = { value: "active" };
-  byId.courseSearch = { value: "" };
+  byId.courseSelect = { value: selectedCourseId };
+  byId.courseAction = {};
   byId.courseDetail = { innerHTML: "" };
 
   const store = new Map(savedTab === null ? [] : [["vcr_portal_tab", savedTab]]);
@@ -134,6 +134,8 @@ function makeSandbox({ activeTab = "keyTab", selectedCourseId = "7", savedTab = 
       removeItem: (k) => store.delete(k),
     },
     selectedCourseId,
+    setCourseMenu() {},
+    getSelectedCourse() { return null; },
     currentUserId: null,
     currentRoles: ["student"],
     teacherClasses: [],

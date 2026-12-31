@@ -266,7 +266,7 @@ function loadDetailPanel(course) {
   const context = {
     localStorage: memoryStorage({ [KEY]: JSON.stringify({ sort: "oldest" }) }),
     getSelectedCourse: () => course,
-    document: { getElementById: (id) => (id === "courseDetail" ? detail : null) },
+    document: { getElementById: (id) => (id === "courseDetail" ? detail : id === "courseAction" ? {} : null) },
     renderStatusTag: () => "",
     endCourseButtonHtml: () => "",
     reopenCourseButtonHtml: () => "",
