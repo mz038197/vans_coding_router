@@ -79,7 +79,11 @@ const shownCourse = (page) => [page.selected("teacherSelect"), page.text("course
 
 test("課堂 opens the Class of another teacher in 我的課程, with the cards", async () => {
   const { page } = await openAdminTable();
+  const picker = page.element("courseSelect");
+  let focused = false;
+  picker.focus = () => { focused = !picker.disabled && picker.shown; };
   await pressSessions(page, "王的 Python 課");
+  assert.equal(focused, true);
   assert.equal(page.isShown("adminTab"), false);
   assert.deepEqual(shownCourse(page), ["王小明", "王的 Python 課"]);
   assert.equal(page.selected("teacherSelect"), "王小明");

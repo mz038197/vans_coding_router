@@ -2118,6 +2118,7 @@
     }
 
     function setCourseMenu(open) {
+      if (open && !teacherClasses.length) return;
       const menu = document.getElementById('courseMenu');
       const button = document.getElementById('courseSelect');
       menu.hidden = !open;
@@ -2153,7 +2154,8 @@
       if (teacherClasses.length) courseToOpen = null;
       selectedCourseId = course ? String(course.id) : '';
       select.value = selectedCourseId; // WebMCP reads the current Class from the button.
-      select.disabled = !course;
+      // openCourse focuses this button while the chosen teacher's Classes load.
+      select.disabled = !course && !teacherClassesLoading;
       select.textContent = course ? `${course.name} · ${course.member_count ?? 0} 位` : '請選擇課程';
       select.title = select.textContent;
       setCourseMenu(false);
