@@ -4,12 +4,19 @@ import asyncio
 import logging
 from time import perf_counter
 
+from fastapi import FastAPI
 from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.application.key_check_timing import KeyCheckTiming, current_key_check
 
 logger = logging.getLogger(__name__)
+
+
+class RouterApp(FastAPI):
+    def build_middleware_stack(self) -> ASGIApp:
+        # Starlette sends unhandled errors outside every layer installed with add_middleware.
+        return KeyCheckTimingMiddleware(super().build_middleware_stack())
 
 
 class KeyCheckTimingMiddleware:

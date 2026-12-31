@@ -10,7 +10,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from src.application.per_minute_rate_limit import PerMinuteRateLimiter
@@ -18,7 +17,7 @@ from src.application.use_cases.key_check_use_case import KeyCheckUseCase
 from src.infrastructure.auth.service_credentials import load_service_tokens
 from src.infrastructure.config import AuthSettings, DatabaseSettings, RouterSettings
 from src.infrastructure.repositories.sqlite_router_repository import SqliteRouterRepository
-from src.presentation.fastapi.middleware.key_check_timing import KeyCheckTimingMiddleware
+from src.presentation.fastapi.middleware.key_check_timing import KeyCheckTimingMiddleware, RouterApp
 from src.presentation.fastapi.routers.key_check_router import create_key_check_router
 
 MCP_CREDENTIAL = "mcp-credential-0123456789abcdef"
@@ -51,8 +50,7 @@ def _client(tmp_path, service_tokens=None, clock=None):
             _sha256(MCP_CREDENTIAL): "vans-mcp-server",
             _sha256(ROAD_TEST_CREDENTIAL): "road-test",
         }
-    app = FastAPI()
-    app.add_middleware(KeyCheckTimingMiddleware)
+    app = RouterApp()
     key_check = KeyCheckUseCase(repo) if clock is None else KeyCheckUseCase(repo, clock=clock)
     app.include_router(create_key_check_router(key_check, service_tokens, PerMinuteRateLimiter(1000)))
     return TestClient(app), repo
@@ -134,6 +132,18 @@ async def test_key_check_times_through_final_send(failure, outcome, caplog, monk
     expected = 2000 if failure is None else 1000
     assert f"status=200 outcome={outcome} total_ms={expected}.000" in line
     assert "sensitive" not in line
+
+
+def test_unhandled_error_logs_the_500_response(tmp_path, caplog):
+    def failed_clock():
+        raise RuntimeError("sensitive details")
+
+    client, _ = _client(tmp_path, clock=failed_clock)
+    with caplog.at_level(logging.INFO), pytest.raises(RuntimeError, match="sensitive details"):
+        _key_check(client, {"api_key": "mistyped-password"})
+    [line] = [m for m in caplog.messages if m.startswith("Key Check timing ")]
+    assert "status=500 outcome=error" in line
+    assert "sensitive" not in line and "mistyped" not in line
 
 
 def test_personal_key_totals_all_connections_and_queries_without_commits(tmp_path, monkeypatch, caplog):
