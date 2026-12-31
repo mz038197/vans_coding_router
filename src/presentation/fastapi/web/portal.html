@@ -2888,7 +2888,7 @@
         COURSE_CARD_FILTERS.map(([value, label]) => [value, counts ? `${label} (${Number(counts[value]) || 0})` : label]),
         filter,
       );
-      return `<div class="course-toolbar course-card-view">
+      return `<div class="course-card-view">
           <select id="courseCardSort" aria-label="排序" onchange="onCourseCardViewChange(${Number(classId)}, { sort: this.value })">${sortOptions}</select>
           <select id="courseCardStatusFilter" aria-label="狀態" onchange="onCourseCardViewChange(${Number(classId)}, { filter: this.value })">${filterOptions}</select>
         </div>`;
@@ -4798,7 +4798,6 @@ snippets:
       applyTheme: applyPortalTheme,
     });
     bindPortalThemeToggles();
-
     loginNetwork.init();
     renderVscodeInstallDownloads();
     initLogin()

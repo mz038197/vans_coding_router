@@ -1380,13 +1380,15 @@
 
     .tag-row { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 
-    /* An admin chooses a teacher (ADR 0125). The row stays in view only for another teacher. */
+    /* An admin chooses a teacher (ADR 0125). The row stays in view on both pages. */
     .course-toolbar, #monitorTeacher {
       position: sticky;
       top: var(--nav-height);
       z-index: 30;
       background: var(--bg-card);
-      margin-bottom: 12px;
+      /* The padding keeps a gap below the site header as the page scrolls. The margin takes it back at rest. */
+      padding: 8px 0 0;
+      margin: -8px 0 12px;
     }
     #monitorTeacher:empty { display: none; }
     #courseAction { width: 80px; height: 34px; }
@@ -1396,6 +1398,13 @@
       display: flex;
       align-items: center;
       gap: 8px;
+    }
+    .course-card-view {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin: 0 0 12px;
     }
     #courseTeacher { display: contents; }
     .teacher-picker, #coursePicker { position: relative; }
@@ -2199,7 +2208,6 @@
     }
     .session-form-compact input { margin: 0; }
     .session-form-compact .session-name-input { width: 16rem; max-width: 100%; }
-
 
     .sl-seats { color: var(--text-muted); font-size: 14px; }
 
