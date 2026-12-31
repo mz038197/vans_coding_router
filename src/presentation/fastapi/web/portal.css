@@ -1423,7 +1423,7 @@
       height: 34px;
       margin: 0;
       padding: 0 12px;
-      font-size: 13px;
+      font-size: 14px;
       white-space: nowrap;
     }
     #teacherSelect, #courseSelect {
@@ -1451,7 +1451,7 @@
     }
     #coursePicker { width: 250px; min-width: 0; }
     #addCourse, #courseAction { flex: none; }
-    #courseSelect { display: block; padding-right: 28px; }
+    #courseSelect { display: block; padding-right: 32px; }
     #coursePicker::after {
       content: '⌄';
       position: absolute;
@@ -1466,7 +1466,7 @@
       right: 0;
       width: 100%;
       max-height: 50vh;
-      padding: 6px 0;
+      padding: 4px 0;
       background: var(--surface-2);
       border: 1px solid var(--border-strong);
       border-radius: var(--radius);
@@ -1478,7 +1478,7 @@
       display: block;
       width: 100%;
       height: auto;
-      padding: 5px 12px;
+      padding: 4px 12px;
       text-align: left;
       font-weight: 400;
       white-space: normal;
