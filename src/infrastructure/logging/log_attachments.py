@@ -53,7 +53,19 @@ _COPILOT = re.compile(
     re.I | re.S,
 )
 _COPILOT_TAG = re.compile(r"<(?:attachment|ide_selection|system_reminder|tagged_files)", re.I)
-_TAGGED_FILE = re.compile(r"\s*[*-][ \t]+([^\r\n]+?) \(\d+ lines?\)(?=\s+[*-][ \t]|\s*$)")
+# Copilot reports directory counts, file sizes and read errors in place of line counts.
+_TAGGED_FILE = re.compile(
+    r"""
+    \s*[*-][ \t]+(?P<path>[^\r\n]+?)
+    (?:
+        [ ]\( (?: \d+[ ]items? | (?:lines?[ ]\d+(?:-\d+)?[ ]of[ ])?\d+[ ]lines?
+                 | large[ ]file:[ ]\d+(?:\.\d+)?MB | error:[ ][^\r\n]*? ) \)
+        (?=\s+[*-][ \t]|\s*$)
+      | (?=[ \t]*(?:\r?\n|$)|[ \t]+\*[ \t])  # A bare path ends at a line break or another bullet.
+    )
+    """,
+    re.VERBOSE,
+)
 _SNAPSHOT = re.compile(r"(?:^|/)agentSessionData/[^/]+/attachments/[^/]+/[^/]+$", re.I)
 _SELECTED_LINES = re.compile(r"\s+\(lines? [^()]*\)\s*$")
 _ATTRIBUTE = re.compile(r"""(?i)\s(filepath|id|filename)=["']([^"']+)["']""")
@@ -64,7 +76,7 @@ def _tagged_files(body: str) -> list[dict[str, str]]:
     files = []
     end = 0
     while item := _TAGGED_FILE.match(body, end):
-        path = item[1].replace("\\", "/")
+        path = item["path"].replace("\\", "/").rstrip("/")
         file = _attachment("file", {"filePath": path})
         # VS Code saves the implicit "file:" label with ":" replaced by "_".
         if _SNAPSHOT.search(path):

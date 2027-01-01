@@ -166,6 +166,25 @@ def test_tagged_files_keep_names_in_the_log_and_preview_without_changing_the_req
     assert request == [{"role": "user", "content": text}]
 
 
+def test_tagged_files_without_line_counts_do_not_expose_paths_in_a_mixed_list():
+    text = (
+        "請整理\n<tagged_files>\n"
+        "* /work/a.py (4 lines)\n"
+        "* C:\\work\\課堂 (一) (3 items)\n"
+        "* /work/data set.csv (large file: 12.5MB)\n"
+        "* /work/lost.txt (error: cannot open '/work/lost.txt' (missing))\n"
+        "* /work/b.py (line 2 of 7 lines)\n"
+        "* /work/c.py (lines 3-5 of 9 lines)\n"
+        "* /work/notes (draft).txt\n"
+        "</tagged_files>"
+    )
+    names = ["a.py", "課堂 (一)", "data set.csv", "lost.txt", "b.py", "c.py", "notes (draft).txt"]
+    files = [{"kind": "file", "name": name} for name in names]
+    logged = messages_for_log([{"role": "user", "content": text}])
+    assert logged == [{"role": "user", "content": "請整理", "attachments": files}]
+    assert _logged_preview(logged) == {"message_preview": "請整理", "attachments": files}
+
+
 def test_only_the_tagged_files_outside_the_code_sample_are_attachments():
     sample = "~~~xml\n<tagged_files>\n* /work/sample.py (2 lines)\n</tagged_files>\n~~~"
     text = sample + "\n<tagged_files> * /work/real.py (1 lines) </tagged_files>"
