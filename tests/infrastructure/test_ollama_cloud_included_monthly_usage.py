@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -120,10 +121,12 @@ async def test_one_key_usage_error_leaves_other_key_and_in_flight(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_usage_timeout_marks_only_that_key_unavailable(monkeypatch):
+async def test_usage_timeout_marks_only_that_key_unavailable(monkeypatch, caplog):
+    caplog.set_level("INFO", logger="src.infrastructure.gateways.openai_compatible_gateway")
+
     def handler(request: httpx.Request) -> httpx.Response:
         if _bearer_key(request) == "secret-a":
-            raise httpx.TimeoutException("usage timed out")
+            raise httpx.ReadTimeout("secret-a ?token=private response-body")
         return _meter_response(request, 0.5)
 
     client = _usage_client(handler)
@@ -137,6 +140,9 @@ async def test_usage_timeout_marks_only_that_key_unavailable(monkeypatch):
     keys = status["providers"]["ollama_cloud"]["pool"]["keys"]
     assert keys[0]["included_monthly_usage"] is None
     assert keys[1]["included_monthly_usage"]["summary"] == "$0.50 of $60 used"
+    assert "included_monthly_usage_unavailable provider=ollama_cloud index=0 exception=ReadTimeout" in caplog.text
+    for sensitive in ("secret-a", "token=private", "response-body"):
+        assert sensitive not in caplog.text
     await client.aclose()
 
 
@@ -214,3 +220,51 @@ async def test_successful_meter_is_cached_failures_are_retried(monkeypatch):
     assert calls.count("secret-a") == 2
     assert calls.count("secret-b") == 4
     await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_failed_refresh_keeps_amount_updates_countdown_and_retries(monkeypatch):
+    clock = Mock()
+    clock.now.return_value = datetime(2026, 1, 30, tzinfo=timezone.utc)
+    monkeypatch.setattr("src.infrastructure.gateways.openai_compatible_gateway.datetime", clock)
+    timer = Mock()
+    timer.monotonic.return_value = 0
+    monkeypatch.setattr("src.infrastructure.gateways.openai_compatible_gateway.time", timer)
+    replies = iter([2, None, None, 3, 4, None])
+
+    def handler(request):
+        if str(request.url) == OLLAMA_ME_URL:
+            return httpx.Response(200, json=_account_payload())
+        amount = next(replies)
+        if amount is None:
+            raise httpx.ReadTimeout("timeout")
+        return httpx.Response(200, json={
+            "from": "2026-01-01T00:00:00Z",
+            "buckets": [{"from": "2026-01-30T00:00:00Z", "usage_usd": amount}],
+        })
+
+    async with _usage_client(handler) as client:
+        gateway = _ollama_gateway(monkeypatch, envs={"OLLAMA_CLOUD_API_KEY": "secret-a"}, usage_client=client)
+
+        async def read_meter():
+            pool = await gateway.attach_included_monthly_usage({"keys": [{"index": 0}]})
+            return pool["keys"][0]["included_monthly_usage"]
+
+        first = await read_meter()
+        assert first["used_usd"] == 2
+        clock.now.return_value = datetime(2026, 1, 31, tzinfo=timezone.utc)
+        timer.monotonic.return_value = 86400
+        fallback = await read_meter()
+        assert fallback["used_usd"] == 2
+        assert fallback["resets"] != first["resets"]
+        assert await read_meter() == fallback
+        assert (await read_meter())["used_usd"] == 3
+
+        clock.now.return_value = datetime(2026, 1, 31, 23, 59, 59, tzinfo=timezone.utc)
+        timer.monotonic.return_value = 172799
+        assert (await read_meter())["used_usd"] == 4
+
+        # The last success is only one second old, but belongs to the previous period.
+        clock.now.return_value = datetime(2026, 2, 1, tzinfo=timezone.utc)
+        timer.monotonic.return_value = 172800
+        assert await read_meter() is None
