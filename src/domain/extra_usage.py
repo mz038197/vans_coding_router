@@ -255,6 +255,18 @@ _RELATIVE_MAGNITUDES: tuple[tuple[int, str, int], ...] = (
 )
 
 
+def current_included_monthly_usage(meter: dict[str, Any], now: datetime) -> dict[str, Any] | None:
+    """Keep the last amount only until this account renews."""
+    resets_at = _parse_time(meter["resets_at"])
+    if resets_at is None or resets_at <= now:
+        return None
+    return {**meter, "resets": _reset_countdown(resets_at, now)}
+
+
+def _reset_countdown(resets_at: datetime, now: datetime) -> str:
+    return f"Resets in {_relative_phrase(int((resets_at - now).total_seconds()))}."
+
+
 def included_monthly_usage_from_documents(
     usage_payload: Any,
     account_payload: Any,
@@ -302,7 +314,7 @@ def included_monthly_usage_from_documents(
         "included_usd": included,
         "resets_at": _iso_z(resets_at),
         "summary": f"${_format_dollars(used)} of ${_format_dollars(included)} used",
-        "resets": f"Resets in {_relative_phrase(int((resets_at - now_utc).total_seconds()))}.",
+        "resets": _reset_countdown(resets_at, now_utc),
     }
 
 
