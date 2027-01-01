@@ -20,6 +20,7 @@ from src.domain.errors import (
 from src.domain.extra_usage import (
     DEFAULT_EXTRA_USAGE_MESSAGE,
     account_credit_remaining_from_credits_payload,
+    current_included_monthly_usage,
     included_monthly_usage_from_documents,
     is_key_failover_exhaustion,
     is_openai_credit_exhaustion,
@@ -317,11 +318,15 @@ class OpenAICompatibleGateway:
         now = time.monotonic()
         cached = self._monthly_usage_cache.get(index)
         if cached is not None and cached[1] > now:
-            return cached[0]
+            current = current_included_monthly_usage(cached[0], datetime.now(timezone.utc))
+            if current is not None:
+                return current
         usage = await self._fetch_included_monthly_usage(index)
         if usage is not None:
             self._monthly_usage_cache[index] = (usage, now + _USAGE_CACHE_TTL_SEC)
-        return usage
+            return usage
+        cached = self._monthly_usage_cache.get(index)
+        return current_included_monthly_usage(cached[0], datetime.now(timezone.utc)) if cached else None
 
     async def _fetch_included_monthly_usage(self, index: int) -> dict[str, Any] | None:
         pool = self._ensure_pool()
@@ -349,11 +354,12 @@ class OpenAICompatibleGateway:
             )
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception as exc:
             logger.info(
-                "included_monthly_usage_unavailable provider=%s index=%s",
+                "included_monthly_usage_unavailable provider=%s index=%s exception=%s",
                 self.provider.name,
                 index,
+                type(exc).__name__,
             )
             return None
         if account_response.status_code >= 400 or usage_response.status_code >= 400:

@@ -10,4 +10,4 @@ Teachers need usage on Portal without exposing Fly env keys. The router fetches 
 ## Consequences
 
 - Successful usage responses may be short-TTL cached (about 30–60s). Failures must not be long-cached; the next poll may retry.
-- A 401, timeout, or other error for one key marks that key's usage overlay unavailable on that row only and must not hide in-flight counts or fail the whole monitor page.
+- If a usage query returns no result for a key, the router uses the last cached amount for that key until the reset time. If the cache has no amount for the current period, the router marks usage unavailable for that key. The error does not hide in-flight counts or fail the monitor page.
