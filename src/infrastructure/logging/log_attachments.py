@@ -45,7 +45,7 @@ def _part_attachment(part: dict[str, Any]) -> dict[str, str] | None:
 # selected text can contain the closing tag.
 _COPILOT = re.compile(
     r"```.*?```|~~~.*?~~~"
-    r"|<tagged_files>(?P<tagged>.*?)</tagged_files>"
+    r"|<tagged_files>(?P<tagged>(?:(?!<tagged_files>).)*?)</tagged_files>"
     r"|<attachment(?=\s)(?P<attributes>[^>]*?)(?:/\s*>|>.*?</attachment\s*>)"
     r"|<ide_selection>[ \t]*\r?\n(?:[^\n<]*\n)*?File: (?P<selected>[^\n]+)\n"
     r"(?:```.*?\n```(?:\s*\nNote: [^\n]*)?\s*</ide_selection>|.*?</ide_selection>)"

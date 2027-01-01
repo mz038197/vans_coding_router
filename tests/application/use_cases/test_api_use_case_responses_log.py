@@ -173,6 +173,14 @@ def test_only_the_tagged_files_outside_the_code_sample_are_attachments():
     assert logged == [{"role": "user", "content": sample, "attachments": [{"kind": "file", "name": "real.py"}]}]
 
 
+def test_a_question_about_the_opening_tag_does_not_hide_the_attachment():
+    question = "請解釋 <tagged_files> 的用途"
+    text = question + "\n<tagged_files>\n* /work/sample.py (2 lines)\n</tagged_files>"
+    assert messages_for_log([{"role": "user", "content": text}]) == [
+        {"role": "user", "content": question, "attachments": [{"kind": "file", "name": "sample.py"}]},
+    ]
+
+
 def test_a_system_reminder_is_not_logged():
     for content in (
         f"{REMINDER}\n\n這段在做什麼？",
