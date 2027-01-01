@@ -44,17 +44,46 @@ def _part_attachment(part: dict[str, Any]) -> dict[str, str] | None:
 # A tag without it is text of the student. The selection ends at its closing fence, because the
 # selected text can contain the closing tag.
 _COPILOT = re.compile(
-    r"```.*?```"
+    r"```.*?```|~~~.*?~~~"
+    r"|<tagged_files>(?P<tagged>(?:(?!<tagged_files>).)*?)</tagged_files>"
     r"|<attachment(?=\s)(?P<attributes>[^>]*?)(?:/\s*>|>.*?</attachment\s*>)"
     r"|<ide_selection>[ \t]*\r?\n(?:[^\n<]*\n)*?File: (?P<selected>[^\n]+)\n"
     r"(?:```.*?\n```(?:\s*\nNote: [^\n]*)?\s*</ide_selection>|.*?</ide_selection>)"
     r"|(?P<reminder><system_reminder>[ \t]*\r?\n.*?</system_reminder>)",
     re.I | re.S,
 )
-_COPILOT_TAG = re.compile(r"<(?:attachment|ide_selection|system_reminder)", re.I)
+_COPILOT_TAG = re.compile(r"<(?:attachment|ide_selection|system_reminder|tagged_files)", re.I)
+# Copilot reports directory counts, file sizes and read errors in place of line counts.
+_TAGGED_FILE = re.compile(
+    r"""
+    \s*[*-][ \t]+(?P<path>[^\r\n]+?)
+    (?:
+        [ ]\( (?: \d+[ ]items? | (?:lines?[ ]\d+(?:-\d+)?[ ]of[ ])?\d+[ ]lines?
+                 | large[ ]file:[ ]\d+(?:\.\d+)?MB | error:[ ][^\r\n]*? ) \)
+        (?=\s+[*-][ \t]|\s*$)
+      | (?=[ \t]*(?:\r?\n|$)|[ \t]+\*[ \t])  # A bare path ends at a line break or another bullet.
+    )
+    """,
+    re.VERBOSE,
+)
+_SNAPSHOT = re.compile(r"(?:^|/)agentSessionData/[^/]+/attachments/[^/]+/[^/]+$", re.I)
 _SELECTED_LINES = re.compile(r"\s+\(lines? [^()]*\)\s*$")
 _ATTRIBUTE = re.compile(r"""(?i)\s(filepath|id|filename)=["']([^"']+)["']""")
 _CODEX_IMAGE = re.compile(r'<image(?: name=\[Image #\d+\](?: path="([^"]*)")?)?>')
+
+
+def _tagged_files(body: str) -> list[dict[str, str]]:
+    files = []
+    end = 0
+    while item := _TAGGED_FILE.match(body, end):
+        path = item["path"].replace("\\", "/").rstrip("/")
+        file = _attachment("file", {"filePath": path})
+        # VS Code saves the implicit "file:" label with ":" replaced by "_".
+        if _SNAPSHOT.search(path):
+            file["name"] = file["name"].removeprefix("file_")
+        files.append(file)
+        end = item.end()
+    return [] if body[end:].strip() else files
 
 
 def _copilot_text(text: str, attachments: list[dict[str, str]]) -> str:
@@ -68,6 +97,12 @@ def _copilot_text(text: str, attachments: list[dict[str, str]]) -> str:
         after = text[match.end():match.end() + 1]
         if before in ("'", '"', "`") and before == after:
             return match[0]
+        if match["tagged"] is not None:
+            files = _tagged_files(match["tagged"])
+            if not files:
+                return match[0]
+            attachments.extend(files)
+            return ""
         if match["reminder"]:
             return ""
         if match["selected"]:
