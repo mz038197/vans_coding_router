@@ -101,6 +101,8 @@ def test_codex_local_image_and_file_only_keep_their_names():
 
 def test_pasted_code_is_not_an_attachment():
     for text in (
+        '```xml\n<tagged_files>\n* /work/example.py (1 lines)\n</tagged_files>\n```',
+        '<tagged_files>這是學生的文字</tagged_files>',
         'print("<attachment>hello</attachment>")',
         'print("範例 <attachment>hello</attachment>")',
         '請解釋 <attachment>hello</attachment> 這段文字。',
@@ -142,6 +144,33 @@ def test_an_editor_selection_keeps_only_its_file_name():
             assert _logged_preview(logged) == {
                 "message_preview": "這段在做什麼？", "attachments": [{"kind": "file", "name": name}],
             }
+
+
+def test_tagged_files_keep_names_in_the_log_and_preview_without_changing_the_request():
+    root = r"C:\Users\student\agentSessionData\session\attachments"
+    text = (
+        "幫我完成這格\r\n<tagged_files>\r\n"
+        f"* {root}\\one\\file_高麗菜猜價_進階.ipynb (4 lines)\r\n"
+        f"* {root}\\two\\file_高麗菜猜價_進階.ipynb output.json (1 lines)\r\n"
+        "- /work/file_作業 (1).py (1 line)\r\n</tagged_files>"
+    )
+    request = [{"role": "user", "content": text}]
+    files = [
+        {"kind": "file", "name": "高麗菜猜價_進階.ipynb"},
+        {"kind": "file", "name": "高麗菜猜價_進階.ipynb output.json"},
+        {"kind": "file", "name": "file_作業 (1).py"},
+    ]
+    logged = messages_for_log(request)
+    assert logged == [{"role": "user", "content": "幫我完成這格", "attachments": files}]
+    assert _logged_preview(logged) == {"message_preview": "幫我完成這格", "attachments": files}
+    assert request == [{"role": "user", "content": text}]
+
+
+def test_only_the_tagged_files_outside_the_code_sample_are_attachments():
+    sample = "~~~xml\n<tagged_files>\n* /work/sample.py (2 lines)\n</tagged_files>\n~~~"
+    text = sample + "\n<tagged_files> * /work/real.py (1 lines) </tagged_files>"
+    logged = messages_for_log([{"role": "user", "content": [{"type": "input_text", "text": text}]}])
+    assert logged == [{"role": "user", "content": sample, "attachments": [{"kind": "file", "name": "real.py"}]}]
 
 
 def test_a_system_reminder_is_not_logged():
