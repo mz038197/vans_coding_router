@@ -31,6 +31,7 @@ from src.infrastructure.config import (
     OAuthClientSettings,
     OAuthSettings,
     RouterSettings,
+    load_router_settings,
 )
 from src.infrastructure.repositories.sqlite_router_repository import SqliteRouterRepository
 from src.presentation.fastapi.routers.oauth_router import create_oauth_router
@@ -2908,6 +2909,62 @@ def test_openid_student_continues_with_the_router_sign_in(h):
 
     assert response.status_code == 200, response.text
     assert set(response.json()) == {"id_token", "token_type", "expires_in", "scope"}
+
+
+@pytest.fixture
+def submission(h):
+    client = load_router_settings("config/router.prod.yaml").oauth.clients["island-submit"]
+    h.settings.oauth.clients[client.client_id] = client
+    return {"client_id": client.client_id, "redirect_uri": STUDENT_REDIRECT}
+
+
+def test_island_submission_continues_a_website_sign_in_with_only_an_identity(h, submission):
+    _, _, session = h.live_session()
+    _nickname_code(h, session["invite_code"], "Ada", **ROAD_TEST_STUDENT)
+    params = dict(**submission, scope="openid student", nonce="one-submission")
+
+    page = h.client.get("/oauth/authorize", params=_authorize_params(**params))
+    assert "「凡思島交件」" in _page_text(page)
+    assert "以 Ada 繼續" in _page_text(page)
+    assert 'name="invite_code"' not in page.text
+    continued = _continue(h, session["id"], **params)
+    code = _query(continued.headers["location"])["code"]
+    body = _student_token(h, code, **submission).json()
+
+    assert set(body) == {"id_token", "token_type", "expires_in", "scope"}
+    assert body["scope"] == "openid student"
+    claims = _verify_rs256(body["id_token"], h.client.get("/oauth/jwks").json())
+    assert set(claims) == STUDENT_CLAIMS | {"nonce"}
+    assert claims["aud"] == "island-submit"
+    assert claims["nonce"] == "one-submission"
+    assert claims["name"] == "Ada"
+    assert claims["class_session_id"] == session["id"]
+
+
+def test_island_submission_after_not_me_identifies_the_new_student(h, submission):
+    _, _, session = h.live_session()
+    code = _nickname_code(h, session["invite_code"], "Ada", **ROAD_TEST_STUDENT)
+    jwks = h.client.get("/oauth/jwks").json()
+    ada = _verify_rs256(_road_test_token(h, code).json()["id_token"], jwks)
+
+    assert _goes_to_sign_in(_not_me(h, **submission, scope="openid student"))
+    page = h.client.get(SIGN_IN)
+    resumed = _finish(h, _sign_in_post(h, page, method="nickname", invite_code=session["invite_code"], nickname="Bob"))
+    code = _query(resumed.headers["location"])["code"]
+    bob = _verify_rs256(_student_token(h, code, **submission).json()["id_token"], jwks)
+
+    assert bob["name"] == "Bob"
+    assert bob["sub"] != ada["sub"]
+    assert bob["sid"] != ada["sid"]
+
+
+@pytest.mark.parametrize("scope", ["key", "student key", "openid student key"])
+def test_island_submission_cannot_request_a_key(h, submission, scope):
+    response = h.client.get("/oauth/authorize", params=_authorize_params(**submission, scope=scope))
+
+    query = _query(response.headers["location"])
+    assert query["error"] == "invalid_scope"
+    assert "code" not in query
 
 
 def test_openid_student_never_takes_the_teachers_standing(h):
