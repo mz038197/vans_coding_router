@@ -90,7 +90,8 @@ def test_example_and_prod_configs_register_their_oauth_clients():
     assert clients["club-booking-admin"].redirect_uris == ("http://localhost:3000/auth/callback",)
     prod = load_router_settings("config/router.prod.yaml").oauth.clients
     assert set(prod) == {
-        "agent-builder", "club-booking-admin", "road-test", "quizzes", "vanspod", "vans-classroom-extension"
+        "agent-builder", "club-booking-admin", "road-test", "quizzes", "vanspod", "vans-classroom-extension",
+        "island-submit",
     }
     # vans_quizzes_system: teacher sign-in only (its ADR 0007), so no student scope.
     assert prod["quizzes"].redirect_uris == ("https://quizzes.vanscoding.com/auth/callback",)
@@ -262,6 +263,17 @@ def test_configs_register_vanspod_and_the_extension_as_public_student_clients(na
     for client_id in ("vanspod", "vans-classroom-extension"):
         assert clients[client_id].scopes == ("openid", "student", "key")
         assert not clients[client_id].has_secret
+
+
+@pytest.mark.parametrize("name", ["router.example.yaml", "router.prod.yaml"])
+def test_island_submission_uses_a_public_identity_only_client(name):
+    clients = load_router_settings(f"config/{name}").oauth.clients
+    submission = clients["island-submit"]
+
+    assert submission.name == "凡思島交件"
+    assert submission.redirect_uris == clients["vanspod"].redirect_uris
+    assert submission.scopes == ("openid", "student")
+    assert not submission.has_secret
 
 
 def test_configured_client_named_like_a_registered_client_refuses_to_start(tmp_path):
